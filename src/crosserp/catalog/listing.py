@@ -19,7 +19,7 @@ from crosserp.api.schemas import (
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.db.schema import ActionExecution, Listing, Store
 from crosserp.iam.scope import AllStores, StoreScope, apply_store_scope
-from crosserp.platform.dispatcher import ActionDispatcher, RiskTier
+from crosserp.platform.dispatcher import ActionDispatcher, RiskTier, action_audit
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.idempotency import (
     caller_scope,
@@ -120,8 +120,11 @@ class ListingService:
                 raise APIError(ErrorCode.CONFLICT_VERSION, "Listing 已存在")
             self.session.add(listing)
             self.session.flush()
-            result = _listing_dict(listing)
-            result["before"] = {"storeId": str(store_id)}
+            after = _listing_dict(listing)
+            result = {
+                **after,
+                **action_audit(before={"storeId": str(store_id)}, after=after),
+            }
             result["undoPayload"] = {
                 "action": "Listing.status",
                 "payload": {
@@ -173,10 +176,12 @@ class ListingService:
             listing.updated_at = datetime.now(UTC)
             listing.provenance_json = _provenance(self.principal)
             self.session.flush()
-            result = _listing_dict(listing)
-            result["before"] = before
-            result["undoPayload"] = {"action": "Listing.update", "before": before}
-            return result
+            after = _listing_dict(listing)
+            return {
+                **after,
+                **action_audit(before=before, after=after),
+                "undoPayload": {"action": "Listing.update", "before": before},
+            }
 
         return cast(
             dict[str, Any],
@@ -231,10 +236,12 @@ class ListingService:
                 listing.updated_at = datetime.now(UTC)
                 listing.provenance_json = _provenance(self.principal)
                 self.session.flush()
-                result = _listing_dict(listing)
-                result["before"] = before
-                result["undoPayload"] = {"action": "Listing.update", "before": before}
-                return result
+                after = _listing_dict(listing)
+                return {
+                    **after,
+                    **action_audit(before=before, after=after),
+                    "undoPayload": {"action": "Listing.update", "before": before},
+                }
 
             item_key = idempotency_key if index == 0 else None
             item_expected = payload.expected_version

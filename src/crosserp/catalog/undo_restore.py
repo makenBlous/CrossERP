@@ -31,6 +31,7 @@ from crosserp.db.schema import (
     Store,
 )
 from crosserp.iam.scope import AllStores, store_contains
+from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
 
@@ -206,7 +207,7 @@ def _reverse_brand_status(
     row.active = active
     _touch(row, bump_version=True)
     session.flush()
-    return {"before": {"active": previous}, "after": {"active": row.active}}
+    return dict(action_audit(before={"active": previous}, after={"active": row.active}))
 
 
 def _reverse_sku_update(
@@ -223,7 +224,7 @@ def _reverse_sku_update(
     row.active = active
     _touch(row, bump_version=False)
     session.flush()
-    return {"before": {"active": previous}, "after": {"active": row.active}}
+    return dict(action_audit(before={"active": previous}, after={"active": row.active}))
 
 
 def _reverse_bundle_deactivate(
@@ -239,7 +240,7 @@ def _reverse_bundle_deactivate(
     if not row.active:
         raise APIError(ErrorCode.ILLEGAL_TRANSITION, "组合装已作废")
     before, after = deactivate_bundle(session, row)
-    return {"before": before, "after": after}
+    return dict(action_audit(before=before, after=after))
 
 
 def _reverse_listing_status(
@@ -255,7 +256,7 @@ def _reverse_listing_status(
     row.status = status
     _touch(row, bump_version=True)
     session.flush()
-    return {"before": {"status": previous}, "after": {"status": row.status}}
+    return dict(action_audit(before={"status": previous}, after={"status": row.status}))
 
 
 def _reverse_category_status(
@@ -271,7 +272,7 @@ def _reverse_category_status(
     row.active = status == "active"
     _touch(row, bump_version=True)
     session.flush()
-    return {"before": {"active": previous}, "after": {"active": row.active}}
+    return dict(action_audit(before={"active": previous}, after={"active": row.active}))
 
 
 def _reverse_mapping_delete(
@@ -288,7 +289,7 @@ def _reverse_mapping_delete(
     row.state = "rejected"
     _touch(row, bump_version=True)
     session.flush()
-    return {"before": {"state": previous}, "after": {"state": row.state}}
+    return dict(action_audit(before={"state": previous}, after={"state": row.state}))
 
 
 def _reverse_ingest_supersede(
@@ -309,7 +310,7 @@ def _reverse_ingest_supersede(
     row.version = int(row.version) + 1
     row.updated_at = datetime.now(UTC)
     session.flush()
-    return {"before": {"status": previous}, "after": {"status": row.status}}
+    return dict(action_audit(before={"status": previous}, after={"status": row.status}))
 
 
 def _require_batch_stores(

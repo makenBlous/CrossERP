@@ -23,6 +23,7 @@ from crosserp.iam.scope import (
     period_contains,
     store_contains,
 )
+from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
@@ -201,8 +202,7 @@ def create_recon_run(
             permission_service=permission_service,
             principal=principal,
         )
-        created["before"] = {}
-        return created
+        return {**created, **action_audit(before={}, after=dict(created))}
 
     return cast(
         dict[str, Any],

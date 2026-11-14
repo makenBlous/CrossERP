@@ -14,6 +14,7 @@ from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.db.schema import CleansingIssue, CleansingIssueTransfer, ImportBatch, RawRow
 from crosserp.iam.scope import AllStores
 from crosserp.platform.approval import ApprovalGateway
+from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.principal import Principal
 
 
@@ -76,12 +77,18 @@ def resolve(
     )
     issue.updated_at = datetime.now(UTC)
     issue.version += 1
+    after = {
+        "status": issue.status,
+        "handler": issue.handler,
+        "resolution": issue.resolution_json,
+        "version": issue.version,
+    }
     return {
         "id": str(issue.id),
         "status": issue.status,
         "decision": decision,
         "version": issue.version,
-        "before": previous,
+        **action_audit(before=previous, after=after),
         "undo": {"action": "CleansingIssue.resolve", **previous},
     }
 
@@ -128,11 +135,18 @@ def resolve_command(
             applied["approvalId"] = str(approval.approval_id)
             applied["approvalStatus"] = approval.state
             return applied
+        unchanged = {
+            "status": issue.status,
+            "handler": issue.handler,
+            "resolution": issue.resolution_json,
+            "version": issue.version,
+        }
         return {
             "id": str(issue.id),
             "status": approval.state,
             "approvalId": str(approval.approval_id),
             "version": issue.version,
+            **action_audit(before=unchanged, after=unchanged),
         }
     return resolve(
         session,
@@ -195,6 +209,13 @@ def escalate(
     )
     session.add(transfer)
     session.flush()
+    after = {
+        "status": issue.status,
+        "handler": issue.handler,
+        "assigneeUserId": str(issue.assignee_user_id),
+        "escalation": issue.escalation_json,
+        "version": issue.version,
+    }
     return {
         "id": str(issue.id),
         "status": issue.status,
@@ -202,7 +223,7 @@ def escalate(
         "agentAttempts": issue.agent_attempts,
         "transferId": str(transfer.id),
         "version": issue.version,
-        "before": previous,
+        **action_audit(before=previous, after=after),
         "undo": {"action": "CleansingIssue.escalate", **previous},
     }
 

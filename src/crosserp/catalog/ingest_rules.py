@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.catalog.ingest import MappingRuleBody
 from crosserp.db.schema import MappingRule
+from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.principal import Principal
 
 
@@ -31,6 +32,12 @@ def save_mapping_rule_version(
         raise APIError(ErrorCode.CONFLICT_VERSION, "映射规则版本已失效")
 
     now = datetime.now(UTC)
+    before = {
+        "id": str(current.id),
+        "status": current.status,
+        "ruleVersion": current.rule_version,
+        "version": current.version,
+    }
     next_version = _next_rule_version(session, current.rule_key)
     row = MappingRule(
         id=uuid4(),
@@ -50,6 +57,13 @@ def save_mapping_rule_version(
     current.updated_at = now
     session.add(row)
     session.flush()
+    after = {
+        "id": str(current.id),
+        "status": current.status,
+        "ruleVersion": current.rule_version,
+        "version": current.version,
+        "successorId": str(row.id),
+    }
     return {
         "id": str(row.id),
         "ruleKey": row.rule_key,
@@ -62,6 +76,7 @@ def save_mapping_rule_version(
         "previousId": str(current.id),
         "createdAt": row.created_at.isoformat(),
         "updatedAt": None if row.updated_at is None else row.updated_at.isoformat(),
+        **action_audit(before=before, after=after),
     }
 
 

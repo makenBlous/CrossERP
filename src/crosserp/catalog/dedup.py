@@ -17,6 +17,7 @@ from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.db.schema import DedupCandidate, DocumentLink, EntityVersion, Sku
 from crosserp.iam.scope import AllStores
 from crosserp.platform.audit import DefaultAuditRecorder
+from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
 
@@ -140,17 +141,22 @@ def merge_candidate(
         raise not_found(message="该实体类型尚未注册合并处理器")
     before = {"status": candidate.status, "version": candidate.version}
     result = handler(session, candidate, ids, canonical_id, principal)
-    result["before"] = before
     now = datetime.now(UTC)
     candidate.status = "merged"
     candidate.merged_target_id = canonical_id
     candidate.updated_at = now
     candidate.version += 1
+    after = {
+        "status": candidate.status,
+        "version": candidate.version,
+        "mergedTargetId": canonical_id,
+    }
     result.update(
         {
             "candidateId": str(candidate.id),
             "entityType": candidate.entity_type,
             "version": candidate.version,
+            **action_audit(before=before, after=after),
         }
     )
     return result

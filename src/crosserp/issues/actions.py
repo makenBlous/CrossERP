@@ -33,6 +33,7 @@ from crosserp.iam.scope import AllStores, store_contains
 from crosserp.issues.catalog import render
 from crosserp.issues.service import transition
 from crosserp.ledger.write_service import write_issue_adjustment_draft
+from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
@@ -159,14 +160,12 @@ def resolve_issue(
             "id": str(issue_id),
             "previous": before,
         }
-        after["undo"] = undo
         return {
             "id": str(issue.id),
             "status": issue.status,
             "resolutionNote": issue.resolution_note,
             "amount": after["amount"],
-            "before": before,
-            "after": after,
+            **action_audit(before=before, after=after),
             "undo": undo,
         }
 
@@ -218,8 +217,7 @@ def draft_voucher_from_issue(
                 "id": str(issue.id),
                 "status": approval.state,
                 "approvalId": str(approval.approval_id),
-                "before": before,
-                "after": before,
+                **action_audit(before=before, after=before),
             }
         voucher = _write_draft(session, issue, principal)
         after = {**before, "voucherId": str(voucher.id)}
@@ -229,8 +227,7 @@ def draft_voucher_from_issue(
             "issueId": str(issue.id),
             "approvalId": str(approval.approval_id),
             "amount": _money_payload(voucher.total_debit, voucher.currency),
-            "before": before,
-            "after": after,
+            **action_audit(before=before, after=after),
         }
 
     return _dispatch(

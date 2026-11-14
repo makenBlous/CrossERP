@@ -13,7 +13,7 @@ from crosserp.api.errors import not_found
 from crosserp.api.schemas import BrandCreateRequest, BrandStatusRequest, BrandUpdateRequest
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.db.schema import Brand
-from crosserp.platform.dispatcher import RiskTier
+from crosserp.platform.dispatcher import RiskTier, action_audit
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
@@ -97,8 +97,7 @@ class BrandService:
             return {
                 "id": str(brand_id),
                 "status": "succeeded",
-                "before": {},
-                "after": after,
+                **action_audit(before={}, after=after),
                 "undo": {
                     "action": "Brand.status",
                     "payload": {"ids": [str(brand_id)], "active": False, "expectedVersion": 1},
@@ -142,8 +141,7 @@ class BrandService:
             return {
                 "id": brand_id,
                 "status": "succeeded",
-                "before": before,
-                "after": after,
+                **action_audit(before=before, after=after),
                 "undo": {
                     "action": "Brand.update",
                     "payload": {"id": brand_id, "name": before["name"]},
@@ -188,8 +186,7 @@ class BrandService:
             return {
                 "id": brand_id,
                 "status": "succeeded",
-                "before": before,
-                "after": after,
+                **action_audit(before=before, after=after),
                 "undo": {
                     "action": "Brand.status",
                     "payload": {
