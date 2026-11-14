@@ -3226,7 +3226,7 @@ entityTypes:
     - integration:import
     - journal_entry:create
     aiMaxAutonomy: L3
-    riskTier: 危：agent 禁用
+    riskTier: 中：自动执行，可撤销；不设次数限额；事后只进每日一条站内摘要，不弹窗不推送
     emits:
     - ingest_batch.created
     projections:

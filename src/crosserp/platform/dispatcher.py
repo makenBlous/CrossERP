@@ -11,7 +11,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -537,6 +537,9 @@ class ActionDispatcher:
             raise APIError(ErrorCode.VALIDATION_FAILED, "可撤销动作必须返回 before 对象")
         before = result["before"]
         reverse_action, reverse_payload, reverse_permission = _reverse_declaration(result)
+        # 目录外动作仍由事件名校验失败. 权限解析不能改写这条文案, 也不能静默放行.
+        if _CATALOG.action_by_id.get(action) is None:
+            _event_type(action)
         payload = UndoPayload(
             entity=entity,
             entityId=entity_id,
@@ -699,26 +702,38 @@ def _reverse_declaration(
     else:
         payload = {key: value for key, value in spec.items() if key != "action"}
     if action in _CATALOG.action_by_id:
-        return action, payload, _CATALOG.action_by_id[action].permission
+        declared = _CATALOG.action_by_id[action].permission
+        if type(declared) is tuple:
+            if "permission" not in payload:
+                raise APIError(ErrorCode.VALIDATION_FAILED, "撤销反向动作未声明目录权限")
+            chosen = payload["permission"]
+            if type(chosen) is not str or chosen not in declared:
+                raise APIError(ErrorCode.VALIDATION_FAILED, "撤销反向动作未声明目录权限")
+            return action, payload, chosen
+        return action, payload, cast(str, declared)
     if "permission" not in payload:
         raise APIError(ErrorCode.VALIDATION_FAILED, "撤销反向动作未声明权限")
     return action, payload, payload["permission"]
 
 
-def _catalog_permission(action: str, fallback: str) -> str:
+def _catalog_permission(action: str, endpoint_permission: str) -> str:
     action_def = _CATALOG.action_by_id.get(action)
     if action_def is None:
-        return fallback
-    raw = action_def.raw.get("permission", action_def.permission)
-    if isinstance(raw, list):
-        if fallback not in raw:
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED,
+            "动作不在实体目录",
+            details={"action": action, "permission": endpoint_permission},
+        )
+    declared = action_def.permission
+    if type(declared) is tuple:
+        if endpoint_permission not in declared:
             raise APIError(
                 ErrorCode.VALIDATION_FAILED,
-                "动作权限与目录不一致",
-                details={"action": action, "permission": fallback},
+                "接口权限不是目录集合成员",
+                details={"action": action, "permission": endpoint_permission},
             )
-        return fallback
-    return action_def.permission
+        return endpoint_permission
+    return cast(str, declared)
 
 
 def _with_undo(value: Any, undo: AgentUndo | None) -> Any:
