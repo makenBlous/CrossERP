@@ -14,6 +14,7 @@ from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.db.schema import CleansingIssue, CleansingIssueTransfer, ImportBatch, RawRow
 from crosserp.iam.scope import AllStores
 from crosserp.platform.approval import ApprovalGateway
+from crosserp.platform.approval_effect import build_effect
 from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.principal import Principal
 
@@ -122,6 +123,18 @@ def resolve_command(
             risk_tier="high",
             approval_type="cleansingissue",
             request_id=request_id,
+            target_id=str(issue.id),
+            effect=build_effect(
+                action="CleansingIssue.resolve",
+                entity="CleansingIssue",
+                entity_id=str(issue.id),
+                permission="integration:import",
+                payload=payload,
+                bound_version=issue.version,
+                risk_tier="high",
+                principal=principal,
+                request_id=request_id,
+            ),
         )
         if approval.state == "auto_effective":
             applied = resolve(

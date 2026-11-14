@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from crosserp.api.errors import APIError, ErrorCode
 from crosserp.db.schema import EntityEvent, Sku, SkuCost
 from crosserp.iam.scope import AllStores, apply_store_scope
+from crosserp.platform.approval_effect import register_effect
 from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
@@ -146,6 +147,34 @@ def create_cost(
     return {**after, **action_audit(before=None, after=after)}
 
 
+def apply_sku_cost_create(
+    session: Session,
+    principal: Principal,
+    permission_service: PermissionService,
+    effect: dict[str, Any],
+) -> dict[str, Any]:
+    payload = effect["payload"]
+    unit_cost = payload["unitCost"]
+    return create_cost(
+        session,
+        entity_id=UUID(effect["entityId"]),
+        internal_sku=payload["internalSku"],
+        period=payload["period"],
+        amount_minor=unit_cost["amountMinor"],
+        currency=unit_cost["currency"],
+        source=payload["source"],
+        principal=principal,
+        permission_service=permission_service,
+    )
+
+
+def sku_cost_version(session: Session, entity_id: str) -> int:
+    row = session.get(SkuCost, UUID(entity_id))
+    if row is None:
+        return 0
+    return row.version
+
+
 def _require_sku_store(
     session: Session,
     principal: Principal,
@@ -184,5 +213,7 @@ def serialize_cost(row: SkuCost) -> dict[str, Any]:
         "provenance": row.provenance_json,
     }
 
+
+register_effect("SkuCost.create", apply_sku_cost_create, sku_cost_version)
 
 __all__ = ["create_cost", "list_costs", "period_bounds", "serialize_cost"]

@@ -49,6 +49,8 @@ class ApprovalGateway(Protocol):
         payload: Any,
         risk_tier: str,
         approval_type: str,
+        target_id: str,
+        effect: dict[str, Any],
         request_id: str | None = None,
     ) -> ApprovalSubmission: ...
 

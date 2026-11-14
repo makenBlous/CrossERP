@@ -17,13 +17,20 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from crosserp.api.errors import APIError, ErrorCode
 from crosserp.audit.diff import diff_json
-from crosserp.db.schema import ActionExecution, AgentUndo, EntityEvent, EntityVersion
+from crosserp.db.schema import ActionExecution, AgentUndo, Approval, EntityEvent, EntityVersion
 from crosserp.iam.scope import AllStores
 from crosserp.ontology.catalog import load_catalog
-from crosserp.platform.approval import ApprovalGateway
+from crosserp.platform.approval import ApprovalGateway, ApprovalSubmission
+from crosserp.platform.approval_effect import (
+    build_effect,
+    has_effect,
+    lookup_binding,
+    principal_from_effect,
+)
 from crosserp.platform.audit import AuditRecorder
 from crosserp.platform.idempotency import execution_scope, find_action_replay
 from crosserp.platform.permissions import PermissionService
@@ -227,7 +234,24 @@ class ActionDispatcher:
                     details={"expectedVersion": expected_version, "actualVersion": current_version},
                 )
 
+            if has_effect(action) and RiskTier(risk_tier) is RiskTier.HIGH:
+                deferred = self._defer_high_risk(
+                    principal=principal,
+                    action=action,
+                    permission=permission,
+                    risk_tier=RiskTier(risk_tier).value,
+                    context=context,
+                    payload=payload,
+                    request_id=request_id,
+                    tool_call_id=tool_call_id,
+                    idempotency_key=idempotency_key,
+                )
+                if deferred is not None:
+                    return deferred
+
             if principal.is_agent and decision is AutonomyDecision.DRAFT_OR_APPROVAL:
+                if context["entity_id"] is None:
+                    raise APIError(ErrorCode.VALIDATION_FAILED, "高风险动作缺少实体 ID")
                 approval = self.approval_gateway.submit(
                     principal=principal,
                     entity=context["entity"],
@@ -236,8 +260,20 @@ class ActionDispatcher:
                     risk_tier=RiskTier(risk_tier).value,
                     approval_type=context["entity"].lower(),
                     request_id=request_id,
+                    target_id=context["entity_id"],
+                    effect=build_effect(
+                        action=action,
+                        entity=context["entity"],
+                        entity_id=context["entity_id"],
+                        permission=permission,
+                        payload=payload,
+                        bound_version=current_version,
+                        risk_tier=RiskTier(risk_tier).value,
+                        principal=principal,
+                        request_id=request_id,
+                    ),
                 )
-                result = approval.to_payload()
+                result = {**approval.to_payload(), "applied": False}
                 approval_id = approval.approval_id
                 self.audit_recorder.record(
                     principal=principal,
@@ -262,6 +298,8 @@ class ActionDispatcher:
                 return result
 
             result = _call_business_action(business_action)
+            if "granted_approval" in context:
+                result = _attach_granted(result, context["granted_approval"])
             context["result"] = result
             context["version"] = self._write_version_and_audit(
                 principal=principal,
@@ -308,6 +346,179 @@ class ActionDispatcher:
             )
             self._hook(all_hooks, "entity_version_and_audit", context)
             return returned
+
+    def complete_approval(self, approval: Approval, *, request_id: str | None) -> dict[str, Any]:
+        """审批终态后执行已绑定的业务动作。失败必须和审批状态同一事务回滚。"""
+        resolution = approval.resolution
+        assert resolution is not None
+        decision = _approval_decision(approval.state)
+        if "effect" not in resolution or approval.state == "rejected":
+            self._emit_decided(approval, decision=decision, applied=False)
+            return {"applied": False}
+        effect = resolution["effect"]
+        binding = lookup_binding(effect["action"])
+        if binding is None:
+            self._emit_decided(approval, decision=decision, applied=False)
+            return {"applied": False}
+        if effect["executed"] is True:
+            return {"applied": False, "reason": "already_executed"}
+        initiator = principal_from_effect(effect["principal"])
+        self.permission_service.require(initiator, effect["permission"], effect["entityId"])
+        actual = binding.version_of(self.session, effect["entityId"])
+        if actual != effect["boundVersion"]:
+            raise APIError(
+                ErrorCode.CONFLICT_VERSION,
+                "实体版本已变化",
+                details={"expectedVersion": effect["boundVersion"], "actualVersion": actual},
+            )
+        result = binding.apply(self.session, initiator, self.permission_service, effect)
+        audited = require_action_audit(result)
+        audit = self.audit_recorder.record(
+            principal=initiator,
+            entity=effect["entity"],
+            action=effect["action"],
+            diff=audited["diff"],
+            approval_id=approval.id,
+            request_id=request_id,
+        )
+        current_version = self._current_version(effect["entity"], effect["entityId"])
+        row = EntityVersion(
+            id=uuid4(),
+            entity_type=effect["entity"],
+            entity_id=effect["entityId"],
+            version=current_version + 1,
+            changed_at=datetime.now(UTC),
+            actor_type="agent" if initiator.is_agent else "human",
+            actor_id=initiator.user_id,
+            on_behalf_of=initiator.on_behalf_of,
+            delegation_id=initiator.delegation_id,
+            run_id=initiator.run_id,
+            is_subagent=initiator.is_subagent,
+            channel=initiator.channel,
+            action_id=effect["action"],
+            before_json=audited["before"],
+            after_json=audited["after"],
+            diff_json=audited["diff"],
+            audit_log_id=audit.id,
+        )
+        self.session.add(row)
+        self._emit_events(
+            {
+                "entity": effect["entity"],
+                "entity_id": effect["entityId"],
+                "principal": initiator,
+            },
+            effect["action"],
+            result,
+            effect["riskTier"],
+        )
+        updated = dict(resolution)
+        updated_effect = dict(effect)
+        updated_effect["executed"] = True
+        updated["effect"] = updated_effect
+        approval.resolution = updated
+        flag_modified(approval, "resolution")
+        self.session.flush()
+        self._emit_decided(approval, decision=decision, applied=True)
+        return {"applied": True, "version": row.version}
+
+    def _defer_high_risk(
+        self,
+        *,
+        principal: Principal,
+        action: str,
+        permission: str,
+        risk_tier: str,
+        context: dict[str, Any],
+        payload: Any,
+        request_id: str | None,
+        tool_call_id: str | None,
+        idempotency_key: str | None,
+    ) -> dict[str, Any] | None:
+        if context["entity_id"] is None:
+            raise APIError(ErrorCode.VALIDATION_FAILED, "高风险动作缺少实体 ID")
+        binding = lookup_binding(action)
+        assert binding is not None
+        bound_version = binding.version_of(self.session, context["entity_id"])
+        if (
+            "expectedVersion" in payload
+            and payload["expectedVersion"] is not None
+            and payload["expectedVersion"] != bound_version
+        ):
+            raise APIError(
+                ErrorCode.CONFLICT_VERSION,
+                "实体版本已变化",
+                details={
+                    "expectedVersion": payload["expectedVersion"],
+                    "actualVersion": bound_version,
+                },
+            )
+        effect = build_effect(
+            action=action,
+            entity=context["entity"],
+            entity_id=context["entity_id"],
+            permission=permission,
+            payload=payload,
+            bound_version=bound_version,
+            risk_tier=risk_tier,
+            principal=principal,
+            request_id=request_id,
+        )
+        approval = self.approval_gateway.submit(
+            principal=principal,
+            entity=context["entity"],
+            action=action,
+            payload=payload,
+            risk_tier=risk_tier,
+            approval_type=context["entity"].lower(),
+            request_id=request_id,
+            target_id=context["entity_id"],
+            effect=effect,
+        )
+        if approval.state == "auto_effective":
+            context["granted_approval"] = approval
+            return None
+        result = {**approval.to_payload(), "applied": False}
+        self.audit_recorder.record(
+            principal=principal,
+            entity=context["entity"],
+            action=action,
+            diff={"before": None, "after": _jsonable(result)},
+            approval_id=approval.approval_id,
+            request_id=request_id,
+            tool_call_id=tool_call_id,
+        )
+        self._save_execution(
+            principal=principal,
+            action=action,
+            entity=context["entity"],
+            entity_id=context["entity_id"],
+            status="awaiting_approval",
+            result=result,
+            idempotency_key=idempotency_key,
+            request_payload=payload,
+            approval_id=approval.approval_id,
+        )
+        return result
+
+    def _emit_decided(self, approval: Approval, *, decision: str, applied: bool) -> None:
+        self.session.add(
+            EntityEvent(
+                id=uuid4(),
+                event_type="approval.decided",
+                entity_type=approval.target_type,
+                entity_id=approval.target_id,
+                action_id="Approval.decide",
+                payload_json={
+                    "approvalId": str(approval.id),
+                    "decision": decision,
+                    "applied": applied,
+                    "state": approval.state,
+                },
+                created_at=datetime.now(UTC),
+            )
+        )
+        self.session.flush()
 
     def undo(
         self,
@@ -707,6 +918,28 @@ def _call_business_action(action: Callable[[], Any]) -> Any:
 
 def _as_mapping(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, dict) else {"value": value}
+
+
+def _approval_decision(state: str) -> str:
+    if state == "rejected":
+        return "reject"
+    if state == "initiator_confirmed":
+        return "initiator_confirm"
+    return "approve"
+
+
+def _attach_granted(result: Any, approval: ApprovalSubmission) -> dict[str, Any]:
+    """把已生效的审批字段并进业务结果，不覆盖业务自己的 state/status。"""
+    body = _as_mapping(result)
+    payload = approval.to_payload()
+    body["approvalId"] = payload["approvalId"]
+    body["resolution"] = payload["resolution"]
+    body["applied"] = True
+    if "state" not in body:
+        body["state"] = payload["state"]
+    if "status" not in body:
+        body["status"] = payload["status"]
+    return body
 
 
 def _reverse_declaration(

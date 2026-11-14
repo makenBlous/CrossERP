@@ -13,6 +13,7 @@ from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel
 from crosserp.db.schema import SkuMapping, Store
 from crosserp.iam.scope import AllStores
+from crosserp.platform.approval_effect import register_effect
 from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
@@ -39,6 +40,28 @@ class MappingConfirmInput(CamelModel):
     expected_version: int | None = Field(default=None, ge=0)
     comment: str | None = None
     reason: str | None = None
+
+
+def apply_sku_mapping_confirm(
+    session: Session,
+    principal: Principal,
+    permission_service: PermissionService,
+    effect: dict[str, Any],
+) -> dict[str, Any]:
+    return confirm_mapping(
+        session,
+        principal,
+        UUID(effect["entityId"]),
+        permission_service=permission_service,
+        expected_version=effect["boundVersion"],
+    )
+
+
+def sku_mapping_version(session: Session, entity_id: str) -> int:
+    row = session.get(SkuMapping, UUID(entity_id))
+    if row is None:
+        raise not_found(message="映射不存在")
+    return row.version
 
 
 def _scope_store_allowed(
@@ -149,3 +172,6 @@ def confirm_mapping(
     session.flush()
     after = mapping_dict(row)
     return {**after, **action_audit(before=before, after=after)}
+
+
+register_effect("SkuMapping.confirm", apply_sku_mapping_confirm, sku_mapping_version)

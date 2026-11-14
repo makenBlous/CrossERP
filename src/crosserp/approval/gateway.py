@@ -135,6 +135,8 @@ class ApprovalGatewayImpl:
         payload: Any,
         risk_tier: str,
         approval_type: str,
+        target_id: str,
+        effect: dict[str, Any],
         request_id: str | None = None,
     ) -> ApprovalSubmission:
         payload_hash = hashlib.sha256(_canonical(payload).encode()).hexdigest()
@@ -167,10 +169,11 @@ class ApprovalGatewayImpl:
             mode, state = "approver", "pending"
         submitted_resolution["mode"] = mode
         submitted_resolution["note"] = _note(mode, resolution["reason"])
+        submitted_resolution["effect"] = effect
         row = Approval(
             id=uuid4(),
             target_type=entity,
-            target_id=str(action),
+            target_id=target_id,
             state=state,
             payload_hash=payload_hash,
             requested_by=str(requested_by),

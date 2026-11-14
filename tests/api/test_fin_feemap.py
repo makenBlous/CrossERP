@@ -207,7 +207,7 @@ def test_human_with_approver_does_not_confirm_and_cannot_self_approve(
     assert response.json()["applied"] is False
     with Session(api_engine) as fresh:
         row = fresh.get(MappingRule, UUID(rule_id))
-        approval = fresh.scalar(select(Approval).where(Approval.target_id == "MappingRule.confirm"))
+        approval = fresh.scalar(select(Approval).where(Approval.target_id == rule_id))
         assert row is not None and row.verified is False and row.version == 1
         assert approval is not None
         assert approval.state == "pending"
@@ -237,7 +237,7 @@ def test_only_self_approver_auto_effects_without_self_approval(
     assert response.json()["state"] == "auto_effective"
     assert response.json()["resolution"]["reason"] == "only_self"
     with Session(api_engine) as fresh:
-        approval = fresh.scalar(select(Approval).where(Approval.target_id == "MappingRule.confirm"))
+        approval = fresh.scalar(select(Approval).where(Approval.target_id == rule_id))
         row = fresh.get(MappingRule, UUID(rule_id))
         assert approval is not None
         assert str(principal.user_id) not in (approval.approver_ids or [])
@@ -312,7 +312,7 @@ def test_expected_version_conflict_does_not_overwrite(json_client: TestClient, a
         row = fresh.get(MappingRule, UUID(rule_id))
         assert row is not None and row.verified is False and row.version == 3
         assert (
-            fresh.scalar(select(Approval).where(Approval.target_id == "MappingRule.confirm"))
+            fresh.scalar(select(Approval).where(Approval.target_id == rule_id))
             is None
         )
 
