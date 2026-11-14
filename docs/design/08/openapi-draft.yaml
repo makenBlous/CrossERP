@@ -3423,7 +3423,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Record'
+                $ref: '#/components/schemas/DashboardHome'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3454,14 +3454,22 @@ paths:
       operationId: getDashboardSummary
       tags:
       - 工作台与报表
-      summary: 经营指标（store_id、period）
+      summary: 经营指标（period 为北京时间自然月）
+      parameters:
+      - name: period
+        in: query
+        required: true
+        description: 北京时间自然月 YYYY-MM。DOC-P2 2026-11-14
+        schema:
+          type: string
+          pattern: '^[0-9]{4}-(0[1-9]|1[0-2])$'
       responses:
         '200':
           description: 成功
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Record'
+                $ref: '#/components/schemas/DashboardSummary'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3499,7 +3507,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Record'
+                $ref: '#/components/schemas/DashboardPeriods'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3542,7 +3550,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Page'
+                $ref: '#/components/schemas/DashboardTodoPage'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3585,7 +3593,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Page'
+                $ref: '#/components/schemas/DashboardCalendarPage'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -3661,11 +3669,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/ReportCreateInput'
       responses:
         '201':
           description: 成功
@@ -3719,7 +3727,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Record'
+                $ref: '#/components/schemas/ReportDetail'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -5290,11 +5298,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/SalesOrderShipInput'
       responses:
         '200':
           description: 成功
@@ -5340,11 +5348,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/SalesOrderBatchShipInput'
       responses:
         '200':
           description: 成功
@@ -5438,11 +5446,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/SalesReturnCreateInput'
       responses:
         '201':
           description: 成功
@@ -5494,11 +5502,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/SalesReturnDisposeInput'
       responses:
         '200':
           description: 成功
@@ -5765,11 +5773,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/WarehouseCreateInput'
       responses:
         '201':
           description: 成功
@@ -5819,11 +5827,11 @@ paths:
           type: string
       - $ref: '#/components/parameters/CsrfToken'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/WarehouseUpdateInput'
       responses:
         '200':
           description: 成功
@@ -5869,11 +5877,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/WarehouseStatusInput'
       responses:
         '200':
           description: 成功
@@ -5914,7 +5922,7 @@ paths:
       operationId: getInventoryOnHand
       tags:
       - 库存与补货
-      summary: 库存总览
+      summary: 可售现货（仓库×SKU，不含在途、不按批次）
       parameters:
       - $ref: '#/components/parameters/Page'
       - $ref: '#/components/parameters/PageSize'
@@ -5926,7 +5934,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Page'
+                $ref: '#/components/schemas/OnHandPage'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -5956,7 +5964,7 @@ paths:
       operationId: getInventoryBalances
       tags:
       - 库存与补货
-      summary: 分仓库存（kind=fba/overseas/domestic）
+      summary: 仓库×SKU×批次结存，含在途仓与不可售
       parameters:
       - $ref: '#/components/parameters/Page'
       - $ref: '#/components/parameters/PageSize'
@@ -5968,7 +5976,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Page'
+                $ref: '#/components/schemas/BalancePage'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -6012,7 +6020,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Page'
+                $ref: '#/components/schemas/StockMovementPage'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -6133,11 +6141,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/InventoryDocCreateInput'
       responses:
         '201':
           description: 成功
@@ -6194,7 +6202,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Record'
+                $ref: '#/components/schemas/InventoryDocDetail'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -6335,6 +6343,190 @@ paths:
         - inventory.confirmTransfer
         entity: InventoryDoc
         action: InventoryDoc.post
+        actionKind: command
+  /api/v1/inventory/counts:
+    get:
+      operationId: getInventoryCounts
+      tags:
+      - 库存与补货
+      summary: 盘点单列表
+      parameters:
+      - $ref: '#/components/parameters/Page'
+      - $ref: '#/components/parameters/PageSize'
+      - $ref: '#/components/parameters/Q'
+      - $ref: '#/components/parameters/Sort'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockCountPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooMany'
+      x-crosserp:
+        permission: stock_reconciliation:read
+        auditLog: 不记
+        aiCallable: 只读可调用
+        aiMaxAutonomy: L1
+        riskTier: none
+        pages:
+        - I10
+        source: DOC-P2 定稿
+        frontendFunctions: []
+        entity: StockCount
+        action: StockCount.list
+        actionKind: query
+    post:
+      operationId: postInventoryCounts
+      tags:
+      - 库存与补货
+      summary: 创建盘点单并快照账面数量
+      parameters:
+      - $ref: '#/components/parameters/CsrfToken'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StockCountCreateInput'
+      responses:
+        '201':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActionResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooMany'
+      x-crosserp:
+        permission: stock_reconciliation:create
+        auditLog: 写操作日志
+        aiCallable: 中风险，可自动执行（可撤销；不设次数限额；事后只进每日站内摘要）
+        aiMaxAutonomy: L3
+        riskTier: medium
+        pages:
+        - I10
+        source: DOC-P2 定稿
+        frontendFunctions: []
+        entity: StockCount
+        action: StockCount.create
+        actionKind: command
+  /api/v1/inventory/counts/{id}:
+    get:
+      operationId: getInventoryCountsById
+      tags:
+      - 库存与补货
+      summary: 盘点单详情
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockCountDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooMany'
+      x-crosserp:
+        permission: stock_reconciliation:read
+        auditLog: 不记
+        aiCallable: 只读可调用
+        aiMaxAutonomy: L1
+        riskTier: none
+        pages:
+        - I15
+        source: DOC-P2 定稿
+        frontendFunctions: []
+        entity: StockCount
+        action: StockCount.get
+        actionKind: query
+  /api/v1/inventory/counts/{id}/lines:
+    patch:
+      operationId: patchInventoryCountsByIdLines
+      tags:
+      - 库存与补货
+      summary: 录入实盘数量
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StockCountSetLinesInput'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActionResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/TooMany'
+      x-crosserp:
+        permission: stock_reconciliation:create
+        auditLog: 写操作日志
+        aiCallable: 中风险，可自动执行（可撤销；不设次数限额；事后只进每日站内摘要）
+        aiMaxAutonomy: L3
+        riskTier: medium
+        pages:
+        - I15
+        source: DOC-P2 定稿
+        frontendFunctions: []
+        entity: StockCount
+        action: StockCount.set_lines
         actionKind: command
   /api/v1/inventory/counts/{id}/submit:
     post:
@@ -6635,11 +6827,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/ReplenishmentPlanCreateInput'
       responses:
         '200':
           description: 成功
@@ -6781,11 +6973,11 @@ paths:
           type: string
       - $ref: '#/components/parameters/CsrfToken'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/ReplenishmentPlanSetLineInput'
       responses:
         '200':
           description: 成功
@@ -6841,11 +7033,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/ReplenishmentPlanConvertInput'
       responses:
         '200':
           description: 成功
@@ -6933,11 +7125,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/DemandFactorCreateInput'
       responses:
         '201':
           description: 成功
@@ -7130,11 +7322,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/SupplierCreateInput'
       responses:
         '201':
           description: 成功
@@ -7188,7 +7380,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Record'
+                $ref: '#/components/schemas/SupplierDetail'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -7227,11 +7419,11 @@ paths:
           type: string
       - $ref: '#/components/parameters/CsrfToken'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/SupplierUpdateInput'
       responses:
         '200':
           description: 成功
@@ -7278,11 +7470,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/SupplierStatusInput'
       responses:
         '200':
           description: 成功
@@ -7368,11 +7560,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/RfqCreateInput'
       responses:
         '201':
           description: 成功
@@ -7425,7 +7617,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Record'
+                $ref: '#/components/schemas/RfqDetail'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -7464,11 +7656,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/RfqQuoteInput'
       responses:
         '201':
           description: 成功
@@ -7518,11 +7710,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/RfqAwardInput'
       responses:
         '200':
           description: 成功
@@ -7607,11 +7799,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/PurchaseContractCreateInput'
       responses:
         '201':
           description: 成功
@@ -7664,7 +7856,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Record'
+                $ref: '#/components/schemas/PurchaseContractDetail'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -7883,11 +8075,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/PurchaseOrderCreateInput'
       responses:
         '201':
           description: 成功
@@ -7941,7 +8133,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Record'
+                $ref: '#/components/schemas/PurchaseOrderDetail'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -8127,11 +8319,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/PurchaseReceiptCreateInput'
       responses:
         '200':
           description: 成功
@@ -8218,11 +8410,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/PurchaseReturnCreateInput'
       responses:
         '201':
           description: 成功
@@ -8364,11 +8556,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/SupplierStatementCreateInput'
       responses:
         '201':
           description: 成功
@@ -8510,11 +8702,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/ShipmentCreateInput'
       responses:
         '201':
           description: 成功
@@ -8568,7 +8760,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Record'
+                $ref: '#/components/schemas/ShipmentDetail'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -8608,11 +8800,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/ShipmentChargesInput'
       responses:
         '200':
           description: 成功
@@ -8663,11 +8855,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/ShipmentDepartInput'
       responses:
         '200':
           description: 成功
@@ -8719,11 +8911,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/ShipmentArriveInput'
       responses:
         '200':
           description: 成功
@@ -8811,11 +9003,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/CarrierCreateInput'
       responses:
         '201':
           description: 成功
@@ -8865,11 +9057,11 @@ paths:
           type: string
       - $ref: '#/components/parameters/CsrfToken'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/CarrierUpdateInput'
       responses:
         '200':
           description: 成功
@@ -8915,11 +9107,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/CarrierStatusInput'
       responses:
         '200':
           description: 成功
@@ -9006,11 +9198,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/RateCardCreateInput'
       responses:
         '201':
           description: 成功
@@ -9060,11 +9252,11 @@ paths:
           type: string
       - $ref: '#/components/parameters/CsrfToken'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/RateCardUpdateInput'
       responses:
         '200':
           description: 成功
@@ -15540,7 +15732,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Record'
+                $ref: '#/components/schemas/NotificationPage'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -15724,11 +15916,11 @@ paths:
       parameters:
       - $ref: '#/components/parameters/CsrfToken'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/SubscriptionUpdateInput'
       responses:
         '200':
           description: 成功
@@ -15820,11 +16012,11 @@ paths:
           type: string
       - $ref: '#/components/parameters/CsrfToken'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/NotifyRuleUpdateInput'
       responses:
         '200':
           description: 成功
@@ -15953,11 +16145,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/NotifyChannelCreateInput'
       responses:
         '201':
           description: 成功
@@ -16006,11 +16198,11 @@ paths:
           type: string
       - $ref: '#/components/parameters/CsrfToken'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/NotifyChannelUpdateInput'
       responses:
         '200':
           description: 成功
@@ -24876,11 +25068,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/InventoryDocReverseInput'
       responses:
         '200':
           description: 成功
@@ -24931,11 +25123,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/RfqSendInput'
       responses:
         '200':
           description: 成功
@@ -24985,11 +25177,11 @@ paths:
       - $ref: '#/components/parameters/CsrfToken'
       - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/Record'
+              $ref: '#/components/schemas/SupplierStatementDisputeInput'
       responses:
         '200':
           description: 成功
@@ -25576,6 +25768,2409 @@ components:
       type: object
       additionalProperties: true
       description: 字段以前端 src/types/*.ts 对应类型为准（草案阶段未逐字段展开）
+    # DOC-P2 2026-11-14：P2 写请求与指定响应不再使用 Record。
+    P2DecimalString:
+      type: string
+      pattern: ^-?[0-9]+(\.[0-9]{1,8})?$
+      description: 十进制字符串，不用浮点。DOC-P2 2026-11-14
+    ReportCreateInput:
+      type: object
+      additionalProperties: false
+      description: 新建报表定义。成本列要求 sku.cost:read
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 报表名称
+        sourceEntity:
+          type: string
+          enum:
+          - SalesOrder
+          - InventoryPosition
+          - StockMovement
+          - PurchaseOrder
+          - Shipment
+          - Supplier
+          - PurchaseReceipt
+          description: 来源实体闭集。见 08 第 15.10 节
+        columns:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 列
+            properties:
+              field:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 字段名，必须属于该实体详情字段
+              aggregate:
+                type: string
+                enum:
+                - none
+                - sum
+                - count
+                description: 省略表示不聚合
+            required:
+            - field
+          description: 至少一列
+          maxItems: 32
+        filters:
+          type: array
+          minItems: 0
+          items:
+            type: object
+            additionalProperties: false
+            description: 过滤
+            properties:
+              field:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 字段名
+              op:
+                type: string
+                enum:
+                - eq
+                - in
+                - gte
+                - lte
+                description: 比较符
+              value:
+                type: string
+                minLength: 1
+                maxLength: 500
+                description: 由服务端按字段类型解析
+            required:
+            - field
+            - op
+            - value
+          description: 可选过滤
+          maxItems: 32
+        groupBy:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 分组字段，必须也在 columns 里
+      required:
+      - name
+      - sourceEntity
+      - columns
+    SalesOrderShipInput:
+      type: object
+      additionalProperties: false
+      description: 单笔发货。仓库取订单 warehouseId
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        occurredAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+      required:
+      - expectedVersion
+      - occurredAt
+    SalesOrderBatchShipInput:
+      type: object
+      additionalProperties: false
+      description: 批量发货。任一失败整批回滚
+      properties:
+        orders:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 批量中的一笔
+            properties:
+              id:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 订单 id
+              expectedVersion:
+                type: integer
+                minimum: 0
+                description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+            required:
+            - id
+            - expectedVersion
+          description: 整批一个事务
+          maxItems: 50
+        occurredAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+      required:
+      - orders
+      - occurredAt
+    SalesReturnCreateInput:
+      type: object
+      additionalProperties: false
+      description: 登记退货。不在此动作入库
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: SKU 与件数
+            properties:
+              internalSku:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 内部 SKU
+              qty:
+                type: integer
+                minimum: 1
+                description: 件数，整数，至少 1。依据 07
+            required:
+            - internalSku
+            - qty
+          description: 退货行
+      required:
+      - expectedVersion
+      - lines
+    SalesReturnDisposeInput:
+      type: object
+      additionalProperties: false
+      description: 退货处置。restock 按原出库金额入库
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        disposition:
+          type: string
+          enum:
+          - restock
+          - scrap
+          - vendor
+          description: 入库 / 报废 / 退给供应商
+        occurredAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+        warehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: restock 时必填，且必须在仓库范围内
+      required:
+      - expectedVersion
+      - disposition
+      - occurredAt
+    WarehouseCreateInput:
+      type: object
+      additionalProperties: false
+      description: 新建仓库。kind=transit 由系统种子写入，请求拒绝
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 仓库名称
+        kind:
+          type: string
+          enum:
+          - domestic
+          - overseas
+          - FBA
+          description: 不得传 transit
+        country:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 国家或地区代码
+        owner:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 负责人显示名
+      required:
+      - name
+      - kind
+      - country
+    WarehouseUpdateInput:
+      type: object
+      additionalProperties: false
+      description: 至少再改一个字段，否则 EMPTY_UPDATE
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 仓库名称
+        kind:
+          type: string
+          enum:
+          - domestic
+          - overseas
+          - FBA
+          description: 不得改为 transit
+        country:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 国家或地区代码
+        owner:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 负责人显示名
+      required:
+      - expectedVersion
+    WarehouseStatusInput:
+      type: object
+      additionalProperties: false
+      description: 整批启用或停用
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            description: ULID/UUID 字符串
+          description: 仓库 id
+          maxItems: 200
+        status:
+          type: string
+          enum:
+          - active
+          - inactive
+          description: 目标状态
+        versions:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 批量状态的逐条版本
+            properties:
+              id:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: ULID/UUID 字符串
+              expectedVersion:
+                type: integer
+                minimum: 0
+                description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+            required:
+            - id
+            - expectedVersion
+          description: 与 ids 相同的 id 集合
+      required:
+      - ids
+      - status
+      - versions
+    InventoryDocCreateInput:
+      type: object
+      additionalProperties: false
+      description: 入库要 amount；出库和调拨不得带 amount
+      properties:
+        kind:
+          type: string
+          enum:
+          - in
+          - out
+          - transfer
+          description: 盘点不在此创建
+        warehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 入库或出库仓
+        sourceWarehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 调拨发出仓
+        destinationWarehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 调拨目的仓
+        lines:
+          type: array
+          minItems: 1
+          items:
+            oneOf:
+            - type: object
+              additionalProperties: false
+              description: 入库行。amount 必填且币种必须是 CNY
+              properties:
+                internalSku:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: 内部 SKU
+                qty:
+                  type: integer
+                  minimum: 1
+                  description: 件数，整数，至少 1。依据 07
+                batchId:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: 批次，可省略并由服务端新建
+                amount:
+                  $ref: '#/components/schemas/Money'
+              required:
+              - internalSku
+              - qty
+              - amount
+            - type: object
+              additionalProperties: false
+              description: 出库或调拨行。不得带 amount
+              properties:
+                internalSku:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: 内部 SKU
+                qty:
+                  type: integer
+                  minimum: 1
+                  description: 件数，整数，至少 1。依据 07
+                batchId:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: 批次
+              required:
+              - internalSku
+              - qty
+              - batchId
+          description: 行结构由 kind 决定，见 08 第 15.9 节
+      required:
+      - kind
+      - lines
+    InventoryDocReverseInput:
+      type: object
+      additionalProperties: false
+      description: 整单红字。不接受行
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        reason:
+          type: string
+          minLength: 5
+          maxLength: 2000
+          description: 原因，至少 5 个字符
+      required:
+      - expectedVersion
+      - reason
+    ReplenishmentPlanCreateInput:
+      type: object
+      additionalProperties: false
+      description: 异步计算。返回 Job。inputHash 由服务端计算
+      properties:
+        horizonDays:
+          type: integer
+          minimum: 1
+          description: 计划天数，1 到 366
+        warehouseIds:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            description: 仓库 id
+          description: 必须显式列出，省略不等于全部
+          maxItems: 50
+      required:
+      - horizonDays
+      - warehouseIds
+    ReplenishmentPlanSetLineInput:
+      type: object
+      additionalProperties: false
+      description: 只改冻结标记
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        frozen:
+          type: boolean
+          description: true 冻结，false 解冻
+      required:
+      - expectedVersion
+      - frozen
+    ReplenishmentPlanConvertInput:
+      type: object
+      additionalProperties: false
+      description: 生成采购单草稿，不提交
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        supplierId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 供应商
+      required:
+      - expectedVersion
+      - supplierId
+    DemandFactorCreateInput:
+      type: object
+      additionalProperties: false
+      description: 提议需求因子。multiplier 必须大于 0
+      properties:
+        scope:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: 'sku:、warehouse: 或 store: 加 id'
+        multiplier:
+          $ref: '#/components/schemas/P2DecimalString'
+        validFrom:
+          type: string
+          format: date
+          description: 日历日
+        validTo:
+          type: string
+          format: date
+          description: 日历日
+      required:
+      - scope
+      - multiplier
+      - validFrom
+      - validTo
+    SupplierCreateInput:
+      type: object
+      additionalProperties: false
+      description: 整单 high。审批前不对其他人可见
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 供应商名称
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        taxId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 税号。读出按字段策略脱敏
+        bankAccount:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 银行账户。读出按字段策略脱敏
+        aliases:
+          type: array
+          minItems: 0
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+            description: 别名
+          description: 别名
+          maxItems: 20
+      required:
+      - name
+      - currency
+    SupplierUpdateInput:
+      type: object
+      additionalProperties: false
+      description: 整单 high，不按字段拆动作。至少再改一个字段
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 供应商名称
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        taxId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 税号
+        bankAccount:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 银行账户
+        aliases:
+          type: array
+          minItems: 0
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+            description: 别名
+          description: 别名
+          maxItems: 20
+      required:
+      - expectedVersion
+    SupplierStatusInput:
+      type: object
+      additionalProperties: false
+      description: 整批改状态。不改银行账户
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            description: ULID/UUID 字符串
+          description: 供应商 id
+          maxItems: 200
+        status:
+          type: string
+          enum:
+          - active
+          - blocked
+          description: 启用或停用
+        versions:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 批量状态的逐条版本
+            properties:
+              id:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: ULID/UUID 字符串
+              expectedVersion:
+                type: integer
+                minimum: 0
+                description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+            required:
+            - id
+            - expectedVersion
+          description: 与 ids 相同的 id 集合
+      required:
+      - ids
+      - status
+      - versions
+    RfqCreateInput:
+      type: object
+      additionalProperties: false
+      description: 新建询价草稿
+      properties:
+        supplierIds:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            description: 供应商
+          description: 至少一家
+          maxItems: 20
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: SKU 与件数
+            properties:
+              internalSku:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 内部 SKU
+              qty:
+                type: integer
+                minimum: 1
+                description: 件数，整数，至少 1。依据 07
+            required:
+            - internalSku
+            - qty
+          description: 询价行
+        dueAt:
+          type: string
+          format: date
+          description: 日历日
+      required:
+      - supplierIds
+      - lines
+      - dueAt
+    RfqQuoteInput:
+      type: object
+      additionalProperties: false
+      description: 录入一家供应商的报价
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        supplierId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 报价行
+            properties:
+              internalSku:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 内部 SKU
+              unitPrice:
+                $ref: '#/components/schemas/P2DecimalString'
+              currency:
+                $ref: '#/components/schemas/CurrencyCode'
+            required:
+            - internalSku
+            - unitPrice
+            - currency
+          description: 报价行
+      required:
+      - expectedVersion
+      - supplierId
+      - lines
+    RfqAwardInput:
+      type: object
+      additionalProperties: false
+      description: 定标并生成采购单草稿，不提交
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        supplierId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+      required:
+      - expectedVersion
+      - supplierId
+    RfqSendInput:
+      type: object
+      additionalProperties: false
+      description: P2 不外发，只记 sent 与 delivery=not_sent
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+      required:
+      - expectedVersion
+    PurchaseContractCreateInput:
+      type: object
+      additionalProperties: false
+      description: 新建采购合同草稿
+      properties:
+        supplierId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 合同标题
+        validFrom:
+          type: string
+          format: date
+          description: 日历日
+        validTo:
+          type: string
+          format: date
+          description: 日历日
+        fileId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 已有 FileObject，可省略
+      required:
+      - supplierId
+      - title
+      - validFrom
+      - validTo
+    PurchaseOrderCreateInput:
+      type: object
+      additionalProperties: false
+      description: 非 CNY 必须带 rate。不得提交行金额
+      properties:
+        supplierId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        rate:
+          $ref: '#/components/schemas/P2DecimalString'
+        warehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 收货仓，可省略到收货时再给
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 采购行。金额由服务端计算
+            properties:
+              internalSku:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 内部 SKU
+              qty:
+                type: integer
+                minimum: 1
+                description: 件数，整数，至少 1。依据 07
+              unitPrice:
+                $ref: '#/components/schemas/P2DecimalString'
+              expectedAt:
+                type: string
+                format: date-time
+                description: UTC ISO-8601，不带本地时区
+            required:
+            - internalSku
+            - qty
+            - unitPrice
+            - expectedAt
+          description: 采购行
+      required:
+      - supplierId
+      - currency
+      - lines
+    PurchaseReceiptCreateInput:
+      type: object
+      additionalProperties: false
+      description: 部分收货允许，超收拒绝
+      properties:
+        poId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 采购单
+        warehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 收货仓
+        purchaseOrderExpectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        occurredAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: SKU 与件数
+            properties:
+              internalSku:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 内部 SKU
+              qty:
+                type: integer
+                minimum: 1
+                description: 件数，整数，至少 1。依据 07
+            required:
+            - internalSku
+            - qty
+          description: 本次收货件数，不得超收
+      required:
+      - poId
+      - warehouseId
+      - purchaseOrderExpectedVersion
+      - lines
+      - occurredAt
+    PurchaseReturnCreateInput:
+      type: object
+      additionalProperties: false
+      description: 新建采购退货草稿
+      properties:
+        poId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        warehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        purchaseOrderExpectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: SKU 与件数
+            properties:
+              internalSku:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 内部 SKU
+              qty:
+                type: integer
+                minimum: 1
+                description: 件数，整数，至少 1。依据 07
+            required:
+            - internalSku
+            - qty
+          description: 退货行
+      required:
+      - poId
+      - warehouseId
+      - purchaseOrderExpectedVersion
+      - lines
+    SupplierStatementCreateInput:
+      type: object
+      additionalProperties: false
+      description: 余额由服务端计算，调用方不提交
+      properties:
+        supplierId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        period:
+          type: string
+          minLength: 1
+          maxLength: 7
+          description: 北京时间自然月 YYYY-MM
+      required:
+      - supplierId
+      - period
+    SupplierStatementDisputeInput:
+      type: object
+      additionalProperties: false
+      description: 提出异议。不生成应付
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        reason:
+          type: string
+          minLength: 5
+          maxLength: 2000
+          description: 原因，至少 5 个字符
+      required:
+      - expectedVersion
+      - reason
+    ShipmentCreateInput:
+      type: object
+      additionalProperties: false
+      description: 两个仓库都必填，且都不能是 transit
+      properties:
+        carrierId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        originWarehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 发出仓
+        destinationWarehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 目的仓
+        eta:
+          type: string
+          format: date
+          description: 日历日
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 运单行
+            properties:
+              internalSku:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 内部 SKU
+              qty:
+                type: integer
+                minimum: 1
+                description: 件数，整数，至少 1。依据 07
+              batchId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 批次，可省略
+            required:
+            - internalSku
+            - qty
+          description: 运单行
+      required:
+      - carrierId
+      - originWarehouseId
+      - destinationWarehouseId
+      - lines
+    ShipmentChargesInput:
+      type: object
+      additionalProperties: false
+      description: 非 CNY 的行必须带 rate。P2 不分摊
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        charges:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 费用行
+            properties:
+              chargeType:
+                type: string
+                enum:
+                - freight
+                - duty
+                - customs
+                - port
+                - storage
+                - accessory
+                description: 07 A-5.2 费用类
+              amount:
+                $ref: '#/components/schemas/Money'
+              rate:
+                $ref: '#/components/schemas/P2DecimalString'
+            required:
+            - chargeType
+            - amount
+          description: 费用
+      required:
+      - expectedVersion
+      - charges
+    ShipmentDepartInput:
+      type: object
+      additionalProperties: false
+      description: 从发出仓转到系统在途仓
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        occurredAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+      required:
+      - expectedVersion
+      - occurredAt
+    ShipmentArriveInput:
+      type: object
+      additionalProperties: false
+      description: 从在途仓转到目的仓
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        occurredAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+      required:
+      - expectedVersion
+      - occurredAt
+    CarrierCreateInput:
+      type: object
+      additionalProperties: false
+      description: 新建物流商
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 物流商名称
+      required:
+      - name
+    CarrierUpdateInput:
+      type: object
+      additionalProperties: false
+      description: 修改物流商
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 物流商名称
+      required:
+      - expectedVersion
+      - name
+    CarrierStatusInput:
+      type: object
+      additionalProperties: false
+      description: 整批改状态
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            description: ULID/UUID 字符串
+          description: 物流商 id
+          maxItems: 200
+        status:
+          type: string
+          enum:
+          - active
+          - inactive
+          description: 目标状态
+        versions:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 批量状态的逐条版本
+            properties:
+              id:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: ULID/UUID 字符串
+              expectedVersion:
+                type: integer
+                minimum: 0
+                description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+            required:
+            - id
+            - expectedVersion
+          description: 与 ids 相同的 id 集合
+      required:
+      - ids
+      - status
+      - versions
+    RateCardCreateInput:
+      type: object
+      additionalProperties: false
+      description: 运价卡。重量用克，体积用立方厘米
+      properties:
+        carrierId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        chargeBasis:
+          type: string
+          enum:
+          - chargeable_weight
+          - actual_weight
+          - volume
+          - qty
+          description: 07 A-5.2 基准
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        zone:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 目的区域代码
+        bands:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 价格带
+            properties:
+              minInclusive:
+                type: integer
+                minimum: 0
+                description: 区间下界，含
+              maxExclusive:
+                type: integer
+                minimum: 0
+                description: 区间上界，不含；省略表示无上界
+              unitPrice:
+                $ref: '#/components/schemas/P2DecimalString'
+            required:
+            - minInclusive
+            - unitPrice
+          description: 按 minInclusive 升序且不得重叠
+      required:
+      - carrierId
+      - chargeBasis
+      - currency
+      - zone
+      - bands
+    RateCardUpdateInput:
+      type: object
+      additionalProperties: false
+      description: 至少再改一个字段
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        chargeBasis:
+          type: string
+          enum:
+          - chargeable_weight
+          - actual_weight
+          - volume
+          - qty
+          description: 基准
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        zone:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 目的区域代码
+        bands:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 价格带
+            properties:
+              minInclusive:
+                type: integer
+                minimum: 0
+                description: 区间下界
+              maxExclusive:
+                type: integer
+                minimum: 0
+                description: 区间上界
+              unitPrice:
+                $ref: '#/components/schemas/P2DecimalString'
+            required:
+            - minInclusive
+            - unitPrice
+          description: 整体替换价格带
+      required:
+      - expectedVersion
+    SubscriptionUpdateInput:
+      type: object
+      additionalProperties: false
+      description: 外部渠道值拒绝，不保存
+      properties:
+        listVersion:
+          type: integer
+          minimum: 0
+          description: 订阅集合版本。首次为 0
+        items:
+          type: array
+          minItems: 0
+          items:
+            type: object
+            additionalProperties: false
+            description: 订阅项
+            properties:
+              eventType:
+                type: string
+                minLength: 1
+                maxLength: 128
+                description: 事件名
+              channel:
+                type: string
+                enum:
+                - in_app
+                description: P2 只接受站内
+            required:
+            - eventType
+            - channel
+          description: 整体替换调用人的订阅
+          maxItems: 100
+      required:
+      - listVersion
+      - items
+    NotifyRuleUpdateInput:
+      type: object
+      additionalProperties: false
+      description: 不接受任意条件脚本
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        enabled:
+          type: boolean
+          description: 是否启用
+        eventType:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 事件名
+        minSeverity:
+          type: string
+          enum:
+          - info
+          - warning
+          description: 可选门槛
+      required:
+      - expectedVersion
+      - enabled
+      - eventType
+    NotifyChannelCreateInput:
+      type: object
+      additionalProperties: false
+      description: P2 可以保存配置，test 不外发
+      properties:
+        plugin:
+          type: string
+          enum:
+          - feishu
+          - wecom
+          - dingtalk
+          - email
+          - webhook
+          description: 目录已有插件
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 渠道名称
+        endpointUrl:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Webhook 地址，可省略
+        address:
+          type: string
+          minLength: 1
+          maxLength: 320
+          description: 邮件地址，可省略
+        appId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 应用标识，可省略
+        secret:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: 密钥，只写不回显
+      required:
+      - plugin
+      - name
+    NotifyChannelUpdateInput:
+      type: object
+      additionalProperties: false
+      description: 至少再改一个字段
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 渠道名称
+        enabled:
+          type: boolean
+          description: 启用或停用
+        secret:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: 轮换密钥，只写不回显
+      required:
+      - expectedVersion
+    StockCountCreateInput:
+      type: object
+      additionalProperties: false
+      description: 快照该仓结存不为 0 的账面行
+      properties:
+        warehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 盘点仓
+      required:
+      - warehouseId
+    StockCountSetLinesInput:
+      type: object
+      additionalProperties: false
+      description: 录入实盘数量
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 0
+          description: 乐观锁版本，必填。不一致返回 409 CONFLICT_VERSION
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 实盘行
+            properties:
+              internalSku:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 内部 SKU
+              batchId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 与快照批次一致；无批次则省略
+              countQty:
+                type: integer
+                minimum: 0
+                description: 件数，整数，可为 0
+            required:
+            - internalSku
+            - countQty
+          description: 只允许快照中已有的行
+      required:
+      - expectedVersion
+      - lines
+    DashboardHome:
+      type: object
+      additionalProperties: false
+      description: 有 sku.cost:read 时才出现 inventoryValue
+      properties:
+        todoCount:
+          type: integer
+          minimum: 0
+          description: 范围内待办数
+        alertCount:
+          type: integer
+          minimum: 0
+          description: 范围内未确认预警数
+        shipmentInTransitCount:
+          type: integer
+          minimum: 0
+          description: 范围内在途运单数
+        inventoryValue:
+          $ref: '#/components/schemas/Money'
+      required:
+      - todoCount
+      - alertCount
+      - shipmentInTransitCount
+    DashboardSummary:
+      type: object
+      additionalProperties: false
+      description: 先按范围过滤再计数
+      properties:
+        period:
+          type: string
+          minLength: 1
+          maxLength: 7
+          description: 北京时间 YYYY-MM
+        orderCount:
+          type: integer
+          minimum: 0
+          description: 订单数
+        shippedQty:
+          type: integer
+          minimum: 0
+          description: 已发货件数
+        purchaseOpenQty:
+          type: integer
+          minimum: 0
+          description: 未收完采购件数
+        onHandQty:
+          type: integer
+          minimum: 0
+          description: 可售现货件数
+        inventoryValue:
+          $ref: '#/components/schemas/Money'
+      required:
+      - period
+      - orderCount
+      - shippedQty
+      - purchaseOpenQty
+      - onHandQty
+    DashboardPeriods:
+      type: object
+      additionalProperties: false
+      description: 可选期间
+      properties:
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 期间
+            properties:
+              period:
+                type: string
+                minLength: 1
+                maxLength: 7
+                description: YYYY-MM
+              status:
+                type: string
+                enum:
+                - open
+                - closed
+                description: 期间状态
+            required:
+            - period
+            - status
+          description: 没有期间记录时只有当前北京月
+          maxItems: 36
+      required:
+      - items
+    DashboardTodoPage:
+      type: object
+      additionalProperties: false
+      description: 审批项只含调用人是解析审批人的单
+      properties:
+        items:
+          type: array
+          minItems: 0
+          items:
+            type: object
+            additionalProperties: false
+            description: 待办
+            properties:
+              kind:
+                type: string
+                enum:
+                - approval
+                - order_exception
+                - inventory_alert
+                description: 待办种类
+              id:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: ULID/UUID 字符串
+              dueAt:
+                type: string
+                format: date-time
+                description: UTC ISO-8601，不带本地时区
+            required:
+            - kind
+            - id
+          description: 待办
+        page:
+          type: integer
+          minimum: 1
+          description: 页码
+        pageSize:
+          type: integer
+          minimum: 1
+          description: 页大小
+        total:
+          type: integer
+          minimum: 0
+          description: 总数
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+    DashboardCalendarPage:
+      type: object
+      additionalProperties: false
+      description: 经营日历
+      properties:
+        items:
+          type: array
+          minItems: 0
+          items:
+            type: object
+            additionalProperties: false
+            description: 日历项
+            properties:
+              kind:
+                type: string
+                enum:
+                - period_close
+                - contract_end
+                - shipment_eta
+                description: 日历种类
+              at:
+                type: string
+                format: date
+                description: 日历日
+              refId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: ULID/UUID 字符串
+            required:
+            - kind
+            - at
+            - refId
+          description: 日历项
+        page:
+          type: integer
+          minimum: 1
+          description: 页码
+        pageSize:
+          type: integer
+          minimum: 1
+          description: 页大小
+        total:
+          type: integer
+          minimum: 0
+          description: 总数
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+    ReportDetail:
+      type: object
+      additionalProperties: false
+      description: 报表定义。最近结果不在本对象展开
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        version:
+          type: integer
+          minimum: 0
+          description: 版本
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 报表名称
+        sourceEntity:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 来源实体
+        columns:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            description: 列名
+          description: 列
+        updatedAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+      required:
+      - id
+      - version
+      - name
+      - sourceEntity
+      - columns
+    InventoryDocDetail:
+      type: object
+      additionalProperties: false
+      description: 库存单据详情
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        version:
+          type: integer
+          minimum: 0
+          description: 版本
+        kind:
+          type: string
+          enum:
+          - in
+          - out
+          - transfer
+          description: 单据类型
+        status:
+          type: string
+          enum:
+          - draft
+          - in_transit
+          - posted
+          - reversed
+          description: 状态
+        warehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        sourceWarehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        destinationWarehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 行
+            properties:
+              internalSku:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 内部 SKU
+              qty:
+                type: integer
+                minimum: 1
+                description: 件数，整数，至少 1。依据 07
+              batchId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: ULID/UUID 字符串
+              amount:
+                $ref: '#/components/schemas/Money'
+            required:
+            - internalSku
+            - qty
+          description: 行
+        updatedAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+      required:
+      - id
+      - version
+      - kind
+      - status
+      - lines
+    SupplierDetail:
+      type: object
+      additionalProperties: false
+      description: 供应商详情。敏感字段不单设权限点
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        version:
+          type: integer
+          minimum: 0
+          description: 版本
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 名称
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        status:
+          type: string
+          enum:
+          - draft
+          - active
+          - blocked
+          description: 状态
+        taxId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 无 supplier:write 时脱敏
+        bankAccount:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 无 supplier:write 时脱敏
+        aliases:
+          type: array
+          minItems: 0
+          items:
+            type: string
+            minLength: 1
+            maxLength: 128
+            description: 别名
+          description: 别名
+        updatedAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+      required:
+      - id
+      - version
+      - name
+      - currency
+      - status
+    RfqDetail:
+      type: object
+      additionalProperties: false
+      description: 询价详情
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        version:
+          type: integer
+          minimum: 0
+          description: 版本
+        status:
+          type: string
+          enum:
+          - draft
+          - sent
+          - quoted
+          - awarded
+          description: 状态
+        delivery:
+          type: string
+          enum:
+          - not_sent
+          - not_applicable
+          description: P2 的 sent 仍是 not_sent
+        dueAt:
+          type: string
+          format: date
+          description: 日历日
+        supplierIds:
+          type: array
+          minItems: 0
+          items:
+            type: string
+            minLength: 1
+            maxLength: 64
+            description: ULID/UUID 字符串
+          description: 供应商
+        updatedAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+      required:
+      - id
+      - version
+      - status
+      - delivery
+    PurchaseContractDetail:
+      type: object
+      additionalProperties: false
+      description: 采购合同详情
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        version:
+          type: integer
+          minimum: 0
+          description: 版本
+        supplierId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: 标题
+        status:
+          type: string
+          enum:
+          - draft
+          - active
+          - expired
+          description: 状态
+        validFrom:
+          type: string
+          format: date
+          description: 日历日
+        validTo:
+          type: string
+          format: date
+          description: 日历日
+        fileId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        updatedAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+      required:
+      - id
+      - version
+      - supplierId
+      - title
+      - status
+      - validFrom
+      - validTo
+    PurchaseOrderDetail:
+      type: object
+      additionalProperties: false
+      description: 采购单详情。金额由服务端计算
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        version:
+          type: integer
+          minimum: 0
+          description: 版本
+        supplierId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        rate:
+          $ref: '#/components/schemas/P2DecimalString'
+        status:
+          type: string
+          enum:
+          - draft
+          - pending
+          - approved
+          - rejected
+          - partially_received
+          - received
+          - closed
+          - cancelled
+          description: 状态
+        total:
+          $ref: '#/components/schemas/Money'
+        baseTotal:
+          $ref: '#/components/schemas/Money'
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 行
+            properties:
+              internalSku:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 内部 SKU
+              qty:
+                type: integer
+                minimum: 1
+                description: 件数，整数，至少 1。依据 07
+              unitPrice:
+                $ref: '#/components/schemas/P2DecimalString'
+              expectedAt:
+                type: string
+                format: date-time
+                description: UTC ISO-8601，不带本地时区
+              lineAmount:
+                $ref: '#/components/schemas/Money'
+              baseLineAmount:
+                $ref: '#/components/schemas/Money'
+            required:
+            - internalSku
+            - qty
+            - unitPrice
+            - lineAmount
+          description: 行
+        updatedAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+      required:
+      - id
+      - version
+      - supplierId
+      - currency
+      - status
+      - lines
+    ShipmentDetail:
+      type: object
+      additionalProperties: false
+      description: 头程运单详情
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        version:
+          type: integer
+          minimum: 0
+          description: 版本
+        status:
+          type: string
+          enum:
+          - planned
+          - in_transit
+          - arrived
+          - closed
+          description: 状态
+        carrierId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        originWarehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 发出仓
+        destinationWarehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 目的仓
+        eta:
+          type: string
+          format: date
+          description: 日历日
+        lines:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            description: 运单行
+            properties:
+              internalSku:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: 内部 SKU
+              qty:
+                type: integer
+                minimum: 1
+                description: 件数，整数，至少 1。依据 07
+              batchId:
+                type: string
+                minLength: 1
+                maxLength: 64
+                description: ULID/UUID 字符串
+            required:
+            - internalSku
+            - qty
+          description: 运单行
+        charges:
+          type: array
+          minItems: 0
+          items:
+            type: object
+            additionalProperties: false
+            description: 费用
+            properties:
+              chargeType:
+                type: string
+                minLength: 1
+                maxLength: 32
+                description: 费用类型
+              amount:
+                $ref: '#/components/schemas/Money'
+            required:
+            - chargeType
+            - amount
+          description: 费用
+        updatedAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+      required:
+      - id
+      - version
+      - status
+      - originWarehouseId
+      - destinationWarehouseId
+      - lines
+    NotificationMessage:
+      type: object
+      additionalProperties: false
+      description: 只返回调用人自己的消息
+      properties:
+        messageId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        kind:
+          type: string
+          enum:
+          - inventory_alert
+          - order_exception
+          - approval
+          - shipment
+          - rfq_recorded
+          - channel_test
+          - replenishment
+          description: 站内消息种类
+        status:
+          type: string
+          enum:
+          - unread
+          - read
+          description: 已读状态
+        createdAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+        refEntity:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 关联实体
+        refId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+      required:
+      - messageId
+      - kind
+      - status
+      - createdAt
+    NotificationPage:
+      type: object
+      additionalProperties: false
+      description: 站内消息分页
+      properties:
+        items:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/NotificationMessage'
+          description: 消息
+        page:
+          type: integer
+          minimum: 1
+          description: 页码
+        pageSize:
+          type: integer
+          minimum: 1
+          description: 页大小
+        total:
+          type: integer
+          minimum: 0
+          description: 总数
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+    OnHandRow:
+      type: object
+      additionalProperties: false
+      description: 不含在途，不按批次
+      properties:
+        warehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        internalSku:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 内部 SKU
+        onHand:
+          type: integer
+          minimum: 0
+          description: 可售现货
+        reserved:
+          type: integer
+          minimum: 0
+          description: 预留
+        available:
+          type: integer
+          minimum: 0
+          description: onHand 减 reserved
+      required:
+      - warehouseId
+      - internalSku
+      - onHand
+      - reserved
+      - available
+    OnHandPage:
+      type: object
+      additionalProperties: false
+      description: on-hand 分页
+      properties:
+        items:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/OnHandRow'
+          description: 行
+        page:
+          type: integer
+          minimum: 1
+          description: 页码
+        pageSize:
+          type: integer
+          minimum: 1
+          description: 页大小
+        total:
+          type: integer
+          minimum: 0
+          description: 总数
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+    BalanceRow:
+      type: object
+      additionalProperties: false
+      description: 含在途仓。成本字段受 sku.cost:read 约束
+      properties:
+        warehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        warehouseKind:
+          type: string
+          enum:
+          - domestic
+          - overseas
+          - FBA
+          - transit
+          description: 在途是 transit 行
+        internalSku:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 内部 SKU
+        batchId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        balanceQty:
+          type: integer
+          minimum: 0
+          description: 结存件数
+        balanceValue:
+          $ref: '#/components/schemas/Money'
+        movingAverageUnitCost:
+          $ref: '#/components/schemas/P2DecimalString'
+      required:
+      - warehouseId
+      - internalSku
+      - batchId
+      - balanceQty
+    BalancePage:
+      type: object
+      additionalProperties: false
+      description: balances 分页
+      properties:
+        items:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/BalanceRow'
+          description: 行
+        page:
+          type: integer
+          minimum: 1
+          description: 页码
+        pageSize:
+          type: integer
+          minimum: 1
+          description: 页大小
+        total:
+          type: integer
+          minimum: 0
+          description: 总数
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+    StockMovementPage:
+      type: object
+      additionalProperties: false
+      description: 库存流水。不用 unitCost
+      properties:
+        items:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/StockLedgerEntry'
+          description: 流水
+        page:
+          type: integer
+          minimum: 1
+          description: 页码
+        pageSize:
+          type: integer
+          minimum: 1
+          description: 页大小
+        total:
+          type: integer
+          minimum: 0
+          description: 总数
+      required:
+      - items
+      - page
+      - pageSize
+      - total
+    StockCountLine:
+      type: object
+      additionalProperties: false
+      description: 未录入的行没有 countQty
+      properties:
+        internalSku:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 内部 SKU
+        batchId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        bookQty:
+          type: integer
+          minimum: 0
+          description: 账面件数
+        countQty:
+          type: integer
+          minimum: 0
+          description: 件数，整数，可为 0
+      required:
+      - internalSku
+      - bookQty
+    StockCountDetail:
+      type: object
+      additionalProperties: false
+      description: 盘点详情
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        version:
+          type: integer
+          minimum: 0
+          description: 版本
+        warehouseId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: ULID/UUID 字符串
+        status:
+          type: string
+          enum:
+          - draft
+          - counting
+          - submitted
+          - approved
+          - posted
+          description: 状态
+        lines:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/StockCountLine'
+          description: 行
+        updatedAt:
+          type: string
+          format: date-time
+          description: UTC ISO-8601，不带本地时区
+      required:
+      - id
+      - version
+      - warehouseId
+      - status
+      - lines
+    StockCountPage:
+      type: object
+      additionalProperties: false
+      description: 盘点列表
+      properties:
+        items:
+          type: array
+          minItems: 0
+          items:
+            $ref: '#/components/schemas/StockCountDetail'
+          description: 盘点单
+        page:
+          type: integer
+          minimum: 1
+          description: 页码
+        pageSize:
+          type: integer
+          minimum: 1
+          description: 页大小
+        total:
+          type: integer
+          minimum: 0
+          description: 总数
+      required:
+      - items
+      - page
+      - pageSize
+      - total
     ActionInput:
       type: object
       properties:
@@ -26380,6 +28975,7 @@ components:
           description: ULID/UUID 字符串
         inputHash:
           type: string
+          description: SHA-256 小写十六进制。算法见 08 第 15.13 节。调用方不提交，由服务端计算
         lines:
           type: array
           items:
