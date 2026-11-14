@@ -49,7 +49,7 @@ from crosserp.db.repo.imports import (
     get_successful_import_by_sha256,
     insert_fee,
     insert_fee_reference,
-    insert_import_batch,
+    insert_import_batch_with_id,
     insert_order_line,
     insert_raw_row,
     insert_settlement,
@@ -91,15 +91,36 @@ def import_file(
     只有已成功的批次才算重复。失败批次可以重导。旧失败记录保留。
     文件打不开时也写一条失败批次。sha256 留空。
     """
+    return _import_file(session, path, connector, mapping, uuid4())
+
+
+def import_file_as(
+    session: Session,
+    path: Path,
+    connector: FileConnector,
+    batch_id: UUID,
+) -> ImportResult:
+    """以预定批次号导入。写操作必须放在动作执行器的业务动作里。"""
+    return _import_file(session, path, connector, None, batch_id)
+
+
+def _import_file(
+    session: Session,
+    path: Path,
+    connector: FileConnector,
+    mapping: ColumnMapping | None,
+    batch_id: UUID,
+) -> ImportResult:
     try:
         file_name = _file_name(path)
         digest = _file_sha256(path)
     except FileUnreadableError as exc:
-        return _record_unreadable(session, path, connector, mapping, str(exc))
+        return _record_unreadable(session, path, connector, mapping, batch_id, str(exc))
     _reject_duplicate(session, digest)
     failed = get_latest_failed_import_by_sha256(session, digest)
-    batch = insert_import_batch(
+    batch = insert_import_batch_with_id(
         session,
+        batch_id=batch_id,
         connector_id=connector.id,
         connector_version=connector.version,
         file_name=file_name,
@@ -564,12 +585,14 @@ def _record_unreadable(
     path: Path,
     connector: FileConnector,
     mapping: ColumnMapping | None,
+    batch_id: UUID,
     message: str,
 ) -> ImportResult:
     """文件打不开时留下失败批次。算不出指纹。sha256 留空。"""
-    return record_unreadable_file(
+    return _record_failed_unreadable(
         session,
         path,
+        batch_id=batch_id,
         connector_id=connector.id,
         connector_version=connector.version,
         mapping=mapping,
@@ -587,12 +610,35 @@ def record_unreadable_file(
     message: str,
 ) -> ImportResult:
     """为尚未能识别连接器的不可读文件留下失败批次。"""
-    batch = insert_import_batch(
+    return _record_failed_unreadable(
         session,
+        path,
+        batch_id=uuid4(),
+        connector_id=connector_id,
+        connector_version=connector_version,
+        mapping=mapping,
+        message=message,
+    )
+
+
+def _record_failed_unreadable(
+    session: Session,
+    path: Path,
+    *,
+    batch_id: UUID,
+    connector_id: str,
+    connector_version: str,
+    mapping: ColumnMapping | None,
+    message: str,
+) -> ImportResult:
+    batch = insert_import_batch_with_id(
+        session,
+        batch_id=batch_id,
         connector_id=connector_id,
         connector_version=connector_version,
         file_name=_display_file_name(path),
         file_sha256=None,
+        retry_of_batch_id=None,
         imported_at=datetime.now(UTC),
     )
     mark_import_batch(

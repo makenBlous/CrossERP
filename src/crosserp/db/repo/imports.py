@@ -7,7 +7,7 @@ import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -79,7 +79,32 @@ def insert_import_batch(
     imported_at: datetime,
 ) -> ImportBatch:
     """新建 running 批次。row_count 与 error_count 从 0 开始。"""
+    return insert_import_batch_with_id(
+        session,
+        batch_id=uuid4(),
+        connector_id=connector_id,
+        connector_version=connector_version,
+        file_name=file_name,
+        file_sha256=file_sha256,
+        retry_of_batch_id=retry_of_batch_id,
+        imported_at=imported_at,
+    )
+
+
+def insert_import_batch_with_id(
+    session: Session,
+    *,
+    batch_id: UUID,
+    connector_id: str,
+    connector_version: str,
+    file_name: str,
+    file_sha256: str | None,
+    retry_of_batch_id: UUID | None,
+    imported_at: datetime,
+) -> ImportBatch:
+    """按调用方给出的主键新建 running 批次。"""
     batch = ImportBatch(
+        id=batch_id,
         connector_id=connector_id,
         connector_version=connector_version,
         file_name=file_name,
