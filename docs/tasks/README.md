@@ -2,7 +2,7 @@
 
 > 本目录是后端开发任务的**唯一来源**。每个功能包、每个已拆分的单功能各有一个文件，写明方向、依赖、必须复用的共用函数、验收标准和当前进度。开发 agent、独立验收 agent 和监督方都读这里；新任务卡只从这里生成。
 > 设计依据：[08 后端模块与 API 设计 v4](../design/08-后端模块与API设计.md)（含[实体目录](../design/08/ontology-entities.yaml)、[OpenAPI 草案](../design/08/openapi-draft.yaml)）和 [07 成本记账与补货计划补齐](../design/07-成本记账与补货计划补齐.md)。
-> 进度更新于 2026-11-13 15:32（北京时间）。P0–P1 状态按 main 核对。P2–P5 仍未开工。
+> 进度更新于 2026-11-14 15:59（北京时间）。P1 已复验不通过，FIX 待做，P2 拆分草案已导入。P3–P5 仍未开工、功能拆分待定。P1 未关闭。已合入只表示代码在 main 上，不表示包级验收通过。
 
 ## 怎么读
 
@@ -40,7 +40,7 @@ P5-01/02 ← P0、P2、P3；P5-03 ← 全部
 
 ## 进度表
 
-状态：**已合入**（在 main 上）/ **合入中**（合并任务进行中）/ **待合并**（已在功能工作树提交，等合并）/ **未开工** / **待定**（还没拆成功能文件）。
+状态：**已合入**（在 main 上）/ **合入中**（合并任务进行中）/ **待合并**（已在功能工作树提交，等合并）/ **未开工** / **待定**（还没拆成功能文件）/ **草案**（已拆文件，FIX-1～5 和 DOC-P2 完成前不开工）。P1 复验不通过，不能把已合入写成已关闭。
 
 ### P0 底座（3 个功能包）
 
@@ -77,7 +77,7 @@ P5-01/02 ← P0、P2、P3；P5-03 ← 全部
 | └ 问题处理与转交 | [P1-02-issue](p1/P1-02-issue.md) | 已合入 | 7ea9dfa、498058c |
 | └ 投射与替代 | [P1-02-project](p1/P1-02-project.md) | 已合入 | d1631e0、498058c |
 | └ 映射规则版本 | [P1-02-rules](p1/P1-02-rules.md) | 已合入 | cc616fa、498058c |
-| P1-03 结算对账快赢 | [包](p1/P1-03-finance.md) | 已开发部分已合入 | 050e9f5 |
+| P1-03 结算对账快赢 | [包](p1/P1-03-finance.md) | 24 个接口已合入（050e9f5、618be84、3891276、4db5c7b），P1 待 FIX-1～6 验收 | 050e9f5 |
 | └ 结算查询 | [P1-03-settle](p1/P1-03-settle.md) | 已合入 | 740ac97、050e9f5 |
 | └ 对账运行 | [P1-03-recon](p1/P1-03-recon.md) | 已合入 | 67f3bb1、050e9f5 |
 | └ 对账异常 | [P1-03-reconissue](p1/P1-03-reconissue.md) | 已合入 | 199d1b3、050e9f5 |
@@ -87,12 +87,30 @@ P5-01/02 ← P0、P2、P3；P5-03 ← 全部
 | └ 财务导入 | [P1-03-imports](p1/P1-03-imports.md) | 已合入 | 4db5c7b |
 | └ 费用与列映射 | [P1-03-feemap](p1/P1-03-feemap.md) | 已合入 | 3891276 |
 
-### P2–P5（10 个功能包，均未开工，功能拆分待定）
+### P1 修复与设计补齐（2026-11-14 独立只读验收：不通过）
+
+一次一块，合回后再开下一块。顺序：FIX-0 → FIX-1 → FIX-2 → FIX-3 → FIX-5 → FIX-4 → FIX-6。DOC-P2 不得与 FIX-3 同时改 `08/ontology-entities.yaml`；FIX-3 合回后再改该文件。FIX-1～5 与 DOC-P2 全部合入后才开 P2。FIX-6 是 P1 关闭的必要条件；MySQL 未验证时不得称 P1 通过。D4 待 maken 决定，此前不启动 MySQL。
+
+| 块 | 文件 | 状态 | 顺序 |
+|---|---|---|---|
+| FIX-0 文档 | [FIX-0-docs](p1/fix/FIX-0-docs.md) | 本提交已执行；独立验收未做 | 1 |
+| FIX-1 合并检查 | [FIX-1-guard](p1/fix/FIX-1-guard.md) | 待做 | 2 |
+| FIX-2 财务导入 | [FIX-2-imports](p1/fix/FIX-2-imports.md) | 待做 | 3 |
+| FIX-3 目录风险档 | [FIX-3-catalog](p1/fix/FIX-3-catalog.md) | 待做 | 4 |
+| FIX-5 审计 diff | [FIX-5-audit](p1/fix/FIX-5-audit.md) | 待做；须在 FIX-4 和 P2 之前合回 | 5 |
+| FIX-4 审批生效 | [FIX-4-approval](p1/fix/FIX-4-approval.md) | 待做 | 6 |
+| FIX-6 包级验收 | [FIX-6-acceptance](p1/fix/FIX-6-acceptance.md) | 待做；P1 关闭必要条件 | 7 |
+| DOC-P2 设计缺口 | [DOC-P2-design](p1/fix/DOC-P2-design.md) | 待做；FIX-3 合回后再改目录 yaml | FIX-3 之后、P2 之前 |
+
+### P2–P5
+
+P2 已拆单功能草案，未开工。P3–P5 仍未开工，功能拆分待定。
 
 | 功能包 | 文件 | 08 v4 依据 | 状态 |
 |---|---|---|---|
-| P2-01 订单、库存与物流 | [包](p2/P2-01-order-inventory-logistics.md) | 5.6、5.7、5.9 | 未开工，拆分待定 |
-| P2-02 补货、采购与站内通知 | [包](p2/P2-02-replenishment-procurement-notify.md) | 5.7、5.8、5.17、5.4；07 | 未开工，拆分待定 |
+| P2-00 仓库数据范围 | [P2-00-whscope](p2/P2-00-whscope.md) | IAM 范围 | 草案；FIX-1～5 和 DOC-P2 完成后开工 |
+| P2-01 订单、库存与物流 | [包](p2/P2-01-order-inventory-logistics.md) | 5.6、5.7、5.9 | 草案；FIX-1～5 和 DOC-P2 完成后开工 |
+| P2-02 补货、采购与站内通知 | [包](p2/P2-02-replenishment-procurement-notify.md) | 5.7、5.8、5.17、5.4；07 | 草案；FIX-1～5 和 DOC-P2 完成后开工 |
 | P3-01 资金、总账、核销与税务 | [包](p3/P3-01-finance-ledger-tax.md) | 5.10–5.13；07 | 未开工，拆分待定 |
 | P3-02 数字孪生与推演 | [包](p3/P3-02-twin.md) | 5.25、9.5 | 未开工，拆分待定 |
 | P4-01 智能体中心与委托通行证 | [包](p4/P4-01-agent.md) | 5.22、10 | 未开工，拆分待定 |
@@ -102,15 +120,19 @@ P5-01/02 ← P0、P2、P3；P5-03 ← 全部
 | P5-02 行政、CRM 与广告 | [包](p5/P5-02-office-crm-ads.md) | 5.19、5.15、5.14 | 未开工，拆分待定 |
 | P5-03 IM 审批与全量回归 | [包](p5/P5-03-im-approval-regression.md) | 5.16、5.17、4.11 | 未开工，拆分待定 |
 
-16 个功能包中：P0-01、P0-02、P0-03、P1-01、P1-02、P1-03 已合入。第 5.10 节来源为「推断」的接口属 P3。P2–P5 共 10 个包未开工。
+P0-01、P0-02、P0-03、P1-01、P1-02、P1-03 的代码已合入 main。2026-11-14 独立只读验收：P1 不通过，未关闭，FIX-1～6 待做。第 5.10 节来源为「推断」的接口属 P3。P2 草案已导入，未开工。P3–P5 仍拆分待定。
+
+P2-01 单功能草案：[warehouse](p2/P2-01-warehouse.md)、[stockledger](p2/P2-01-stockledger.md)、[invdoc](p2/P2-01-invdoc.md)、[count](p2/P2-01-count.md)、[alert](p2/P2-01-alert.md)、[order](p2/P2-01-order.md)、[ship](p2/P2-01-ship.md)、[return](p2/P2-01-return.md)、[orderexc](p2/P2-01-orderexc.md)、[carrier](p2/P2-01-carrier.md)、[shipment](p2/P2-01-shipment.md)、[tracking](p2/P2-01-tracking.md)、[freight](p2/P2-01-freight.md)。
+
+P2-02 单功能草案：[supplier](p2/P2-02-supplier.md)、[po](p2/P2-02-po.md)、[receipt](p2/P2-02-receipt.md)、[preturn](p2/P2-02-preturn.md)、[rfq](p2/P2-02-rfq.md)、[contract](p2/P2-02-contract.md)、[score](p2/P2-02-score.md)、[statement](p2/P2-02-statement.md)、[plan](p2/P2-02-plan.md)、[demand](p2/P2-02-demand.md)、[notify](p2/P2-02-notify.md)、[notifyset](p2/P2-02-notifyset.md)、[dash](p2/P2-02-dash.md)、[reports](p2/P2-02-reports.md)。
 
 ## 新任务卡怎么生成
 
 1. 从本目录对应功能文件出发写任务卡（工作树、端口、测试库、基线提交写在任务卡里），任务卡只能补充或收紧，不能放松功能文件和 rules.md。
-2. P2–P5 开工前，先在功能包文件的"功能拆分"一节按 08 第 5 节接口表逐行拆出单功能文件（含逐条验收标准），提交后再开发。
+2. P2 单功能草案已导入 `p2/`，状态为草案；FIX-1～5 和 DOC-P2 全部合入后才开工，不在草案上直接开发。P3–P5 开工前仍先在功能包文件的"功能拆分"一节拆出单功能文件，提交后再开发。
 3. 合并后更新功能文件的"状态"和"进度"、本页进度表，以及 [项目记忆](../PROJECT_MEMORY.md)。
 
 ## 旧任务卡归档
 
 - 仓库内：T01–T56 历史任务卡、旧索引和 `backend-phases.md`（P0–P5 旧任务卡）已用 `git mv` 移到 [_archive/](_archive/README.md)，保留历史；新文件顶部注明对应的旧卡。
-- 仓库外：`%TEMP%\cx-pw\backend\TASK-*.md`、`COMMON.md`、`NODEF.md`、`DBISO.md`、`P1-*-COMMON.md` 及监督方本地副本，在正在进行的 merge-p0-tail、merge-p1-ing、merge-p1-fin、sec-scope2 全部完成前不移动、不修改；全部完成后移到同级 `_archive/` 子目录（不删除），之后新任务卡只从本目录生成。
+- 仓库外：merge-p0-tail、merge-p1-ing、merge-p1-fin、sec-scope2 已合入 main，不再是进行中。2026-11-14 15:59 查看 `%TEMP%\cx-pw\backend\`，没有 `_archive/` 子目录；旧卡是否已逐份归档未核实，本轮不移动、不修改。之后新任务卡只从本目录生成。

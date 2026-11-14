@@ -1,7 +1,7 @@
 # 订单、库存与物流（P2-01-order-inventory-logistics 功能包）
 
 - **旧任务卡：** [backend-phases.md P2-01](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 未开工
+- **状态：** 草案已导入，未开工（FIX-1～5 和 DOC-P2 完成后开工）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
@@ -27,12 +27,21 @@ P1-01、P1-02、P0-03。
 
 ## 功能拆分（每个功能一个文件、一个工作树）
 
-**待定。** 开工前从当时的 main 出发，按 08 第 5 节对应小节的接口表逐行拆成单功能文件（一个功能或一组必须耦合开发的功能一个文件、一个工作树），并在本节列出。下面只是按 08 小节划分的拆分方向，不是定稿：
+**草案已导入（2026-11-14），未开工。** 状态：草案；FIX-1～5 和 DOC-P2 完成后开工。不在草案上直接开发。
 
-- 订单与售后（08 第 5.6 节）
-- 仓库与库存台账、移动加权流水（08 第 5.7 节库存部分）
-- 盘点与过账（08 第 5.7 节）
-- 物流与头程（08 第 5.9 节）
+- [P2-01-warehouse](P2-01-warehouse.md)
+- [P2-01-stockledger](P2-01-stockledger.md)
+- [P2-01-invdoc](P2-01-invdoc.md)
+- [P2-01-count](P2-01-count.md)
+- [P2-01-alert](P2-01-alert.md)
+- [P2-01-order](P2-01-order.md)
+- [P2-01-ship](P2-01-ship.md)
+- [P2-01-return](P2-01-return.md)
+- [P2-01-orderexc](P2-01-orderexc.md)
+- [P2-01-carrier](P2-01-carrier.md)
+- [P2-01-shipment](P2-01-shipment.md)
+- [P2-01-tracking](P2-01-tracking.md)
+- [P2-01-freight](P2-01-freight.md)
 
 ## 包级验收标准（全部功能合入后逐条验证）
 
@@ -49,7 +58,7 @@ P1-01、P1-02、P0-03。
 
 ## 进度
 
-未开工。
+草案已导入，未开工。FIX-1～5 和 DOC-P2 完成后才开工。
 
 ## 待定 / 需拍板
 

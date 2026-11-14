@@ -1,7 +1,7 @@
 # 补货、采购与站内通知（P2-02-replenishment-procurement-notify 功能包）
 
 - **旧任务卡：** [backend-phases.md P2-02](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 未开工
+- **状态：** 草案已导入，未开工（FIX-1～5 和 DOC-P2 完成后开工）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
@@ -11,11 +11,11 @@
 
 ## 范围
 
-`replenishment`、`procurement`、`notifications`、`workspace`；路径前缀 `/replenishment`、`/procurement`、`/notifications`、`/workspace`。补货计算、到岸成本相关口径见 [07 设计](../../design/07-成本记账与补货计划补齐.md)。 依据 08 v4 第 5.7 节（补货部分）、第 5.8 节（proc，32 个）、第 5.17 节（notify 的站内部分）、第 5.4 节（dash，10 个）；补货计算见 07 设计。
+路径前缀 `/inventory/replenishment/*`、`/procurement/*`、`/notify/*`、`/dashboard/*`、`/reports/*`。补货计算、到岸成本相关口径见 [07 设计](../../design/07-成本记账与补货计划补齐.md)。依据 08 v4 第 5.7 节（补货部分）、第 5.8 节（proc，32 个）、第 5.17 节（notify 的站内部分）、第 5.4 节（dash，10 个）；补货计算见 07 设计。
 
 ## 涉及实体
 
-`ReplenishmentPlan`、`PurchaseRequest`、`PurchaseOrder`、`GoodsReceipt`、`Notification`、`Task`。
+`ReplenishmentPlan`、`DemandFactor`、`Supplier`、`PurchaseOrder`、`PurchaseReceipt`、`PurchaseReturn`、`Rfq`、`PurchaseContract`、`SupplierScore`、`SupplierStatement`、`Notification`、`Subscription`、`NotifyRule`、`NotifyChannel`、`DashboardView`、`Report` 等。
 
 ## 权限与 AI 风险
 
@@ -27,12 +27,22 @@ P2-01、P0-03。
 
 ## 功能拆分（每个功能一个文件、一个工作树）
 
-**待定。** 开工前从当时的 main 出发，按 08 第 5 节对应小节的接口表逐行拆成单功能文件（一个功能或一组必须耦合开发的功能一个文件、一个工作树），并在本节列出。下面只是按 08 小节划分的拆分方向，不是定稿：
+**草案已导入（2026-11-14），未开工。** 状态：草案；FIX-1～5 和 DOC-P2 完成后开工。不在草案上直接开发。
 
-- 补货计划与试算（08 第 5.7 节补货部分 + 07 设计）
-- 供应商与采购单（08 第 5.8 节）
-- 收货与退货（08 第 5.8 节）
-- 站内通知与工作台（08 第 5.17、5.4 节）
+- [P2-02-supplier](P2-02-supplier.md)
+- [P2-02-po](P2-02-po.md)
+- [P2-02-receipt](P2-02-receipt.md)
+- [P2-02-preturn](P2-02-preturn.md)
+- [P2-02-rfq](P2-02-rfq.md)
+- [P2-02-contract](P2-02-contract.md)
+- [P2-02-score](P2-02-score.md)
+- [P2-02-statement](P2-02-statement.md)
+- [P2-02-plan](P2-02-plan.md)
+- [P2-02-demand](P2-02-demand.md)
+- [P2-02-notify](P2-02-notify.md)
+- [P2-02-notifyset](P2-02-notifyset.md)
+- [P2-02-dash](P2-02-dash.md)
+- [P2-02-reports](P2-02-reports.md)
 
 ## 包级验收标准（全部功能合入后逐条验证）
 
@@ -48,7 +58,7 @@ P2-01、P0-03。
 
 ## 进度
 
-未开工。
+草案已导入，未开工。FIX-1～5 和 DOC-P2 完成后才开工。前缀与实体名已按目录改正。
 
 ## 待定 / 需拍板
 

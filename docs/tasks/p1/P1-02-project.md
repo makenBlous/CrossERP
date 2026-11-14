@@ -34,7 +34,7 @@ P1-02-core、P1-01（投射目标）。
 10. 写动作经 `make_action_dispatcher(session, permission_service)` 在请求事务里派发；`api_endpoint` 声明 entity/action/permission/riskTier/idempotency 与 OpenAPI 草案一致。
 11. 范围外写返回 403 `DATA_SCOPE_DENIED`；无权 404；未登录 401。
 12. AI 按风险档：medium 直接执行并写 `agent_undo` 撤销记录（且有一条"撤销成功"测试）；high 只生成审批，审批前业务数据不变；critical AI 拒绝。人发起 high 按 ApprovalSubmission 的 `required/auto_effective/awaiting_initiator` 处理，不能自批。
-13. 幂等：同人同键同体回放原响应；同键不同体 409；他人同键不可见（无权 404）；未登录同键 401 不回放；权限收回后回放 404。
+13. 幂等：同人同键同体回放原响应；同键不同体 409；他人同键各自独立执行（不可见首次结果，不返回 404）；未登录同键 401 不回放；权限收回后回放 404。
 14. `expectedVersion` 冲突返回 409，不覆盖。
 15. 审计记录含 `actor_type`、`on_behalf_of`、`request_id`；AI 发起时含 agent 字段。
 16. 请求结束后用全新 Session 能查到写入结果（真实提交）。
