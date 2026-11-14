@@ -168,8 +168,8 @@ IM 回调 / 定时任务 / 命令行 ─────┘
 | 审批单（现有，扩展） | draft → pending →（多级 step）→ approved / rejected；approved → exported；rejected → draft；**新增** pending → withdrawn（提交人撤回，推断）；**v4**：提交时由审批人解析器分流，draft → pending（有审批人）/ auto_effective（无审批人，直接生效并留痕）/ awaiting_initiator（AI 发起的高风险或钱账动作无审批人，等发起人本人确认）→ approved |
 | 凭证 | draft → pending → approved → posted；posted 不可改，只能生成全额红字冲销凭证（draft→…→posted），双向关联 `reverses/reversedBy` |
 | 采购单 | draft → pending → approved → partially_received → received → closed；draft/pending/approved（未收货）→ cancelled |
-| 库存单据（入/出/调拨） | draft → posted（生成流水与成本层）；posted 只能红字 |
-| 盘点单 | draft → counting → submitted → approved → posted（盘盈亏凭证草稿） |
+| 库存单据（入/出/调拨） | 入库/出库：draft → posted；调拨：draft → in_transit → posted。posted 或 in_transit 只能红字。见第 15.9 节 |
+| 盘点单 | draft → counting → submitted → approved → posted。创建、录入、列表、详情见第 15.5 节。过账只写库存流水，不写凭证 |
 | 头程运单 | planned → in_transit（在途物资）→ arrived（转库存）→ closed；费用 → 到岸成本分摊单 draft → pending → approved → posted |
 | 补货计划 | running → ready →（行 frozen / converted→采购单草稿）→ superseded（新版本生成时） |
 | 会计期间 | open → closing（清单检查）→ closed → reopen_requested → reopened（反结账审批通过，申请人不能自批）→ closed |
@@ -208,7 +208,7 @@ IM 回调 / 定时任务 / 命令行 ─────┘
 
 - **权限点目录**：以前端 `permissionCatalog`（811 点，`doctype:action`，含字段级）为准，由各模块 manifest 注册入库。旧的 15 个后端权限点通过映射表兼容，例如 `report.read` → `report:read`、`approval.decide` → `approval:approve`，测试不删。
 - **角色**：可新建、复制、停用；16 个预置模板 + 5 个旧角色作为种子数据。支持多层继承，禁止循环；一人可挂多个角色。
-- **有效权限** = 继承链上的所有「允许」∪ 用户例外 ∪ 未过期的临时授权，再减去任一来源的显式拒绝（**拒绝优先**）。数据范围取各角色并集，再与 AI 收窄规则取交集；字段权限在序列化时去掉，不靠前端隐藏（02 第 13 节）。
+- **有效权限** = 继承链上的所有「允许」∪ 用户例外 ∪ 未过期的临时授权，再减去任一来源的显式拒绝（**拒绝优先**）。数据范围取各角色并集，再与 AI 收窄规则取交集；字段权限在序列化时去掉，不靠前端隐藏（02 第 13 节）。店铺与仓库同时存在时取交集；`purchaseOrder`、`department`、`self`、`skuCategory` 未实现，请求直接拒绝，不得当成全部。规则见第 15.2 节。
 - **每个接口都是一个实体动作的投影**（`x-crosserp.entity/action`），动作在实体目录里绑定权限点。每个接口在路由声明 `x-permission`（见 OpenAPI 的 `x-crosserp.permission`），由统一依赖 `require(perm)` 校验。数据范围由仓储层统一注入过滤条件（店铺 / 部门 / 本人 / 负责人 / 仓库 / 金额门槛）。列表、详情、导出、AI 工具调用都走同一个过滤函数。
 - **无权与不存在一律返回 404**，防止枚举。超出范围的写操作返回 403 `DATA_SCOPE_DENIED`。
 
@@ -311,7 +311,7 @@ IM 回调 / 定时任务 / 命令行 ─────┘
 
 - **金额**：一律用 `Money = {amountMinor: int64, currency}`，`amountMinor` 为**万分位整数**（SCALE=10000）。这与前端 `utils/money.ts` 的 `Minor` 和后端 `Money4` 一致，不用浮点。移动加权单价、汇率这类需要更高精度的值用十进制字符串。
 - **需要统一**：HR 类型里的 `*Cents`（分）和部分 `amount: number`，在接入真实接口前要统一成 `Minor`。前端已有 `minorFromCents`，可在适配层转换。
-- **币种**：本位币 CNY；原币与本位币金额都要存。汇率来源分两类：月汇率（现有 `fx_rate`，给利润快照用）和日汇率（新表，给过账用）。结算清分 v1.0 使用结算单结束日的单一汇率（07 第 A-5.3、B-5.4 节）。
+- **币种**：本位币 CNY；原币与本位币金额都要存。汇率来源分两类：月汇率（现有 `fx_rate`，给利润快照用）和日汇率（新表，给过账用）。结算清分 v1.0 使用结算单结束日的单一汇率（07 第 A-5.3、B-5.4 节）。日汇率表属于 P3；P2 采购与头程费用的过渡规则见第 15.13 节，不把月汇率拿来过账，也不默认汇率为 1。
 - **时间**：数据库和接口一律使用 UTC（现有 `UtcDateTime`），前端按用户时区（默认 Asia/Shanghai）显示。会计期间按北京时间自然月切分（推断，需会计确认）。
 
 ### 4.10 智能体接入（DeerFlow 2.0，SDK 嵌入；v4：独立 worker、OpenAI 兼容模型、禁止执行代码）
@@ -359,7 +359,7 @@ IM 审批的后期设计保持不变：身份绑定 `/im/bindings/*` 走官方�
 
 ---
 
-## 5. API 清单（529 个）
+## 5. API 清单（533 个）
 
 说明：
 - **每个接口都是某个实体动作的投影**。「实体动作」列写成 `实体.动作`；实体和动作的定义、状态机、权限点见 [`08/ontology-entities.yaml`](08/ontology-entities.yaml)。同一个动作可以有多个接口，例如列表和导出。
@@ -552,7 +552,7 @@ IM 审批的后期设计保持不变：身份绑定 `/im/bindings/*` 走官方�
 | `GET /sales/fulfillment` | `SalesOrder.list` | 履约进度 | O06 | `sales_order:read` | — | 可读（L1） | 前端已声明 |
 | `POST /sales/exceptions/{id}/resolve` | `OrderException.resolve` | 关闭异常订单（写处理结论） | O04 | `sales_order:write` | 记 | 中风险：自动执行，可撤销（L3） | 推断 |
 
-### 5.7 库存与补货（`inv`，28 个）
+### 5.7 库存与补货（`inv`，32 个）
 
 | 方法 路径 | 实体动作 | 用途 | 页面 | 权限点 | 日志 | AI | 来源 |
 |---|---|---|---|---|---|---|---|
@@ -564,11 +564,15 @@ IM 审批的后期设计保持不变：身份绑定 `/im/bindings/*` 走官方�
 | `GET /inventory/balances` | `InventoryPosition.list` | 分仓库存（kind=fba/overseas/domestic） | I03,I04,I05 | `stock_ledger:read` | — | 可读（L1） | 前端已声明 |
 | `GET /inventory/movements` | `StockMovement.list` | 库存流水（只追加） | I06 | `stock_ledger:read` | — | 可读（L1） | 前端已声明 |
 | `GET /inventory/stock-ledger` | `StockMovement.list` | 库存台账：数量、移动加权单价、结存金额（成本字段受字段权限） | I16 | `stock_ledger:read` | — | 可读（L1） | 推断 |
-| `GET /inventory/docs` | `InventoryDoc.list` | 库存单据（type=inbound/outbound/transfer/count） | I07,I08,I09,I10 | `stock_entry:read` | — | 可读（L1） | 前端已声明 |
+| `GET /inventory/docs` | `InventoryDoc.list` | 库存单据（type=inbound/outbound/transfer；盘点见 counts） | I07,I08,I09 | `stock_entry:read` | — | 可读（L1） | 前端已声明 |
 | `GET /inventory/docs/{id}` | `InventoryDoc.get` | 库存单据详情 | I07,I08,I09,I10,I14,I15 | `stock_entry:read` | — | 可读（L1） | 前端已声明 |
-| `POST /inventory/docs` | `InventoryDoc.create` | 新建入库/出库/调拨/盘点单（草稿） | I07,I08,I09,I10 | `stock_entry:create` | 记 | 中风险：自动执行，可撤销（L3） | 前端已声明 |
+| `POST /inventory/docs` | `InventoryDoc.create` | 新建入库/出库/调拨草稿（调拨也用本接口，kind=transfer） | I07,I08,I09 | `stock_entry:create` | 记 | 中风险：自动执行，可撤销（L3） | 前端已声明 |
 | `POST /inventory/docs/{id}/post` | `InventoryDoc.post` | 过账入库/出库单（生成流水与成本层） | I07,I08 | `stock_entry:write` | 记 | 高风险：起草待审，按审批规则生效（L2） | 前端已声明 |
 | `POST /inventory/transfers/{id}/post` | `InventoryDoc.post` | 确认调拨（成本跟随） | I09,I14 | `stock_entry:write` | 记 | 高风险：起草待审，按审批规则生效（L2） | 前端已声明 |
+| `GET /inventory/counts` | `StockCount.list` | 盘点单列表 | I10 | `stock_reconciliation:read` | — | 可读（L1） | DOC-P2，待 maken 追认 |
+| `GET /inventory/counts/{id}` | `StockCount.get` | 盘点单详情（账面、实盘、差异） | I15 | `stock_reconciliation:read` | — | 可读（L1） | DOC-P2，待 maken 追认 |
+| `POST /inventory/counts` | `StockCount.create` | 创建盘点单并快照账面数量 | I10 | `stock_reconciliation:create` | 记 | 中风险：自动执行，可撤销（L3） | DOC-P2，待 maken 追认 |
+| `PATCH /inventory/counts/{id}/lines` | `StockCount.set_lines` | 录入实盘数量 | I15 | `stock_reconciliation:create` | 记 | 中风险：自动执行，可撤销（L3） | DOC-P2，待 maken 追认 |
 | `POST /inventory/counts/{id}/submit` | `StockCount.submit` | 盘点结果提交审批（盘盈亏涉及账） | I10,I15 | `stock_reconciliation:submit` | 记 | 高风险：起草待审，按审批规则生效（L2） | 推断 |
 | `POST /inventory/counts/{id}/post` | `StockCount.post` | 盘点批准后过账（只能由审批通过触发或真人） | I10,I15 | `stock_reconciliation:write` | 记 | 不可 | 前端已声明 |
 | `GET /inventory/batches` | `Batch.list` | 批次与效期 | I12 | `batch:read` | — | 可读（L1） | 推断 |
@@ -1116,7 +1120,7 @@ ERPNext / Odoo 的对照来自前端 `pageCatalog` 中每页的 `erpnextRef` / `
 |---|---|---|---|---|
 | **P0 底座** | 平台底座（认证、me、文件、任务、店铺、幂等、错误码）、系统与权限（权限表引擎、角色继承、数据范围、字段权限、职责分离）、统一操作日志扩展、审批中心升级、**实体目录与动作执行器、实体版本** | 88 | 41 | 先把旧的 15 个权限点映射到前端目录，避免权限漂移（参考近期出现的 15 个角色权限差异） |
 | **P1 主数据 + 快赢** | 商品与主数据；把**已有服务**的结算对账接口（导入、结算、对账、异常、利润、科目、汇率、映射、导出，共 24 个）包成 JSON；**数据进入链路**（落地、清洗、去重、投射、溯源；agent 先处理清洗问题，处理不了转交上传人，P4 智能体上线前直接转交上传人；现有 import_batch/raw_row 升级） | 64 | 61 | 已有服务的财务接口最容易切换，核心计算无需重写 |
-| **P2 业务主流程** | 订单、库存（含移动加权库存台账）、补货计划、采购、物流、站内通知、工作台 | 111 | 109 | 打通「补货 → 采购 → 收货 → 头程 → 出库」 |
+| **P2 业务主流程** | 订单、库存（含移动加权库存台账）、补货计划、采购、物流、站内通知、工作台 | 115 | 109 | 原分期 111。DOC-P2（2026-11-14）为盘点增加列表、详情、创建、录入实盘 4 个接口，合计 115，待 maken 追认。未追认前按 115 设计，不得把这 4 个接口当成未定义。其余范围不增加接口 |
 | **P3 财务** | 其余结算与资金（应收应付、核销、清分）、总账与成本核算、税务、费用报销与预算；**数字孪生与推演**（偏差 agent 先处理，处理不了转交上传人；P4 前直接转交） | 86 | 152 | 依赖 P2 的库存流水；全部按 L2，并且只能经 ledger 写账；推演只写副本 |
 | **P4 智能体** | 智能体中心（档案、会话、建议、工具注册表、自主等级、DeerFlow SDK、外部 MCP（可选））、知识库（含所有空间的 AI 整理与体检）、平台集成（Amazon → Shopify → 领星）、外部账套（金蝶，然后用友）、**委托通行证 + DeerFlow SDK 嵌入 + 5 个进程内工具 + 风险分级** | 103 | 198 | 已有 9 个只读工具可以复用；DeerFlow 不单独部署，复用清单见第 10.6 节 |
 | **P5 扩展** | 人事与薪资、行政、CRM、广告；**IM 审批（后期）** | 77 | 237 | 前端模块注册表里人事、行政默认关闭 |
@@ -1786,3 +1790,232 @@ IM 卡片回调 ──────┤
 | v2 | 2026-11-11 | 以实体为核心：实体目录（166 个实体类型、499 个动作）、数据进入链路、数字孪生与推演、知识编译；委托令牌；接入 DeerFlow 2.0（Gateway + MCP 方案）；模块 22→25，接口 473→528 |
 | v3 | 2026-11-11 | 按 maken 的 13 条拍板修订：<br>① DeerFlow 改为 **SDK 嵌入、不单独部署**（第 10.0 节核实）；<br>② 子智能体有执行权，通过 `authz_attributes` 加进程内回查保证身份（代码确认网络 secrets 不会传给子智能体）；<br>③ 风险分级 5 级，新增「中风险自动执行」73 个；<br>④ 通行证 24 小时，并补充风控；<br>⑤ 清洗问题和孪生偏差由 agent 先处理，处理不了转交上传人（新增 2 个接口，接口 528→530，动作 499→501）；<br>⑥ 所有知识空间由 AI 整理，按权限隔离；<br>⑦ 正式环境 MySQL 为主（第 11 章）；<br>⑧ 审批不设金额上限，IM 后期；外部账套金蝶→用友→其他；<br>⑨ 分期表与待拍板清单更新 |
 | v4 | 2026-11-11 | 按 maken 第二次回复修订：<br>① agent 跑在独立 worker 进程、独立 Python 环境；<br>② 风险分级只看是否改数据：只读 224→258、低 34→37、中 73→74、高 57→56、危 142→104（36 个接口改级）；中风险取消次数限额，通知改为每日站内摘要；<br>③ 通行证全自动、用户无感：删除「我的通行证」页面、人工作废、2 小时空闲挂起；<br>④ 审批人从流程配置解析，无审批人直接生效并留痕，AI 发起的高风险/钱账动作无审批人时退回发起人本人确认（maken 已定），单人模式取消；<br>⑤ 模型兼容 OpenAI、前端填写、密钥加密不回显（核实 DeerFlow 模型配置与 managed models）；<br>⑥ 禁止 AI 执行代码；<br>⑦ 可插拔渠道与适配器接口约定；<br>⑧ 接口 530→529（删 3 增 2，3 个改名），动作 501→500；17 处减负设计见第 12.3 节；待拍板清单只留 9 项 |
+| v4.1 | 2026-11-14 | DOC-P2：补齐 P2 十二项设计缺口。接口 529→533，P2 111→115（盘点 4 个接口待 maken 追认）。见第 15 章 |
+
+## 15. P2 设计定稿（DOC-P2，2026-11-14）
+
+决定人：DOC-P2 设计补齐。依据：maken 2026-11-14 的 D5，12 条缺口和各 P2 文件「设计缺口」必须写成接口、schema、状态机或规则后才能开 P2。字段来自目录已有属性、07 的金额与库存规则、08 已有状态机；目录不够创建单据的身份字段由本节补上，并回写 [`08/ontology-entities.yaml`](08/ontology-entities.yaml)。不从页面假数据推字段。不新增权限点。会计相关默认值标「演示默认值，真实使用前需核实」。
+
+OpenAPI 组件在 [`08/openapi-draft.yaml`](08/openapi-draft.yaml) 的 `components.schemas`。写请求 `additionalProperties: false`。金额用 `Money`。单价、汇率、评分用 `P2DecimalString`（十进制字符串，不用浮点）。时间用 UTC `date-time`。件数是整数（07 已定）。
+
+### 15.1 四十个写请求与十一个响应
+
+共通规则：
+
+- 修改已有资源或推进状态时，请求必须带 `expectedVersion`。不一致返回 409 `CONFLICT_VERSION`，不写任何数据。
+- POST 沿用 `Idempotency-Key`。同人同键同体回放；同键不同体 409 `IDEMPOTENCY_REPLAY_MISMATCH`。
+- 高风险动作在审批生效前不改业务数据。新建类高风险动作在生效前状态为 `draft`，只有发起人能读，其他人 404。更新类高风险动作在生效前保持原版本。
+- 校验失败返回 422 `VALIDATION_FAILED`，`details.rule` 取第 15.14 节的闭集。不使用新的顶层错误码，以免和现有 `ErrorCode` 并成第三套。
+- 客户端不得提交服务端应计算的金额。请求里出现计算字段时，因 `additionalProperties: false` 被拒绝。
+
+| 动作 | 请求 schema | 必填 |
+|---|---|---|
+| `Report.create` | `ReportCreateInput` | `name`、`sourceEntity`、`columns` |
+| `SalesOrder.ship`（单笔） | `SalesOrderShipInput` | `expectedVersion`、`occurredAt` |
+| `SalesOrder.ship`（批量） | `SalesOrderBatchShipInput` | `orders`（每项含 `id`、`expectedVersion`）、`occurredAt` |
+| `SalesOrder.returns` | `SalesReturnCreateInput` | `expectedVersion`、`lines` |
+| `SalesReturn.dispose` | `SalesReturnDisposeInput` | `expectedVersion`、`disposition`、`occurredAt` |
+| `Warehouse.create` | `WarehouseCreateInput` | `name`、`kind`、`country` |
+| `Warehouse.update` | `WarehouseUpdateInput` | `expectedVersion`，且 `name`/`kind`/`country`/`owner` 至少一个 |
+| `Warehouse.status` | `WarehouseStatusInput` | `ids`、`status`、`versions` |
+| `InventoryDoc.create` | `InventoryDocCreateInput` | `kind`、`lines` |
+| `InventoryDoc.reverse` | `InventoryDocReverseInput` | `expectedVersion`、`reason` |
+| `ReplenishmentPlan.create` | `ReplenishmentPlanCreateInput` | `horizonDays`、`warehouseIds` |
+| `ReplenishmentPlan.set_lines` | `ReplenishmentPlanSetLineInput` | `expectedVersion`、`frozen` |
+| `ReplenishmentPlan.lines_convert` | `ReplenishmentPlanConvertInput` | `expectedVersion`、`supplierId` |
+| `DemandFactor.create` | `DemandFactorCreateInput` | `scope`、`multiplier`、`validFrom`、`validTo` |
+| `Supplier.create` / `update` | `SupplierCreateInput` / `SupplierUpdateInput` | 创建要 `name`、`currency`；更新要 `expectedVersion` |
+| `Supplier.status` | `SupplierStatusInput` | `ids`、`status`、`versions` |
+| `Rfq.create` / `quotes` / `award` / `send` | `RfqCreateInput`、`RfqQuoteInput`、`RfqAwardInput`、`RfqSendInput` | 见各 schema；`send` 只有 `expectedVersion` |
+| `PurchaseContract.create` | `PurchaseContractCreateInput` | `supplierId`、`title`、`validFrom`、`validTo` |
+| `PurchaseOrder.create` | `PurchaseOrderCreateInput` | `supplierId`、`currency`、`lines` |
+| `PurchaseReceipt.create` | `PurchaseReceiptCreateInput` | `poId`、`warehouseId`、`purchaseOrderExpectedVersion`、`lines`、`occurredAt` |
+| `PurchaseReturn.create` | `PurchaseReturnCreateInput` | `poId`、`warehouseId`、`purchaseOrderExpectedVersion`、`lines` |
+| `SupplierStatement.create` / `dispute` | `SupplierStatementCreateInput` / `SupplierStatementDisputeInput` | 创建要 `supplierId`、`period`；异议要 `expectedVersion`、`reason` |
+| `Shipment.create` / `charges` / `depart` / `arrive` | `ShipmentCreateInput`、`ShipmentChargesInput`、`ShipmentDepartInput`、`ShipmentArriveInput` | 创建要发出仓、目的仓、行；后三个要 `expectedVersion` |
+| `Carrier.create` / `update` / `status` | `CarrierCreateInput`、`CarrierUpdateInput`、`CarrierStatusInput` | 创建要 `name` |
+| `RateCard.create` / `update` | `RateCardCreateInput`、`RateCardUpdateInput` | 创建要承运商、基准、币种、区域、价格带 |
+| `Subscription.update` | `SubscriptionUpdateInput` | `listVersion`、`items` |
+| `NotifyRule.update` | `NotifyRuleUpdateInput` | `expectedVersion`、`enabled`、`eventType` |
+| `NotifyChannel.create` / `update` | `NotifyChannelCreateInput`、`NotifyChannelUpdateInput` | 创建要 `plugin`、`name` |
+| `StockCount.create` / `set_lines` | `StockCountCreateInput`、`StockCountSetLinesInput` | 见第 15.5 节 |
+
+十一个原 `Record` 响应改为：`DashboardHome`、`DashboardSummary`、`DashboardPeriods`、`ReportDetail`、`InventoryDocDetail`、`SupplierDetail`、`RfqDetail`、`PurchaseContractDetail`、`PurchaseOrderDetail`、`ShipmentDetail`、`NotificationPage`。工作台待办和日历、库存 on-hand、balances、流水也改为具名 schema，不再用自由对象。
+
+行金额由服务端计算：`lineAmountMinor = round_half_up(qty × 单价小数 × 10000)`，单价最多 8 位小数，整数运算，不使用浮点。调用方提交行金额则拒绝。
+
+批量改状态（仓库、承运商、供应商）是整批一个事务。`ids` 与 `versions` 的 id 集合必须相同，1 到 200 个。任一 id 超出范围，整批 403 `DATA_SCOPE_DENIED`，不部分成功。任一版本冲突，整批 409。
+
+### 15.2 仓库范围与店铺范围
+
+决定人：DOC-P2，2026-11-14。采纳 P2-00 的交集建议，并写死未实现维度的拒绝语义。
+
+- 实体同时有 `storeId` 和仓库键时，两维都要满足：`storeId` 属于 `resolve_store_scope` 的结果，且仓库键属于仓库范围。只满足一维不够。仓库键按实体取：`warehouseId`、`originWarehouseId`、`destinationWarehouseId`、`sourceWarehouseId`。调拨和头程的发出仓、目的仓都要在范围内，缺一维即拒绝。
+- 只有店铺键的实体只查店铺范围。只有仓库键的实体只查仓库范围。
+- 仓库范围只有三种显式值：`AllWarehouses`、空集合、指定 id 集合。没有仓库范围行不等于全部，按 403 `DATA_SCOPE_DENIED` 拒绝。空集合：列表空、单条 404、写入 403。
+- `purchaseOrder` 的语义现在写死，但 P2 不实现该维度。它表示调用人被授予的采购单 id 集合，不是「自己创建的」，也不是全部。空集合表示一张采购单也不能看。`department`、`self`、`skuCategory` 以及任何未在本节列出的维度同样未实现。
+- 调用人的数据范围里只要出现未实现维度的一行，整个请求拒绝，`details.rule=SCOPE_DIMENSION_UNIMPLEMENTED`。不得忽略该行，不得退化成 `AllWarehouses` 或全部店铺。P2-00 实现仓库范围时必须保留这条拒绝。
+
+### 15.3 负库存
+
+决定人：DOC-P2，2026-11-14。P2 不做例外放行。
+
+默认拒绝使结存件数小于 0 的出库、调拨发出、头程 depart、订单发货和采购退货确认。拒绝时返回 422 `VALIDATION_FAILED`，`details.rule=NEGATIVE_STOCK_DENIED`，不写流水，不写负库存个案。仓库上即使有 `allow_negative` 配置，P2 也无视，按拒绝处理。
+
+07 A-5.5 的临时成本、补单修正、财务主管例外放行和 I18 属于账务，P2 不写账，因此不新增例外放行接口，也不把 I18 算进 P2 的 115。P3 再按 07 A-5.5 做个案、审批和凭证。P2 只发出拒绝，不发 `inventory.negative.opened`。
+
+### 15.4 StockMovement 金额口径
+
+决定人：DOC-P2，2026-11-14。以 07 A-5.1 和 OpenAPI 的金额为准，目录不再使用 `unitCost` 入账。
+
+流水字段：`qtyDelta`、`valueDelta`（Money）、`balanceQty`、`balanceValue`（Money）、`movingAverageUnitCost`（十进制字符串，只展示）。入库金额由单据行的 `amount` 传入 `post_stock_movement`。出库金额按 07 A-5.1 的 `round_half_up(old_amount * q_out / old_qty)` 计算，调用方不能传出库金额。成本字段按已有 `sku.cost:read` 经 `PermissionService.serialize` 去掉，不新造权限点。库存金额币种为 CNY。【演示默认值，真实使用前需核实】对照见 [07 A-5.1](07-成本记账与补货计划补齐.md)。
+
+### 15.5 盘点
+
+决定人：DOC-P2，2026-11-14。这 4 个接口使 P2 从 111 变为 115，待 maken 追认。权限点只用已有的 `stock_reconciliation:read`、`stock_reconciliation:create`、`stock_reconciliation:submit`、`stock_reconciliation:write`。
+
+| 方法路径 | 动作 | 权限 | 风险 |
+|---|---|---|---|
+| `GET /inventory/counts` | `StockCount.list` | `stock_reconciliation:read` | none |
+| `GET /inventory/counts/{id}` | `StockCount.get` | `stock_reconciliation:read` | none |
+| `POST /inventory/counts` | `StockCount.create` | `stock_reconciliation:create` | medium |
+| `PATCH /inventory/counts/{id}/lines` | `StockCount.set_lines` | `stock_reconciliation:create` | medium |
+| `POST /inventory/counts/{id}/submit` | `StockCount.submit` | `stock_reconciliation:submit` | high |
+| `POST /inventory/counts/{id}/post` | `StockCount.post` | `stock_reconciliation:write` | critical |
+
+状态机：`draft → counting → submitted → approved → posted`。`create` 生成 `draft`，并按该仓库全部 `balanceQty != 0` 的仓库 × SKU × 批次快照账面。`set_lines` 把 `draft` 或 `counting` 变为 `counting`，只允许改快照里已有行的 `countQty`（整数，可为 0）。未知 SKU 拒绝，`details.rule=COUNT_LINE_UNKNOWN`；多出来的货走入库单，不在盘点行里发明。`submit` 要求每一账面行都已有 `countQty`，否则 `COUNT_LINE_INCOMPLETE`。驳回由 `approval.decided` 把 `submitted` 退回 `counting`。`post` 只在 `approved` 后由真人调用，按差异调用 `post_stock_movement`。盘盈金额用该仓该 SKU 当前移动加权；没有正结存时拒绝，`details.rule=COUNT_COST_UNAVAILABLE`，不猜标准成本。盘亏金额按 A-5.1。P2 不写盘盈亏凭证，只发 `inventory.valuation.posted`。凭证属于 P3。
+
+### 15.6 头程运单
+
+决定人：DOC-P2，2026-11-14。
+
+`Shipment.create` 必填 `originWarehouseId`、`destinationWarehouseId`、`carrierId`、`lines`（`internalSku`、`qty`，批次可空）。两个仓库都不能是 `transit`，且都必须在仓库范围内。行在 `planned` 状态可随创建写入，depart 之后不能改行。
+
+`depart`：从发出仓扣库存，系统在途仓增加同样数量和同样 `move_amount`（07 A-5.6）。状态 `planned → in_transit`。事件 `shipment.departed`。`occurredAt` 必填，服务端不补当前时间。
+
+`arrive`：从在途仓扣减，目的仓增加。状态 `in_transit → arrived`。事件 `shipment.arrived` 和已有的 `logistics.shipment.arrived`。到岸成本分摊单属于 P3，这里不写账。
+
+`charges`：费用类型闭集 `freight`、`duty`、`customs`、`port`、`storage`、`accessory`（07 A-5.2 的费用类，不是页面字段）。金额是 `Money`。币种不是 CNY 时必须带 `rate`，规则同第 15.13 节。P2 只记录费用并发 `logistics.charge.recorded`，不分摊。
+
+在途库存不是运单上的一个数量字段。它是 `kind=transit` 的系统仓库里的 `StockMovement` 结存。全法人一个在途仓，迁移种子写入，`Warehouse.create` 拒绝 `kind=transit`。
+
+### 15.7 order_line、sales_order 与渠道
+
+决定人：DOC-P2，2026-11-14。
+
+现有 `order_line` 是导入行落地，不是销售订单实体。P2 新增 `sales_order` 与 `sales_order_line`。一次迁移按 `(store_id, platform_order_no)` 生成订单头，每行 `order_line` 生成订单行，并在 `provenance` 记下 `sourceTable=order_line` 与源行 id。迁移后 `order_line` 只读保留，不再写入，也不删除。`/sales/orders` 只读 `sales_order`。
+
+投射：`ingest_project.py` 的登记目标改为 `SalesOrder`，不再把新导入写成 `order_line`。实现块改代码；本设计只定目标。不双写。
+
+`SalesChannel` 不是主数据。`GET /sales/channels` 是 `Store` 的只读投影：一行一个店铺，`platform` 取 `Store.platform`。店铺范围仍用 `store_scope`。没有独立渠道表，也不另建渠道范围。
+
+### 15.8 批量出库与 FBA
+
+决定人：DOC-P2，2026-11-14。采纳整批回滚的建议。
+
+`POST /sales/orders/ship` 是一个事务。任一订单版本冲突、超出范围、状态不是 `pending`、仓库缺失或库存不足，整批回滚，不部分成功。响应不是 200 加失败列表。失败返回该笔的错误码，`details.orderId` 指出第一笔失败订单。
+
+FBA 订单也走这两个发货接口，并扣该订单履约仓的库存。履约仓必须是 `kind=FBA` 的仓库，写在订单的 `warehouseId` 上。没有 `warehouseId` 则 422 `WAREHOUSE_REQUIRED`，不跳过扣减，也不当成平台已扣。`fulfillment=FBA` 只说明仓的类型，不关闭库存规则。负库存仍按第 15.3 节拒绝。
+
+发货成功：订单 `pending → shipped`，调用 `post_stock_movement` 写出库，事件 `sales.order.shipped`。出库金额按 A-5.1。P2 不写成本结转凭证。
+
+### 15.9 调拨与在途仓
+
+决定人：DOC-P2，2026-11-14。
+
+调拨单就是 `InventoryDoc`，`kind=transfer`。没有第二个创建接口。`POST /inventory/docs` 创建草稿。`sourceWarehouseId` 与 `destinationWarehouseId` 必填，且都不能是 `transit`。`POST /inventory/docs/{id}/post` 拒绝 `kind=transfer`，`details.rule=TRANSFER_PATH_REQUIRED`。调拨过账只用 `POST /inventory/transfers/{id}/post`，动作仍是 `InventoryDoc.post`。
+
+在途仓是系统虚拟仓，`kind=transit`，全法人一个，不是用户建的实体仓。见 07 A-5.6。
+
+- 草稿第一次 `post`：发出仓按 A-5.1 算出 `move_amount`，在途仓增加同一金额。状态 `draft → in_transit`。总库存金额不变。
+- `in_transit` 再 `post`：在途仓减少，目的仓增加同一金额。状态 `in_transit → posted`。
+- `reverse` 允许 `in_transit` 或 `posted`。按该单已记账流水全额红字，状态变为 `reversed`。不部分冲销。草稿不能冲销。
+
+入库单 `kind=in` 的每行必须带 `amount`（Money，CNY）。出库和调拨的行不能带 `amount`，否则 `AMOUNT_NOT_ACCEPTED`。出库仓用 `warehouseId`。
+
+### 15.10 预警、评分、报表、工作台
+
+决定人：DOC-P2，2026-11-14。阈值和权重是演示默认值，真实使用前需核实。
+
+预警阈值复用 07 C-5.2，不另建一套参数。`below_safety` 与 `overstock` 只在该 SKU × 仓库存在 `ready` 补货计划行时生成。`safety_qty = round_half_up(daily_scaled × safety_days / 10000)`。可售现货用 C-5.1。低于 `safety_qty` 生成 `below_safety`。高于 `safety_qty × 3` 生成 `overstock`；`safety_qty` 为 0 时不生成超储。没有 `ready` 计划行时不猜安全库存。`near_expiry`：批次 `expiresAt` 距北京时间日历日小于等于 30 天且结存件数大于 0。没有效期的批次不产生临期预警。30 天和 3 倍是演示默认值。
+
+`InventoryAlert.ack` 使用 `stock_ledger:read` 是有意为之，不是笔误。它只把 `open` 标成 `acked`，不改数量和金额。与 `Notification.read` 使用 `notification:read` 相同。不新造权限点。风险档保持 low，仍写审计。
+
+供应商评分，窗口为重算请求 `asOf` 之前 90 个 UTC 日。演示默认值。只统计窗口内已确认收货和采购退货。
+
+- `onTime` = 按时收货行数 / 有承诺交期的收货行数。按时指收货 `occurredAt` 不晚于采购行 `expectedAt`。
+- `quality` = `1 - 退货件数 / 收货件数`，结果小于 0 时记 0。
+- `price` = 窗口内最近成交单价不高于再上一笔时为 1，否则为 `上一笔 / 最近一笔`，下限 0。没有两笔可比单价时该分项无分母。
+
+分母为 0 的分项不进入加权，剩余权重归一。权重演示默认值为准时 40、质量 40、价格 20。三分项都无分母时不写 0 分，`status=insufficient_data`，`score` 不出现。有分时 `score` 为 0 到 100 的十进制字符串。
+
+报表 `sourceEntity` 闭集：`SalesOrder`、`InventoryPosition`、`StockMovement`、`PurchaseOrder`、`Shipment`、`Supplier`、`PurchaseReceipt`。列必须属于该实体在 OpenAPI 详情 schema 里的字段。`bankAccount`、`taxId` 不能作为报表列。成本字段要求调用人有 `sku.cost:read`，否则 403 `FIELD_FORBIDDEN`。运行前先按第 15.2 节过滤，再聚合。
+
+工作台在过滤之后计数，不先全量再滤。
+
+| 接口 | 字段 |
+|---|---|
+| `read_home` | `todoCount`、`alertCount`、`shipmentInTransitCount`；有 `sku.cost:read` 时另有 `inventoryValue` |
+| `read_summary` | 查询参数 `period`（北京时间 `YYYY-MM`）必填。`orderCount`、`shippedQty`、`purchaseOpenQty`、`onHandQty`；成本金额同样受 `sku.cost:read` 约束 |
+| `read_periods` | `items[].period`、`items[].status`（`open` 或 `closed`）。没有会计期间记录时只返回当前北京月且 `status=open`，不编造历史月 |
+| `read_todos` | `kind` 为 `approval`、`order_exception`、`inventory_alert`。审批项只含调用人是解析审批人的单 |
+| `read_calendar` | `kind` 为 `period_close`、`contract_end`、`shipment_eta`。`at` 是日期 |
+
+`inventoryValue` 按范围内可售结存的 `balanceValue` 合计。【演示默认值，真实使用前需核实】
+
+### 15.11 外发在 P5 之前
+
+决定人：DOC-P2，2026-11-14。两个动作都实现为「不外发，只记状态」，不是未实现。
+
+`Rfq.send` 仍是 high。审批生效后状态变为 `sent`，语义是已登记发送、未外发。响应 `delivery=not_sent`，`reason=EXTERNAL_CHANNEL_NOT_IN_P2`。不调用邮件、IM 或供应商门户。给发起人写一条站内 `Notification`，`kind=rfq_recorded`。不把状态留在 `draft` 假装没做。
+
+`NotifyChannel.test` 仍是 low。不向插件地址发送。把 `lastTestedAt` 写成请求不会提供的服务端 UTC 时间，`delivery=not_sent`。给调用人写站内消息 `kind=channel_test`。渠道配置可以保存，但 P2 的订阅 `channel` 只接受 `in_app`，其他值 `CHANNEL_NOT_IN_P2`。
+
+`Notification.read` 的设计风险档是 low，权限点是 `notification:read`。加载器把它当成 critical 是实现错误，由 FIX-3 改加载器。本节不改风险档。
+
+### 15.12 on-hand 与 balances
+
+决定人：DOC-P2，2026-11-14。两个路径仍都是 `InventoryPosition.list`，视图由路径固定，调用方不能改。
+
+- `GET /inventory/on-hand`：仓库 × SKU，不按批次。只含可售现货。不含 `kind=transit` 的在途仓，不含不可售。字段 `onHand`、`reserved`、`available`。`available = onHand - reserved`。不返回 `inTransit` 列；在途不混进可售。
+- `GET /inventory/balances`：仓库 × SKU × 批次，含在途仓和不可售。在途表现为 `warehouse.kind=transit` 的行，不是另一个数量列。有 `sku.cost:read` 时带 `balanceValue`、`movingAverageUnitCost`，否则这两个字段不出现。
+
+两个路径都不接受 `view` 查询参数。服务端按路径选择视图。
+
+### 15.13 其余设计缺口
+
+采购日汇率。日汇率表属于 P3，P2 不建表，也不读利润用的月汇率 `fx_rate`。币种为 CNY 时汇率就是 1，请求不得另带汇率。其他币种必须在创建请求带 `rate`（`P2DecimalString`，大于 0）。未带则 422 `FX_RATE_REQUIRED`，不默认 1，不查行情。本位币金额 `baseAmountMinor = round_half_up(amountMinor × rateNum / rateDen)`。采购单上的汇率随 `PurchaseOrder.submit` 的同一张高风险审批生效；草稿里的汇率只是提议。头程费用的外币行用同一规则。【演示默认值，真实使用前需核实】
+
+供应商敏感字段。不新造 `supplier.bank:read`。`bankAccount` 与 `taxId` 走现有字段策略：没有 `supplier:write` 的调用人得到脱敏值；策略可把字段隐藏。`supplier:write` 是已有权限点，不是新点。`Supplier.create` 和 `Supplier.update` 整单都是 high，不按字段拆动作。审批生效前，名称、别名、币种、税号、银行账户都不落成有效版本。银行账户变更在审计里标记敏感。
+
+收货。部分收货允许：`0 < qty ≤ 未收数量`。超收拒绝，`OVER_RECEIPT`。收货金额 = `round_half_up(采购行金额 × 本次数量 / 采购行数量)`。暂估凭证属于 P3，这里只发 `procurement.receipt.confirmed`，并调用 `post_stock_movement`。全部行收完后采购单变为 `received`，否则 `partially_received`。
+
+销售退货处置。`disposition` 闭集：`restock`、`scrap`、`vendor`，与目录一致。`restock` 按原出库流水的金额入库，不用当前移动加权。找不到原出库流水则 `ORIGINAL_ISSUE_MISSING`，不改用当前成本。`scrap` 与 `vendor` 不增加可售库存。P2 不写报废凭证，只发 `sales.return.disposed`。`vendor` 不自动创建采购退货。
+
+退货入库金额是原出库成本。这是演示默认值，真实使用前需核实。
+
+运价卡。按 07 A-5.2 的基准，不按页面结构。`chargeBasis` 为 `chargeable_weight`、`actual_weight`、`volume`、`qty`。重量用克，体积用立方厘米，都是整数。`bands` 按 `minInclusive` 升序，区间不得重叠。`unitPrice` 是十进制字符串。`zone` 是目的区域代码，必填。
+
+运费账单。P2 不新增创建接口。账单金额由已有的 `Shipment.charges` 写入。若存在匹配的运价卡，系统生成 `FreightCheck`：`expected` 由运价卡按计费基准算出，`billed` 为本次费用合计。没有匹配运价卡时不生成核对行，费用仍然记下。外部账单文件只走已有导入投射，投射目标是已有 `shipmentId` 的 `FreightCheck.billed`；对不上运单则是清洗问题，不新建运单。付款属于 P3。
+
+追踪事件。P2 不调用外部物流接口。来源只有两类：`depart`/`arrive` 成功后系统追加一条事件；或者导入投射，必须有 `shipmentId`、`at`、`status`。没有手工创建接口。`classify` 只改 `tags`。
+
+订单异常。不提供创建接口。来源：导入投射已成功写成 `SalesOrder`，但带闭集异常码 `sku_unmapped`、`qty_mismatch`、`fulfillment_unknown`；或者轨迹 `classify` 的 tag 属于 `delay`、`lost`、`returned` 且运单能关联订单。清洗失败仍是 `CleansingIssue`。发货失败不写异常，因为事务回滚。
+
+补货 `inputHash`。服务端对输入做规范 JSON：UTF-8、对象键排序、无空白、数组按 `warehouseId` 再按 `internalSku` 排序。字段为 `warehouseId`、`internalSku`、`dailyScaled`、`safetyDays`、`leadDays`、`onHandAvailable`、`inTransitQty`、`openPoQty`、`demandFactorId`、`multiplier`。哈希是 SHA-256 的小写十六进制。相同输入必须得到相同哈希。接口先返回 `Job`，计划状态 `running`，算完变为 `ready`。调用方不提交哈希。
+
+对账单。P2 只到确认或异议，不生成应付，不核销。余额由服务端按该供应商、该北京月的已确认收货与采购退货计算。调用方不提交余额。
+
+需求因子 `scope` 格式为 `sku:`、`warehouse:` 或 `store:` 加 id。`multiplier` 大于 0。`validTo` 不得早于 `validFrom`。
+
+### 15.14 错误规则名
+
+顶层码只用 OpenAPI 已有的 `ErrorCode`。业务规则放在 `details.rule`：
+
+`SCOPE_DIMENSION_UNIMPLEMENTED`、`NEGATIVE_STOCK_DENIED`、`OVER_RECEIPT`、`FX_RATE_REQUIRED`、`WAREHOUSE_REQUIRED`、`ORIGIN_WAREHOUSE_REQUIRED`、`TRANSFER_PATH_REQUIRED`、`AMOUNT_REQUIRED`、`AMOUNT_NOT_ACCEPTED`、`COUNT_LINE_UNKNOWN`、`COUNT_LINE_INCOMPLETE`、`COUNT_COST_UNAVAILABLE`、`EMPTY_UPDATE`、`EMPTY_COUNT`、`CHANNEL_NOT_IN_P2`、`EXTERNAL_CHANNEL_NOT_IN_P2`、`ORIGINAL_ISSUE_MISSING`、`REPORT_FIELD_NOT_ALLOWED`、`KIND_TRANSIT_FORBIDDEN`、`PARTIAL_REVERSE_FORBIDDEN`。
+
+范围外读取仍是 404。范围外写入仍是 403 `DATA_SCOPE_DENIED`。未实现维度也用这个顶层码，靠 `details.rule` 区分，避免被当成「没有数据所以是全部」。
+
+### 15.15 待 maken 追认的接口数
+
+P2 原为 111。本节增加 4 个盘点接口后，第 5.7 节为 32，第 8.1 节 P2 为 115，全表为 533。负库存例外、运费账单创建、追踪手工创建都不新增接口。maken 追认前，实现块按 115 做，不得删掉这 4 个接口，也不得再加本节没有的路径。
