@@ -3,7 +3,7 @@ ontology: CrossERP 业务对象目录（实体目录草案）
 version: 0.4.0-draft
 date: 2026-11-11 (Asia/Shanghai)
 basedOn:
-- 08-后端模块与API设计.md 第 9–12 章（v4）
+- 08-后端模块与API设计.md 第 9–12 章（v4）；第 15 章为 DOC-P2（2026-11-14）手补，源码目录副本不在本块同步
 - openapi-draft.yaml（每个操作的 x-crosserp.entity / x-crosserp.action）
 - 前端 src/config/permissions.ts（权限点）
 - CrossERP main=49101ad 只读快照
@@ -17,8 +17,8 @@ summary:
     meta（元数据/治理对象）: 8
     view（只读投影（不是实体，不能被动作改变））: 13
     twin（孪生状态实体（由外部事实同步 + 本系统流水推导））: 4
-  actionTypes: 500
-  apiOperations: 529
+  actionTypes: 504
+  apiOperations: 533
   twinSynced:
   - Store
   - Sku
@@ -1223,7 +1223,7 @@ entityTypes:
   kind: entity
   properties:
   - 'reportId: id'
-  - 'definition: Record'
+  - 'definition: {name,sourceEntity,columns,filters?,groupBy?}'
   - 'owner: id'
   - 'version: int（乐观锁）'
   - 'createdAt/updatedAt: datetime(UTC)'
@@ -1891,7 +1891,7 @@ entityTypes:
   module: sales（订单与售后）
   kind: view
   properties:
-  - （只读投影：店铺 × 平台）
+  - （只读投影：一行一个 Store，platform 取 Store.platform，不是独立主数据）
   relations:
   - groups → Store
   actions:
@@ -1909,7 +1909,8 @@ entityTypes:
   kind: entity
   properties:
   - 'warehouseId: id'
-  - 'kind: enum(domestic/overseas/FBA)'
+  - 'kind: enum(domestic/overseas/FBA/transit)。transit 只由系统种子写入，Warehouse.create 拒绝'
+  - 'name: string'
   - 'country: string'
   - 'owner: string'
   - 'version: int（乐观锁）'
@@ -2007,11 +2008,15 @@ entityTypes:
   - 'movementId: id'
   - 'internalSku: string'
   - 'warehouseId: id'
-  - 'qty: int'
-  - 'unitCost: decimal-string'
+  - 'qtyDelta: int'
+  - 'valueDelta: Money'
+  - 'balanceQty: int'
+  - 'balanceValue: Money'
+  - 'movingAverageUnitCost: decimal-string（只展示，不回写；不再使用 unitCost 入账）'
+  - 'batchId: id?'
   - 'sourceType: string'
   - 'sourceId: id'
-  - 'postedAt: datetime'
+  - 'postedAt: datetime(UTC)'
   relations:
   - changes → InventoryPosition
   - from → InventoryDoc
@@ -2031,8 +2036,11 @@ entityTypes:
   kind: entity
   properties:
   - 'docId: id'
-  - 'kind: enum(in/out/transfer)'
-  - 'lines: Record[]'
+  - 'kind: enum(in/out/transfer)。盘点不是本实体，见 StockCount'
+  - 'warehouseId: id?'
+  - 'sourceWarehouseId: id?'
+  - 'destinationWarehouseId: id?'
+  - 'lines: {internalSku,qty,batchId?,amount?:Money}[]'
   - 'docstatus: int'
   - 'version: int（乐观锁）'
   - 'createdAt/updatedAt: datetime(UTC)'
@@ -2042,15 +2050,19 @@ entityTypes:
   stateMachine:
     states:
     - draft
+    - in_transit
     - posted
     - reversed
     transitions:
-    - draft → posted：post（触发：InventoryDoc.post）
+    - draft → posted：post（触发：InventoryDoc.post；仅 kind=in 或 out，路径 /inventory/docs/{id}/post）
+    - draft → in_transit：post（触发：InventoryDoc.post；仅 kind=transfer，路径 /inventory/transfers/{id}/post）
+    - in_transit → posted：post（触发：InventoryDoc.post；同一调拨路径的第二次调用）
+    - in_transit → reversed：reverse（触发：InventoryDoc.reverse）
     - posted → reversed：reverse（触发：InventoryDoc.reverse）
   actions:
   - id: InventoryDoc.list
     kind: 查询
-    summary: 库存单据（type=inbound/outbound/transfer/count）
+    summary: 库存单据（type=inbound/outbound/transfer；盘点不在此列）
     permission: stock_entry:read
     aiMaxAutonomy: L1
     riskTier: 无（只读）
@@ -2066,7 +2078,7 @@ entityTypes:
     - GET /api/v1/inventory/docs/{id}
   - id: InventoryDoc.create
     kind: 命令
-    summary: 新建入库/出库/调拨/盘点单（草稿）
+    summary: 新建入库/出库/调拨草稿。调拨也走本动作，kind=transfer，不另开创建接口
     permission: stock_entry:create
     aiMaxAutonomy: L3
     riskTier: 中：自动执行，可撤销；不设次数限额；事后只进每日一条站内摘要，不弹窗不推送
@@ -2116,11 +2128,48 @@ entityTypes:
     - approved
     - posted
     transitions:
-    - draft → counting：start（触发：system（后台任务、定时器或到期自动推进））
+    - draft → counting：set_lines（触发：StockCount.set_lines）
     - counting → submitted：submit（触发：StockCount.submit）
-    - submitted → approved：approve（触发：Approval.decide（审批通过/驳回后由 approval.decided 事件推进））
+    - submitted → approved：approve（触发：Approval.decide（审批通过后由 approval.decided 事件推进））
+    - submitted → counting：reject（触发：Approval.decide（驳回后由 approval.decided 事件推进））
     - approved → posted：post（触发：StockCount.post）
   actions:
+  - id: StockCount.list
+    kind: 查询
+    summary: 盘点单列表
+    permission: stock_reconciliation:read
+    aiMaxAutonomy: L1
+    riskTier: 无（只读）
+    projections:
+    - GET /api/v1/inventory/counts
+  - id: StockCount.get
+    kind: 查询
+    summary: 盘点单详情
+    permission: stock_reconciliation:read
+    aiMaxAutonomy: L1
+    riskTier: 无（只读）
+    projections:
+    - GET /api/v1/inventory/counts/{id}
+  - id: StockCount.create
+    kind: 命令
+    summary: 创建盘点单并快照账面数量
+    permission: stock_reconciliation:create
+    aiMaxAutonomy: L3
+    riskTier: 中：自动执行，可撤销；不设次数限额；事后只进每日一条站内摘要，不弹窗不推送
+    emits:
+    - stock_count.created
+    projections:
+    - POST /api/v1/inventory/counts
+  - id: StockCount.set_lines
+    kind: 命令
+    summary: 录入实盘数量
+    permission: stock_reconciliation:create
+    aiMaxAutonomy: L3
+    riskTier: 中：自动执行，可撤销；不设次数限额；事后只进每日一条站内摘要，不弹窗不推送
+    emits:
+    - stock_count.lines_set
+    projections:
+    - PATCH /api/v1/inventory/counts/{id}/lines
   - id: StockCount.submit
     kind: 命令
     summary: 盘点结果提交审批（盘盈亏涉及账）
@@ -2209,7 +2258,8 @@ entityTypes:
   - 'planId: id'
   - 'version: int'
   - 'horizonDays: int'
-  - 'lines: {internalSku,suggestQty,reason}[]'
+  - 'inputHash: string（SHA-256，算法见 08 第 15.13 节）'
+  - 'lines: {internalSku,warehouseId,suggestQty,reason}[]'
   - 'basedOnSnapshot: id'
   - 'version: int（乐观锁）'
   - 'createdAt/updatedAt: datetime(UTC)'
@@ -2353,10 +2403,11 @@ entityTypes:
   properties:
   - 'supplierId: id'
   - 'name: string'
-  - 'taxId: string'
-  - 'bankAccount: masked'
+  - 'taxId: string。不新造权限点；无 supplier:write 时脱敏'
+  - 'bankAccount: masked。不新造权限点；无 supplier:write 时脱敏，见 08 第 15.13 节'
   - 'currency: CurrencyCode'
   - 'aliases: string[]'
+  - 'status: enum(draft/active/blocked)'
   - 'version: int（乐观锁）'
   - 'createdAt/updatedAt: datetime(UTC)'
   - 'provenance: {batchId?, rawRecordIds?, actionId?, actorType, actorId, onBehalfOf?}'
@@ -2564,8 +2615,9 @@ entityTypes:
   properties:
   - 'supplierId: id'
   - 'period: string'
-  - 'score: decimal-string'
-  - 'factors: Record'
+  - 'score: decimal-string?'
+  - 'status: enum(scored/insufficient_data)'
+  - 'factors: {onTime?,quality?,price?,windowDays}'
   relations:
   - of → Supplier
   actions:
@@ -2594,7 +2646,9 @@ entityTypes:
   properties:
   - 'poId: id'
   - 'supplierId: id'
-  - 'lines: {internalSku,qty,unitPrice:Money}[]'
+  - 'lines: {internalSku,qty,unitPrice:decimal-string,lineAmount:Money,baseLineAmount:Money}[]'
+  - 'currency: CurrencyCode'
+  - 'rate: decimal-string?'
   - 'total: Money'
   - 'origin: enum(human/agent/system)'
   - 'fromPlanLine: id?'
@@ -2833,9 +2887,11 @@ entityTypes:
   properties:
   - 'shipmentId: id'
   - 'carrierId: id'
-  - 'lines: {internalSku,qty}[]'
+  - 'originWarehouseId: id'
+  - 'destinationWarehouseId: id'
+  - 'lines: {lineNo,internalSku,qty,batchId?}[]'
   - 'eta: date'
-  - 'charges: Money[]'
+  - 'charges: {chargeType,amount:Money,rate?:decimal-string}[]'
   - 'lastTrackingAt: datetime'
   - 'version: int（乐观锁）'
   - 'createdAt/updatedAt: datetime(UTC)'
@@ -2843,6 +2899,7 @@ entityTypes:
   relations:
   - carries → Sku
   - by → Carrier
+  - from → Warehouse
   - to → Warehouse
   - trackedBy → TrackingEvent
   stateMachine:
@@ -2974,7 +3031,10 @@ entityTypes:
   properties:
   - 'rateCardId: id'
   - 'carrierId: id'
-  - 'rules: Record'
+  - 'chargeBasis: enum(chargeable_weight/actual_weight/volume/qty)'
+  - 'currency: CurrencyCode'
+  - 'zone: string'
+  - 'bands: {minInclusive,maxExclusive?,unitPrice:decimal-string}[]'
   - 'version: int（乐观锁）'
   - 'createdAt/updatedAt: datetime(UTC)'
   - 'provenance: {batchId?, rawRecordIds?, actionId?, actorType, actorId, onBehalfOf?}'
@@ -5495,7 +5555,8 @@ entityTypes:
   properties:
   - 'ruleId: id'
   - 'eventType: string'
-  - 'condition: Record'
+  - 'enabled: bool'
+  - 'condition: {eventType,minSeverity?:enum(info/warning)}'
   - 'version: int（乐观锁）'
   - 'createdAt/updatedAt: datetime(UTC)'
   - 'provenance: {batchId?, rawRecordIds?, actionId?, actorType, actorId, onBehalfOf?}'
