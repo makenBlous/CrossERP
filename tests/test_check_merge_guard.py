@@ -533,6 +533,255 @@ def test_waiver_requires_reason_and_suppresses_matching_hit(tmp_path: Path) -> N
     assert "验收报告确认这处改写仍保持拒绝语义" in waived.stdout
 
 
+# 夹具里的 skip 标记拆开写。避免本文件新增行被 G2 当成真实 skip。
+_SKIP = "@pytest.mark." + "skip"
+
+
+def _branch(repo: Path) -> str:
+    return _git(repo, "branch", "--show-current").strip()
+
+
+def _merge(repo: Path, rev: str, message: str) -> str:
+    _git(repo, "merge", "--no-ff", "-m", message, rev)
+    return _git(repo, "rev-parse", "HEAD").strip()
+
+
+def test_merging_main_does_not_attribute_main_files_to_feature(tmp_path: Path) -> None:
+    _init(tmp_path)
+    _write(tmp_path, "README.md", "base\n")
+    _write(
+        tmp_path,
+        "tests/test_main_relax.py",
+        "def test_denied() -> None:\n    assert response.status_code == 403\n",
+    )
+    cut = _commit(tmp_path, "cut")
+    trunk = _branch(tmp_path)
+
+    _git(tmp_path, "checkout", "-b", "feature")
+    _write(
+        tmp_path,
+        "src/feature_bad.py",
+        "def read(payload, value, session):\n"
+        "    fallback = payload.get('name', {})\n"
+        "    if value is None:\n"
+        "        return\n"
+        "    if hasattr(value, 'legacy'):\n"
+        "        return 0\n"
+        "    store_ids = set()\n"
+        "    return ActionDispatcher(session=session), fallback, store_ids\n",
+    )
+    _write(
+        tmp_path,
+        "tests/test_feature_bad.py",
+        f"import pytest\n\n{_SKIP}\ndef test_feature() -> None:\n    assert True\n",
+    )
+    _write(
+        tmp_path,
+        "tests/test_relax.py",
+        "def test_denied() -> None:\n    assert response.status_code == 403\n",
+    )
+    normal = _commit(tmp_path, "feature violations")
+    _write(
+        tmp_path,
+        "tests/test_relax.py",
+        "def test_denied() -> None:\n    assert True\n",
+    )
+    relaxed = _commit(tmp_path, "feature relaxes assertion")
+    before_merge = _run(tmp_path, "--base", cut, "--head", relaxed)
+    assert before_merge.returncode == 1
+    assert "src/feature_bad.py" in before_merge.stdout
+    assert "tests/test_feature_bad.py" in before_merge.stdout
+    assert "tests/test_relax.py" in before_merge.stdout
+
+    _git(tmp_path, "checkout", trunk)
+    _write(
+        tmp_path,
+        "src/from_main.py",
+        "def read(payload):\n    return payload.get('name', {})\n",
+    )
+    _write(
+        tmp_path,
+        "tests/test_from_main.py",
+        f"import pytest\n\n{_SKIP}\ndef test_from_main() -> None:\n    assert True\n",
+    )
+    _write(
+        tmp_path,
+        "tests/test_main_relax.py",
+        "def test_denied() -> None:\n    assert True\n",
+    )
+    main_tip = _commit(tmp_path, "main new files")
+    _git(tmp_path, "checkout", "feature")
+    merged = _merge(tmp_path, trunk, "merge main into feature")
+
+    merged_guard = _run(tmp_path, "--base", cut, "--head", merged)
+    assert merged_guard.returncode == 1
+    assert "from_main.py" not in merged_guard.stdout
+    assert "test_from_main.py" not in merged_guard.stdout
+    assert "test_main_relax.py" not in merged_guard.stdout
+    assert "src/feature_bad.py" in merged_guard.stdout
+    assert "tests/test_feature_bad.py" in merged_guard.stdout
+    assert "tests/test_relax.py" in merged_guard.stdout
+    for rule_id in ("D1", "D2", "D3", "G1", "G2", "S1", "S3"):
+        assert _rule_lines(merged_guard.stdout, rule_id)
+
+    against_main = _run(tmp_path, "--base", main_tip, "--head", merged)
+    assert against_main.returncode == 1
+    assert "from_main.py" not in against_main.stdout
+    assert "test_from_main.py" not in against_main.stdout
+    assert "test_main_relax.py" not in against_main.stdout
+    assert "src/feature_bad.py" in against_main.stdout
+    assert "tests/test_relax.py" in against_main.stdout
+    omitted = _run(tmp_path, "--base", cut)
+    explicit = _run(tmp_path, "--base", cut, "--head", "HEAD")
+    assert omitted.returncode == explicit.returncode == 1
+    assert omitted.stdout == explicit.stdout
+
+    _git(tmp_path, "checkout", trunk)
+    _write(
+        tmp_path,
+        "tests/test_main_again.py",
+        f"import pytest\n\n{_SKIP}\ndef test_main_again() -> None:\n    assert True\n",
+    )
+    _write(
+        tmp_path,
+        "src/from_main_again.py",
+        "def read(payload):\n    return payload.get('id', {})\n",
+    )
+    _commit(tmp_path, "main adds more")
+    _git(tmp_path, "checkout", "feature")
+    remeged = _merge(tmp_path, trunk, "merge main again")
+    repeated = _run(tmp_path, "--base", cut, "--head", remeged)
+    assert repeated.returncode == 1
+    assert "test_main_again.py" not in repeated.stdout
+    assert "from_main_again.py" not in repeated.stdout
+    assert "from_main.py" not in repeated.stdout
+    assert "src/feature_bad.py" in repeated.stdout
+    assert "tests/test_relax.py" in repeated.stdout
+    assert normal != relaxed
+
+
+def test_merge_without_feature_violation_exits_zero(tmp_path: Path) -> None:
+    _init(tmp_path)
+    _write(tmp_path, "README.md", "base\n")
+    cut = _commit(tmp_path, "cut")
+    trunk = _branch(tmp_path)
+    _git(tmp_path, "checkout", "-b", "feature")
+    _write(tmp_path, "src/feature.py", "def ready() -> int:\n    return 1\n")
+    _commit(tmp_path, "feature clean")
+    _git(tmp_path, "checkout", trunk)
+    _write(
+        tmp_path,
+        "tests/test_from_main.py",
+        f"import pytest\n\n{_SKIP}\ndef test_from_main() -> None:\n    assert True\n",
+    )
+    _write(
+        tmp_path,
+        "src/from_main.py",
+        "def read(payload):\n    return payload.get('name', {})\n",
+    )
+    main_tip = _commit(tmp_path, "main new files")
+    _git(tmp_path, "checkout", "feature")
+    merged = _merge(tmp_path, trunk, "merge main into feature")
+    completed = _run(tmp_path, "--base", cut, "--head", merged)
+    assert completed.returncode == 0
+    assert completed.stdout.strip() == ""
+    against_main = _run(tmp_path, "--base", main_tip, "--head", merged)
+    assert against_main.returncode == 0
+    assert "from_main.py" not in against_main.stdout
+
+    _git(tmp_path, "checkout", trunk)
+    _write(
+        tmp_path,
+        "tests/test_main_again.py",
+        f"import pytest\n\n{_SKIP}\ndef test_again() -> None:\n    assert True\n",
+    )
+    _commit(tmp_path, "main again")
+    _git(tmp_path, "checkout", "feature")
+    remeged = _merge(tmp_path, trunk, "merge main again")
+    repeated = _run(tmp_path, "--base", cut, "--head", remeged)
+    assert repeated.returncode == 0
+    assert "test_main_again.py" not in repeated.stdout
+    assert "test_from_main.py" not in repeated.stdout
+
+
+def test_same_file_keeps_feature_violation_not_main_fixture(tmp_path: Path) -> None:
+    _init(tmp_path)
+    _write(
+        tmp_path,
+        "tests/test_shared.py",
+        "def test_base() -> None:\n    assert True\n\ndef test_tail() -> None:\n    assert True\n",
+    )
+    cut = _commit(tmp_path, "cut")
+    trunk = _branch(tmp_path)
+    _git(tmp_path, "checkout", "-b", "feature")
+    _write(
+        tmp_path,
+        "tests/test_shared.py",
+        "def test_base() -> None:\n"
+        "    assert True\n\n"
+        f"{_SKIP}\n"
+        "def test_feature_added() -> None:\n"
+        "    assert False\n\n"
+        "def test_tail() -> None:\n"
+        "    assert True\n",
+    )
+    _commit(tmp_path, "feature skip")
+    _git(tmp_path, "checkout", trunk)
+    _write(
+        tmp_path,
+        "tests/test_shared.py",
+        "def test_base() -> None:\n"
+        "    assert True\n\n"
+        "def test_tail() -> None:\n"
+        "    assert True\n\n"
+        f"SAMPLE = {_SKIP!r}\n"
+        f"{_SKIP}(reason='main')\n"
+        "def test_main_added() -> None:\n"
+        "    assert False\n",
+    )
+    _commit(tmp_path, "main fixture and skip")
+    _git(tmp_path, "checkout", "feature")
+    merged = _merge(tmp_path, trunk, "merge main into feature")
+    completed = _run(tmp_path, "--base", cut, "--head", merged)
+    assert completed.returncode == 1
+    g2 = _rule_lines(completed.stdout, "G2")
+    assert g2
+    assert all("SAMPLE" not in line and "reason" not in line for line in g2)
+    assert any("tests/test_shared.py" in line and _SKIP in line for line in g2)
+
+
+def test_waiver_does_not_cover_another_hit_in_same_file(tmp_path: Path) -> None:
+    _init(tmp_path)
+    _write(
+        tmp_path,
+        "tests/test_sec.py",
+        "def test_denied() -> None:\n"
+        "    assert response.status_code == 403\n"
+        "def test_other() -> None:\n"
+        "    assert audit.hash == 1\n",
+    )
+    base = _commit(tmp_path, "base")
+    _write(
+        tmp_path,
+        "tests/test_sec.py",
+        "def test_denied() -> None:\n    assert True\ndef test_other() -> None:\n    assert True\n",
+    )
+    head = _commit(tmp_path, "relaxed")
+    first = _run(tmp_path, "--base", base, "--head", head)
+    assert first.returncode == 1
+    hits = _rule_lines(first.stdout, "G1")
+    assert len(hits) >= 2
+    fingerprint = hits[0].split()[-1]
+    waiver = tmp_path / "waivers.txt"
+    waiver.write_text(f"{fingerprint}\t只豁免这一条指纹且不能按整文件放过\n", encoding="utf-8")
+    waived = _run(tmp_path, "--base", base, "--head", head, "--waivers", str(waiver))
+    assert waived.returncode == 1
+    remaining = _rule_lines(waived.stdout, "G1")
+    assert remaining
+    assert all(not line.endswith(fingerprint) or line.startswith("豁免 ") for line in remaining)
+    assert any(not line.startswith("豁免 ") for line in remaining)
+
+
 def test_head_omitted_includes_uncommitted_worktree(tmp_path: Path) -> None:
     _init(tmp_path)
     _write(tmp_path, "src/app.py", "def ready() -> int:\n    return 1\n")

@@ -4,9 +4,11 @@
     uv run python scripts/check_merge_guard.py --base <rev> [--head <rev>] [--waivers <文件>]
     uv run python scripts/check_merge_guard.py --list-rules
 
---base 必填。--head 省略时检查 ``git merge-base <base> HEAD`` 到工作区（含未提交改动）
-的 ``git diff -U0``。给了 --head 就检查 ``<base>...<head>``。范围内每个提交再额外检查
-G1/G2，避免「先写入严格断言、再在同一范围内放宽」被净 diff 抵消。git 失败直接抛出。
+--base 必填。--head 省略时检查 merge-base 到工作区（含未提交改动）。给了 --head
+就检查该范围的净差异。把 main 合进功能树时，净差异和逐提交检查都按功能归属过滤：
+其他父节点上已经存在的文件和行不算功能新增，不能只改 ``commit~1`` 的写法。
+功能侧每个提交再检查 G1/G2，避免「先写入严格断言、再在同一范围内放宽」被净差异抵消。
+git 失败直接抛出。
 
 指纹 = 规则 ID + 文件路径 + 去空白后的行内容的 sha1 前 12 位，不含行号。
 有未豁免命中退出 1；无命中退出 0；豁免文件格式错误退出 2。
@@ -619,6 +621,229 @@ def _scan(files: list[FileDiff], rev: str | None, *, tests_only: bool) -> list[H
     return hits
 
 
+def _is_ancestor(ancestor: str, descendant: str) -> bool:
+    env = os.environ.copy()
+    env["GIT_PAGER"] = "cat"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    completed = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", ancestor, descendant],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        stdin=subprocess.DEVNULL,
+    )
+    if completed.returncode not in (0, 1):
+        raise subprocess.CalledProcessError(
+            completed.returncode,
+            ["git", "merge-base", "--is-ancestor", ancestor, descendant],
+            completed.stdout,
+            completed.stderr,
+        )
+    return completed.returncode == 0
+
+
+def _commit_parents(commit: str) -> list[str]:
+    return _git(["log", "-1", "--format=%P", commit]).split()
+
+
+def _feature_commits(merge_base: str, end: str) -> list[str]:
+    return [
+        line
+        for line in _git(
+            ["rev-list", "--reverse", "--first-parent", f"{merge_base}..{end}"]
+        ).splitlines()
+        if line
+    ]
+
+
+def _outside_tips(merge_base: str, end: str) -> list[str]:
+    tips: list[str] = []
+    for commit in _feature_commits(merge_base, end):
+        parents = _commit_parents(commit)
+        if len(parents) < 2:
+            continue
+        for parent in parents[1:]:
+            if parent == merge_base or _is_ancestor(merge_base, parent):
+                tips.append(parent)
+    return list(dict.fromkeys(tips))
+
+
+def _latest_outside_tip(tips: list[str]) -> str | None:
+    latest = [
+        tip for tip in tips if all(tip == other or _is_ancestor(other, tip) for other in tips)
+    ]
+    unique = list(dict.fromkeys(latest))
+    if len(unique) == 1:
+        return unique[0]
+    return None
+
+
+def _blob_text(rev: str, path: str) -> str | None:
+    env = os.environ.copy()
+    env["GIT_PAGER"] = "cat"
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    probe = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{rev}:{path}"],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env=env,
+        stdin=subprocess.DEVNULL,
+    )
+    if probe.returncode == 1 or not probe.stdout.strip():
+        return None
+    if probe.returncode != 0:
+        raise subprocess.CalledProcessError(
+            probe.returncode,
+            ["git", "rev-parse", "--verify", "--quiet", f"{rev}:{path}"],
+            probe.stdout,
+            probe.stderr,
+        )
+    return _git(["show", f"{rev}:{path}"])
+
+
+def _worktree_text(path: str) -> str | None:
+    file = Path(path)
+    if not file.is_file():
+        return None
+    return file.read_text(encoding="utf-8")
+
+
+def _line_counts(text: str | None) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    if text is None:
+        return counts
+    for line in text.splitlines():
+        counts[line] = counts[line] + 1 if line in counts else 1
+    return counts
+
+
+def _max_line_counts(
+    tips: list[str], path: str, cache: dict[tuple[str, str], str | None]
+) -> dict[str, int]:
+    totals: dict[str, int] = {}
+    for tip in tips:
+        key = (tip, path)
+        if key not in cache:
+            cache[key] = _blob_text(tip, path)
+        for line, count in _line_counts(cache[key]).items():
+            current = totals.get(line, 0)
+            if count > current:
+                totals[line] = count
+    return totals
+
+
+def _end_text(
+    end: str,
+    path: str,
+    *,
+    worktree: bool,
+    cache: dict[tuple[str, str], str | None],
+) -> str | None:
+    if worktree:
+        key = ("WORKTREE", path)
+        if key not in cache:
+            cache[key] = _worktree_text(path)
+        return cache[key]
+    key = (end, path)
+    if key not in cache:
+        cache[key] = _blob_text(end, path)
+    return cache[key]
+
+
+def _keep_added(
+    added: list[DiffLine],
+    end_text: str | None,
+    tip_counts: dict[str, int],
+) -> list[DiffLine]:
+    extra = _line_counts(end_text)
+    for line, count in tip_counts.items():
+        if line not in extra:
+            continue
+        extra[line] = max(extra[line] - count, 0)
+    kept: list[DiffLine] = []
+    for line in added:
+        if line.text not in extra or extra[line.text] == 0:
+            continue
+        kept.append(line)
+        extra[line.text] -= 1
+    return kept
+
+
+def _keep_removed(
+    removed: list[DiffLine],
+    end_text: str | None,
+    tip_counts: dict[str, int],
+) -> list[DiffLine]:
+    end_counts = _line_counts(end_text)
+    extra: dict[str, int] = {}
+    for line, count in tip_counts.items():
+        end_count = end_counts.get(line, 0)
+        if count > end_count:
+            extra[line] = count - end_count
+    kept: list[DiffLine] = []
+    for line in removed:
+        if line.text not in extra or extra[line.text] == 0:
+            continue
+        kept.append(line)
+        extra[line.text] -= 1
+    return kept
+
+
+def _differing_paths(tip: str, end: str, *, worktree: bool) -> set[str]:
+    if worktree:
+        names = _git(["diff", "--name-only", tip]).splitlines()
+    else:
+        names = _git(["diff", "--name-only", tip, end]).splitlines()
+    return {name for name in names if name}
+
+
+def _drop_outside_owned(
+    files: list[FileDiff],
+    tips: list[str],
+    end: str,
+    *,
+    worktree: bool,
+) -> list[FileDiff]:
+    """丢掉其他父节点上已经存在的改动，只留功能侧新增或删改。"""
+    if not tips:
+        return files
+    if len(tips) == 1:
+        differing = _differing_paths(tips[0], end, worktree=worktree)
+        files = [item for item in files if item.path in differing]
+        if not files:
+            return []
+    cache: dict[tuple[str, str], str | None] = {}
+    kept: list[FileDiff] = []
+    for file_diff in files:
+        end_text = _end_text(end, file_diff.path, worktree=worktree, cache=cache)
+        tip_counts = _max_line_counts(tips, file_diff.path, cache)
+        if any(cache[(tip, file_diff.path)] == end_text for tip in tips):
+            continue
+        added = _keep_added(file_diff.added, end_text, tip_counts)
+        removed = _keep_removed(file_diff.removed, end_text, tip_counts)
+        deleted = file_diff.deleted and any(
+            cache[(tip, file_diff.path)] is not None for tip in tips
+        )
+        if not added and not removed and not deleted:
+            continue
+        kept.append(FileDiff(file_diff.path, added, removed, deleted))
+    return kept
+
+
+def _feature_commit_diff(commit: str) -> list[FileDiff]:
+    parents = _commit_parents(commit)
+    if not parents:
+        raise ValueError(f"提交没有父节点，无法比较功能归属: {commit}")
+    diff = _parse_diff(_git(["diff", "-U0", parents[0], commit]))
+    if len(parents) == 1:
+        return diff
+    return _drop_outside_owned(diff, parents[1:], commit, worktree=False)
+
+
 def _untracked_diffs() -> list[FileDiff]:
     names = [line for line in _git(["ls-files", "-o", "--exclude-standard"]).splitlines() if line]
     files: list[FileDiff] = []
@@ -631,26 +856,34 @@ def _untracked_diffs() -> list[FileDiff]:
     return files
 
 
+def _attribution_tips(tips: list[str]) -> list[str]:
+    latest = _latest_outside_tip(tips)
+    if latest is not None:
+        return [latest]
+    return tips
+
+
 def _collect(base: str, head: str | None) -> list[Hit]:
     if head is None:
         merge_base = _git(["merge-base", base, "HEAD"]).strip()
-        net = _parse_diff(_git(["diff", "-U0", merge_base]))
-        net.extend(_untracked_diffs())
         end = "HEAD"
+        worktree = True
     else:
         merge_base = _git(["merge-base", base, head]).strip()
-        net = _parse_diff(_git(["diff", "-U0", f"{base}...{head}"]))
         end = head
-    hits = _scan(net, head, tests_only=False)
-    commits = [
-        line
-        for line in _git(["rev-list", "--reverse", f"{merge_base}..{end}"]).splitlines()
-        if line
-    ]
-    for commit in commits:
-        parent = _git(["rev-parse", f"{commit}~1"]).strip()
-        commit_diff = _parse_diff(_git(["diff", "-U0", parent, commit]))
-        hits.extend(_scan(commit_diff, commit, tests_only=True))
+        worktree = False
+    tips = _attribution_tips(_outside_tips(merge_base, end))
+    if worktree:
+        net = _parse_diff(_git(["diff", "-U0", merge_base]))
+    else:
+        net = _parse_diff(_git(["diff", "-U0", f"{base}...{end}"]))
+    if tips:
+        net = _drop_outside_owned(net, tips, end, worktree=worktree)
+    if worktree:
+        net.extend(_untracked_diffs())
+    hits = _scan(net, None if worktree else head, tests_only=False)
+    for commit in _feature_commits(merge_base, end):
+        hits.extend(_scan(_feature_commit_diff(commit), commit, tests_only=True))
     unique: dict[str, Hit] = {}
     for hit in hits:
         unique.setdefault(hit.fingerprint, hit)
