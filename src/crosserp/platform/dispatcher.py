@@ -250,8 +250,24 @@ class ActionDispatcher:
                     return deferred
 
             if principal.is_agent and decision is AutonomyDecision.DRAFT_OR_APPROVAL:
-                if context["entity_id"] is None:
-                    raise APIError(ErrorCode.VALIDATION_FAILED, "高风险动作缺少实体 ID")
+                # 未绑定生效目标时缺实体 ID 仍只提交审批, 不执行业务.
+                bound_entity_id = context["entity_id"]
+                if bound_entity_id is None:
+                    target_id = action
+                    effect: dict[str, Any] = {"action": action, "executed": False}
+                else:
+                    target_id = str(bound_entity_id)
+                    effect = build_effect(
+                        action=action,
+                        entity=context["entity"],
+                        entity_id=target_id,
+                        permission=permission,
+                        payload=payload,
+                        bound_version=current_version,
+                        risk_tier=RiskTier(risk_tier).value,
+                        principal=principal,
+                        request_id=request_id,
+                    )
                 approval = self.approval_gateway.submit(
                     principal=principal,
                     entity=context["entity"],
@@ -260,18 +276,8 @@ class ActionDispatcher:
                     risk_tier=RiskTier(risk_tier).value,
                     approval_type=context["entity"].lower(),
                     request_id=request_id,
-                    target_id=context["entity_id"],
-                    effect=build_effect(
-                        action=action,
-                        entity=context["entity"],
-                        entity_id=context["entity_id"],
-                        permission=permission,
-                        payload=payload,
-                        bound_version=current_version,
-                        risk_tier=RiskTier(risk_tier).value,
-                        principal=principal,
-                        request_id=request_id,
-                    ),
+                    target_id=target_id,
+                    effect=effect,
                 )
                 result = {**approval.to_payload(), "applied": False}
                 approval_id = approval.approval_id

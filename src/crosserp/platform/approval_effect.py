@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import ActorType, Principal
+from crosserp.platform.undo import UndoRestoreRegistry
 
 EffectApply = Callable[[Session, Principal, PermissionService, dict[str, Any]], dict[str, Any]]
 EffectVersion = Callable[[Session, str], int]
@@ -24,10 +25,17 @@ class EffectBinding:
 
 
 _BINDINGS: dict[str, EffectBinding] = {}
+_UNDO_RESTORE: UndoRestoreRegistry | None = None
 
 
 def register_effect(action: str, apply: EffectApply, version_of: EffectVersion) -> None:
     _BINDINGS[action] = EffectBinding(apply, version_of)
+
+
+def bind_undo_restore(registry: UndoRestoreRegistry) -> None:
+    """目录包登记撤销恢复表。平台不反向导入目录。"""
+    global _UNDO_RESTORE
+    _UNDO_RESTORE = registry
 
 
 def has_effect(action: str) -> bool:
@@ -85,12 +93,11 @@ def apply_approved(
     request_id: str | None,
 ) -> dict[str, Any]:
     """重复事件入口。已执行过的 effect 不再写业务。"""
-    from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
     from crosserp.platform.factory import make_action_dispatcher
 
-    dispatcher = make_action_dispatcher(
-        session, permission_service, undo_restore=CATALOG_UNDO_RESTORE
-    )
+    if _UNDO_RESTORE is None:
+        raise RuntimeError("撤销恢复注册表未绑定")
+    dispatcher = make_action_dispatcher(session, permission_service, undo_restore=_UNDO_RESTORE)
     return dispatcher.complete_approval(approval, request_id=request_id)
 
 
@@ -113,6 +120,7 @@ def principal_from_effect(raw: dict[str, Any]) -> Principal:
 __all__ = [
     "EffectBinding",
     "apply_approved",
+    "bind_undo_restore",
     "build_effect",
     "has_effect",
     "lookup_binding",

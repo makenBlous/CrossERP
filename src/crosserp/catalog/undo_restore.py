@@ -31,6 +31,7 @@ from crosserp.db.schema import (
     Store,
 )
 from crosserp.iam.scope import AllStores, store_contains
+from crosserp.platform.approval_effect import bind_undo_restore
 from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
@@ -404,3 +405,4 @@ _REVERSE = {
     "IngestBatch.supersede": _reverse_ingest_supersede,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
+bind_undo_restore(CATALOG_UNDO_RESTORE)
