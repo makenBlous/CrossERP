@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
@@ -23,11 +23,14 @@ from crosserp.db.schema import (
     Issue,
     Listing,
     Match,
+    OrderLine,
     ReconRun,
+    Settlement,
     Sku,
     SkuMapping,
     Store,
 )
+from crosserp.iam.scope import AllStores, store_contains
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
 
@@ -288,6 +291,40 @@ def _reverse_mapping_delete(
     return {"before": {"state": previous}, "after": {"state": row.state}}
 
 
+def _reverse_ingest_supersede(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """创建导入的撤销按目录动作标记替代. 不删除原件."""
+    row = _load(session, ImportBatch, entity_id)
+    owner_id = principal.effective_user_id
+    if owner_id is None or row.created_by != owner_id:
+        raise not_found()
+    _require_batch_stores(session, row.id, permission_service.store_scope(principal, "IngestBatch"))
+    previous = row.status
+    row.status = "superseded"
+    row.version = int(row.version) + 1
+    row.updated_at = datetime.now(UTC)
+    session.flush()
+    return {"before": {"status": previous}, "after": {"status": row.status}}
+
+
+def _require_batch_stores(
+    session: Session, batch_id: UUID, scope: AllStores | frozenset[UUID]
+) -> None:
+    if isinstance(scope, AllStores):
+        return
+    produced = [
+        *session.scalars(select(Settlement.store_id).where(Settlement.source_batch_id == batch_id)),
+        *session.scalars(select(OrderLine.store_id).where(OrderLine.source_batch_id == batch_id)),
+    ]
+    if not produced or any(not store_contains(scope, store_id) for store_id in produced):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出店铺数据范围", status_code=403)
+
+
 def _recon_run(session: Session, entity_id: str, before: dict[str, Any]) -> None:
     """创建对账运行的撤销删除该运行。有前快照时只回写状态。"""
     row = session.get(ReconRun, UUID(entity_id))
@@ -363,5 +400,6 @@ _REVERSE = {
     "Listing.status": _reverse_listing_status,
     "Category.status": _reverse_category_status,
     "SkuMapping.delete": _reverse_mapping_delete,
+    "IngestBatch.supersede": _reverse_ingest_supersede,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()

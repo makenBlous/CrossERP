@@ -9,10 +9,10 @@ import hashlib
 import tempfile
 from pathlib import Path
 from typing import Annotated, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, Header, Query, Request, UploadFile
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, File, Header, Query, Request, UploadFile
+from sqlalchemy import func, or_, select, union
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
@@ -20,14 +20,14 @@ from crosserp.api.metadata import api_endpoint
 from crosserp.api.routers._platform_common import _page, _principal_db, _require, _write_guard
 from crosserp.api.schemas import PageParams
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
-from crosserp.connectors.importer import import_file
+from crosserp.connectors.importer import ImportResult, import_file_as
 from crosserp.connectors.registry import detect
-from crosserp.core.errors import DuplicateImportError
-from crosserp.db.schema import ActionExecution, ImportBatch, OrderLine, Settlement
-from crosserp.iam.scope import AllStores, StoreScope
+from crosserp.core.errors import DuplicateImportError, ImportInProgressError
+from crosserp.db.repo.imports import get_successful_import_by_sha256
+from crosserp.db.schema import ImportBatch, OrderLine, Settlement
+from crosserp.iam.scope import AllStores, StoreScope, apply_store_scope, store_contains
 from crosserp.platform.dispatcher import RiskTier
 from crosserp.platform.factory import make_action_dispatcher
-from crosserp.platform.idempotency import caller_scope, current_http_scope
 from crosserp.platform.permissions import PermissionService, get_permission_service
 from crosserp.platform.principal import Principal
 
@@ -39,52 +39,60 @@ _SORT_FIELDS = {
     "status": (ImportBatch.status, ImportBatch.id, False, True),
     "-status": (ImportBatch.status, ImportBatch.id, True, True),
 }
+_MAX_UPLOAD_SIZE = 50 * 1024 * 1024
 
 
-def _batch_store_ids(session: Session, batch_id: UUID) -> set[UUID]:
-    """从 Settlement 和 OrderLine 收集批次关联的店铺 id。"""
-    store_ids: set[UUID] = set()
-    store_ids.update(
-        session.scalars(select(Settlement.store_id).where(Settlement.source_batch_id == batch_id))
+def _visible_batch_ids(scope: StoreScope) -> Any:
+    settlements = apply_store_scope(
+        select(Settlement.source_batch_id),
+        Settlement.store_id,
+        scope,
     )
-    store_ids.update(
-        session.scalars(select(OrderLine.store_id).where(OrderLine.source_batch_id == batch_id))
+    orders = apply_store_scope(
+        select(OrderLine.source_batch_id),
+        OrderLine.store_id,
+        scope,
     )
-    return store_ids
+    return union(settlements, orders)
 
 
-def _batch_in_scope(session: Session, batch_id: UUID, scope: StoreScope) -> bool:
-    """批次是否落在店铺范围内。"""
+def _filtered(scope: StoreScope, q: str | None) -> Any:
+    statement = select(ImportBatch)
+    if not isinstance(scope, AllStores):
+        statement = statement.where(ImportBatch.id.in_(_visible_batch_ids(scope)))
+    if q:
+        pattern = f"%{q}%"
+        statement = statement.where(
+            or_(
+                ImportBatch.file_name.ilike(pattern),
+                ImportBatch.kind.ilike(pattern),
+                ImportBatch.status.ilike(pattern),
+            )
+        )
+    return statement
+
+
+def _batch_visible(session: Session, batch_id: UUID, scope: StoreScope) -> bool:
     if isinstance(scope, AllStores):
         return True
-    store_ids = _batch_store_ids(session, batch_id)
-    return bool(store_ids & scope)
-
-
-def _filter_batches_in_scope(
-    session: Session, batches: list[ImportBatch], scope: StoreScope
-) -> list[ImportBatch]:
-    if isinstance(scope, AllStores):
-        return batches
-    return [b for b in batches if _batch_in_scope(session, b.id, scope)]
-
-
-def _reject_other_identity_key(session: Session, principal: Principal, key: str | None) -> None:
-    """他人已占用的幂等键不可见: 返回 404 且不另建批次."""
-    if not key:
-        return
-    identity = caller_scope(principal)
-    http = current_http_scope("IngestBatch.create")
-    foreign = session.scalar(
-        select(ActionExecution.id).where(
-            ActionExecution.idempotency_key == key,
-            ActionExecution.http_method == http.method,
-            ActionExecution.route_template == http.route_template,
-            ActionExecution.caller_identity != identity.caller_identity,
+    found = session.scalar(
+        select(ImportBatch.id).where(
+            ImportBatch.id == batch_id,
+            ImportBatch.id.in_(_visible_batch_ids(scope)),
         )
     )
-    if foreign is not None:
-        raise not_found()
+    return found is not None
+
+
+def _require_produced_in_scope(session: Session, batch_id: UUID, scope: StoreScope) -> None:
+    if isinstance(scope, AllStores):
+        return
+    produced = [
+        *session.scalars(select(Settlement.store_id).where(Settlement.source_batch_id == batch_id)),
+        *session.scalars(select(OrderLine.store_id).where(OrderLine.source_batch_id == batch_id)),
+    ]
+    if not produced or any(not store_contains(scope, store_id) for store_id in produced):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "数据范围外无法导入", status_code=403)
 
 
 def _batch_payload(row: ImportBatch) -> dict[str, Any]:
@@ -111,13 +119,36 @@ def _batch_payload(row: ImportBatch) -> dict[str, Any]:
     }
 
 
-class _FileMetaForm:
-    def __init__(self, meta: str | None = None) -> None:
-        self.meta = meta
+def _owned_duplicate_payload(batch: ImportBatch) -> dict[str, Any]:
+    return {
+        "batchId": str(batch.id),
+        "fileSha256": batch.file_sha256,
+        "rowCount": batch.row_count,
+        "errorCount": batch.error_count,
+        "status": batch.status,
+        "message": None,
+    }
 
-    @classmethod
-    def as_form(cls, meta: Annotated[str | None, Form()] = None) -> _FileMetaForm:
-        return cls(meta=meta)
+
+def _created_payload(imported: ImportResult, batch: ImportBatch) -> dict[str, Any]:
+    return {
+        "batchId": str(batch.id),
+        "fileSha256": imported.file_sha256,
+        "rowCount": imported.row_count,
+        "errorCount": imported.error_count,
+        "status": imported.status.value,
+        "message": imported.message,
+        "before": {},
+        "after": {"status": batch.status, "version": batch.version},
+        "undo": {"action": "IngestBatch.supersede", "payload": {"id": str(batch.id)}},
+    }
+
+
+def _owner_id(principal: Principal) -> UUID:
+    owner_id = principal.effective_user_id
+    if owner_id is None:
+        raise APIError(ErrorCode.AUTH_REQUIRED, "需要登录")
+    return owner_id
 
 
 @router.get("/finance/imports")
@@ -141,28 +172,22 @@ def list_imports(
         scope = permission_service.store_scope(principal, "IngestBatch")
         if sort not in _SORT_FIELDS:
             raise APIError(ErrorCode.VALIDATION_ERROR, "sort 参数无效")
+        filtered = _filtered(scope, q)
+        total = session.scalar(select(func.count()).select_from(filtered.subquery()))
+        if total is None:
+            raise APIError(ErrorCode.INTERNAL_ERROR, "导入批次计数失败")
         col_primary, col_secondary, desc_primary, desc_secondary = _SORT_FIELDS[sort]
-        statement = select(ImportBatch).order_by(
-            col_primary.desc() if desc_primary else col_primary.asc(),
-            col_secondary.desc() if desc_secondary else col_secondary.asc(),
+        rows = list(
+            session.scalars(
+                filtered.order_by(
+                    col_primary.desc() if desc_primary else col_primary.asc(),
+                    col_secondary.desc() if desc_secondary else col_secondary.asc(),
+                )
+                .offset((params.page - 1) * params.page_size)
+                .limit(params.page_size)
+            )
         )
-        rows = list(session.scalars(statement))
-        if q:
-            needle = q.casefold()
-            rows = [
-                row
-                for row in rows
-                if needle in row.file_name.casefold()
-                or needle in row.kind.casefold()
-                or needle in row.status.casefold()
-            ]
-        rows = _filter_batches_in_scope(session, rows, scope)
-        start = (params.page - 1) * params.page_size
-        return _page(
-            params,
-            [_batch_payload(row) for row in rows[start : start + params.page_size]],
-            len(rows),
-        )
+        return _page(params, [_batch_payload(row) for row in rows], int(total))
     finally:
         session.close()
 
@@ -185,14 +210,11 @@ def get_import(
         _require(request, principal, "integration:read", entity="IngestBatch")
         scope = permission_service.store_scope(principal, "IngestBatch")
         batch = session.get(ImportBatch, id)
-        if batch is None or not _batch_in_scope(session, batch.id, scope):
+        if batch is None or not _batch_visible(session, batch.id, scope):
             raise not_found()
         return _batch_payload(batch)
     finally:
         session.close()
-
-
-_MAX_UPLOAD_SIZE = 50 * 1024 * 1024
 
 
 @router.post("/finance/imports", status_code=201)
@@ -206,7 +228,6 @@ _MAX_UPLOAD_SIZE = 50 * 1024 * 1024
 async def create_import(
     request: Request,
     file: Annotated[UploadFile, File(...)],
-    _meta: Annotated[_FileMetaForm, Depends(_FileMetaForm.as_form)],
     permission_service: PermissionService = Depends(get_permission_service),
     csrf: str | None = Header(None, alias="X-CSRF-Token"),
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
@@ -214,9 +235,6 @@ async def create_import(
     principal, session = _principal_db(request)
     try:
         _write_guard(request, principal, csrf)
-        session.rollback()
-
-        # 读取并验证文件
         filename = file.filename
         if filename is None:
             raise APIError(ErrorCode.VALIDATION_ERROR, "文件名不能为空", status_code=422)
@@ -225,82 +243,37 @@ async def create_import(
             raise APIError(ErrorCode.VALIDATION_ERROR, "文件不能为空", status_code=422)
         if len(content) > _MAX_UPLOAD_SIZE:
             raise APIError(ErrorCode.VALIDATION_ERROR, "文件超过 50MB 限制", status_code=422)
-
-        # 店铺范围检查: 写入前验证
-        scope = permission_service.store_scope(principal, "IngestBatch")
-        if not isinstance(scope, AllStores) and not scope:
-            raise APIError(ErrorCode.DATA_SCOPE_DENIED, "数据范围外无法导入", status_code=403)
-
-        # 权限检查: 导入前验证
         _require(request, principal, "integration:import", entity="IngestBatch")
-
+        owner_id = _owner_id(principal)
+        scope = permission_service.store_scope(principal, "IngestBatch")
         file_sha256 = hashlib.sha256(content).hexdigest()
+        batch_id = uuid4()
+        session.rollback()
 
         with tempfile.TemporaryDirectory() as tmp:
             temp_path = Path(tmp) / filename
             temp_path.write_bytes(content)
 
-            with session.begin():
-                _reject_other_identity_key(session, principal, idempotency_key)
-                # 运行导入创建批次 (在 dispatcher 事务内)
+            def work() -> dict[str, Any]:
                 try:
-                    connector = detect(temp_path)
-                    import_result = import_file(session, temp_path, connector)
-                    batch_id = import_result.batch_id
-                except DuplicateImportError:
-                    # 同一文件哈希已成功导入, 查找已有批次
-                    existing = session.scalar(
-                        select(ImportBatch).where(ImportBatch.done_sha256 == file_sha256)
-                    )
-                    if existing is None:
-                        raise
-                    batch_id = existing.id
-                    import_result = None
+                    imported = import_file_as(session, temp_path, detect(temp_path), batch_id)
+                except (DuplicateImportError, ImportInProgressError):
+                    raise not_found() from None
+                _require_produced_in_scope(session, batch_id, scope)
+                batch = session.get(ImportBatch, batch_id)
+                if batch is None:
+                    raise not_found()
+                batch.created_by = owner_id
+                batch.on_behalf_of = principal.on_behalf_of
+                return _created_payload(imported, batch)
 
-                def build_result() -> dict[str, Any]:
-                    if import_result is not None:
-                        return {
-                            "batchId": str(batch_id),
-                            "fileSha256": import_result.file_sha256,
-                            "rowCount": import_result.row_count,
-                            "errorCount": import_result.error_count,
-                            "status": import_result.status.value,
-                            "message": import_result.message,
-                            "before": {"status": "superseded"},
-                            "undo": {
-                                "action": "IngestBatch.import",
-                                "entity": "IngestBatch",
-                                "id": str(batch_id),
-                                "permission": "integration:import",
-                                "expectedVersion": 1,
-                            },
-                        }
-                    batch = session.get(ImportBatch, batch_id)
-                    if batch is None:
+            with session.begin():
+                existing = get_successful_import_by_sha256(session, file_sha256)
+                if existing is not None:
+                    if existing.created_by != owner_id:
                         raise not_found()
-                    return {
-                        "batchId": str(batch_id),
-                        "fileSha256": batch.file_sha256,
-                        "rowCount": batch.row_count,
-                        "errorCount": batch.error_count,
-                        "status": batch.status,
-                        "message": None,
-                        "before": {"status": "superseded"},
-                        "undo": {
-                            "action": "IngestBatch.import",
-                            "entity": "IngestBatch",
-                            "id": str(batch_id),
-                            "permission": "integration:import",
-                            "expectedVersion": batch.version,
-                        },
-                    }
-
-                payload = {
-                    "fileName": filename,
-                    "fileSha256": file_sha256,
-                    "fileSize": len(content),
-                }
-
+                    _require_produced_in_scope(session, existing.id, scope)
+                    return _owned_duplicate_payload(existing)
                 result = make_action_dispatcher(
                     session,
                     request.app.state.permission_service,
@@ -312,11 +285,15 @@ async def create_import(
                     action="IngestBatch.create",
                     entity="IngestBatch",
                     entity_id=batch_id,
-                    payload=payload,
+                    payload={
+                        "fileName": filename,
+                        "fileSha256": file_sha256,
+                        "fileSize": len(content),
+                    },
                     idempotency_key=idempotency_key,
                     source_file=filename,
                     request_id=request.state.request_id,
-                    business_action=build_result,
+                    business_action=work,
                 )
             return dict(result)
     finally:
