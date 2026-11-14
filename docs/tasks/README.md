@@ -96,7 +96,7 @@ P5-01/02 ← P0、P2、P3；P5-03 ← 全部
 | FIX-0 文档 | [FIX-0-docs](p1/fix/FIX-0-docs.md) | 已合入 a7db8d1 | 1 |
 | FIX-1 合并检查 | [FIX-1-guard](p1/fix/FIX-1-guard.md) | 已合入 24831df | 2 |
 | FIX-2 财务导入 | [FIX-2-imports](p1/fix/FIX-2-imports.md) | 已合入 5d625f5 | 3 |
-| FIX-3 目录风险档 | [FIX-3-catalog](p1/fix/FIX-3-catalog.md) | 待做 | 4 |
+| FIX-3 目录风险档 | [FIX-3-catalog](p1/fix/FIX-3-catalog.md) | 已合入 4c97c2a | 4 |
 | FIX-5 审计 diff | [FIX-5-audit](p1/fix/FIX-5-audit.md) | 待做；须在 FIX-4 和 P2 之前合回 | 5 |
 | FIX-4 审批生效 | [FIX-4-approval](p1/fix/FIX-4-approval.md) | 待做 | 6 |
 | FIX-6 包级验收 | [FIX-6-acceptance](p1/fix/FIX-6-acceptance.md) | 待做；P1 关闭必要条件 | 7 |

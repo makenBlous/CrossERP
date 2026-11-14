@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-11-14（Asia/Shanghai） / 后端收尾 / 见本提交（FIX-1、FIX-2 已合回）。P1 仍不通过。
+> **最后更新：** 2026-11-14（Asia/Shanghai） / 后端收尾 / 见本提交（FIX-3 已合回）。P1 仍不通过。
 
 ## 1. 项目定位
 
@@ -112,7 +112,7 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 
 | 工作树 | 基于 | 说明 |
 |---|---|---|
-| 主工作区 `D:/make/write/work/CrossERP` | `5d625f5` | FIX-1 `24831df`、FIX-2 `5d625f5` 已合回。`fix-1`、`fix-2` 本记忆提交后拆除 |
+| 主工作区 `D:/make/write/work/CrossERP` | `4c97c2a` | FIX-3 已合回。`fix-3` 本记忆提交后拆除 |
 
 `sec-scope2` 与财务树此前已拆。`D:\make\write\work\CrossERP-wt` 目录仍在，2026-11-14 15:59 列表为空；是否还有未登记残留，未逐项再核实。没有碰 `~/.crosserp`。
 
