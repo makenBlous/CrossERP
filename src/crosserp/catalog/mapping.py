@@ -13,6 +13,7 @@ from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel
 from crosserp.db.schema import SkuMapping, Store
 from crosserp.iam.scope import AllStores
+from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
 
@@ -104,8 +105,11 @@ def create_mapping(
     )
     session.add(row)
     session.flush()
-    result = mapping_dict(row)
-    result["before"] = {"storeId": str(store_id)}
+    after = mapping_dict(row)
+    result = {
+        **after,
+        **action_audit(before={"storeId": str(store_id)}, after=after),
+    }
     result["undoPayload"] = {
         "action": "SkuMapping.delete",
         "permission": "item:write",
@@ -143,7 +147,5 @@ def confirm_mapping(
         "onBehalfOf": str(principal.on_behalf_of) if principal.on_behalf_of else None,
     }
     session.flush()
-    result = mapping_dict(row)
-    result["before"] = before
-    result["after"] = mapping_dict(row)
-    return result
+    after = mapping_dict(row)
+    return {**after, **action_audit(before=before, after=after)}

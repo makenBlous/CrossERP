@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from crosserp.api.errors import APIError, ErrorCode
 from crosserp.db.schema import EntityEvent, Sku, SkuCost
 from crosserp.iam.scope import AllStores, apply_store_scope
+from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
 
@@ -141,7 +142,8 @@ def create_cost(
             created_at=now,
         )
     )
-    return serialize_cost(row)
+    after = serialize_cost(row)
+    return {**after, **action_audit(before=None, after=after)}
 
 
 def _require_sku_store(

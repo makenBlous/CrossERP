@@ -24,7 +24,7 @@ from crosserp.db.schema import (
 )
 from crosserp.iam.scope import AllStores
 from crosserp.ontology.catalog import load_catalog
-from crosserp.platform.dispatcher import RiskTier
+from crosserp.platform.dispatcher import RiskTier, action_audit
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.principal import Principal
 
@@ -244,8 +244,13 @@ def project_batch(
         "projected": batch.projected_count,
     }
     projected = _project_result(batch, projections)
-    projected["before"] = before
-    return projected
+    after = {
+        "status": batch.status,
+        "version": batch.version,
+        "projectedCount": batch.projected_count,
+        "counts": batch.counts_json,
+    }
+    return {**projected, **action_audit(before=before, after=after)}
 
 
 def supersede_batch(
@@ -293,16 +298,21 @@ def supersede_batch(
         )
         row.compensated = True
         row.compensated_at = now
+    before = {"status": old.status, "version": old.version}
     old.status = "superseded"
     old.version += 1
     new.supersedes_id = old.id
     new.version += 1
-    return {
+    after = {
         "id": str(old.id),
-        "newBatchId": str(new.id),
-        "status": "superseded",
+        "status": old.status,
         "version": old.version,
+        "newBatchId": str(new.id),
         "compensated": len(rows),
+    }
+    return {
+        **after,
+        **action_audit(before=before, after=after),
         "undo": {"action": "IngestBatch.project", "batchId": str(old.id)},
     }
 
@@ -393,7 +403,7 @@ def _apply_projection(
             "status": "draft",
             "draft": True,
             "undo": {"action": "draft.discard", "entityType": entity, "entityId": entity_id},
-            "after": data,
+            **action_audit(before=None, after=data),
         }
     if entity == "Sku" and action == "Sku.create":
         try:
@@ -416,17 +426,17 @@ def _apply_projection(
             )
             session.add(row)
             session.flush()
+        after = {
+            "storeId": str(row.store_id),
+            "platformSku": row.platform_sku,
+            "internalSku": row.internal_sku,
+            "title": row.title,
+            "active": row.active,
+        }
         return {
             "id": str(row.id),
             "status": "created",
-            "before": {},
-            "after": {
-                "storeId": str(row.store_id),
-                "platformSku": row.platform_sku,
-                "internalSku": row.internal_sku,
-                "title": row.title,
-                "active": row.active,
-            },
+            **action_audit(before={}, after=after),
             "undo": {
                 "action": "Sku.update",
                 "entityId": str(row.id),

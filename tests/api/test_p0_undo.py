@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from crosserp.api import install_api
 from crosserp.api.errors import APIError, ErrorCode
 from crosserp.api.routers.agent_undo import _permission_service
+from crosserp.audit.diff import diff_json
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.db.migrate import upgrade_head
 from crosserp.db.schema import (
@@ -103,7 +104,11 @@ def test_medium_action_creates_undo_and_default_version_revert() -> None:
                 entity_id=entity_id,
                 action="Store.update",
                 payload={"before": before},
-                business_action=lambda: {"before": before, "after": {"name": "new"}},
+                business_action=lambda: {
+                    "before": before,
+                    "after": {"name": "new"},
+                    "diff": diff_json(before, {"name": "new"}),
+                },
             )
         assert result["undoId"]
         with session.begin():
@@ -170,6 +175,7 @@ def test_undo_rejects_expired_repeated_concurrent_and_unauthorized() -> None:
                 business_action=lambda: {
                     "before": {"name": "old", "storeId": entity_id},
                     "after": {"name": "new"},
+                    "diff": diff_json({"name": "old", "storeId": entity_id}, {"name": "new"}),
                 },
             )
         with Session(engine) as change, change.begin():
@@ -261,6 +267,9 @@ def test_undo_rechecks_target_permission_and_data_scope() -> None:
                 business_action=lambda: {
                     "before": {"status": "active", "storeId": store_id},
                     "after": {"status": "inactive"},
+                    "diff": diff_json(
+                        {"status": "active", "storeId": store_id}, {"status": "inactive"}
+                    ),
                 },
             )
 
@@ -326,7 +335,11 @@ def test_undo_uses_current_permissions_before_idempotent_replay() -> None:
                 entity="Brand",
                 entity_id=str(brand_id),
                 action="Brand.update",
-                business_action=lambda: {"before": {"name": "old"}, "after": {"name": "new"}},
+                business_action=lambda: {
+                    "before": {"name": "old"},
+                    "after": {"name": "new"},
+                    "diff": diff_json({"name": "old"}, {"name": "new"}),
+                },
             )
         with session.begin():
             dispatcher.undo(
@@ -396,7 +409,11 @@ def test_high_has_no_undo_and_critical_agent_is_blocked() -> None:
                 entity="Store",
                 entity_id=str(uuid4()),
                 action="Store.update",
-                business_action=lambda: {"after": {"name": "high"}},
+                business_action=lambda: {
+                    "before": None,
+                    "after": {"name": "high"},
+                    "diff": diff_json(None, {"name": "high"}),
+                },
             )
         with Session(engine) as check:
             assert check.scalar(select(AgentUndo)) is None
@@ -591,7 +608,11 @@ def _restore_catalog_rows(engine) -> None:
                 entity=entity,
                 entity_id=str(entity_id),
                 action=action,
-                business_action=lambda before=before: {"before": before, "after": {}},
+                business_action=lambda before=before: {
+                    "before": before,
+                    "after": {},
+                    "diff": diff_json(before, {}),
+                },
             )
             undo_ids.append(result["undoId"])
         with session.begin():
@@ -622,7 +643,7 @@ def test_command_without_catalog_emits_raises() -> None:
                 entity="Brand",
                 entity_id=str(uuid4()),
                 action="Widget.update",
-                business_action=lambda: {"before": {}, "after": {}},
+                business_action=lambda: {"before": {}, "after": {}, "diff": []},
             )
         assert error.value.code is ErrorCode.VALIDATION_FAILED
         assert error.value.message == "实体目录未声明事件名"
@@ -675,7 +696,11 @@ def test_unsupported_entity_is_not_issued_and_undo_does_not_fake_success() -> No
                 entity="Widget",
                 entity_id=str(uuid4()),
                 action="Widget.update",
-                business_action=lambda: {"before": {"name": "old"}, "after": {"name": "new"}},
+                business_action=lambda: {
+                    "before": {"name": "old"},
+                    "after": {"name": "new"},
+                    "diff": diff_json({"name": "old"}, {"name": "new"}),
+                },
             )
         assert blocked.value.code is ErrorCode.VALIDATION_FAILED
         with Session(engine) as session, session.begin():
@@ -743,7 +768,11 @@ def test_global_entity_undo_skips_store_scope_and_store_entity_requires_store_id
                     entity="Brand",
                     entity_id=str(brand_id),
                     action="Brand.update",
-                    business_action=lambda: {"before": {"name": "old"}, "after": {"name": "new"}},
+                    business_action=lambda: {
+                        "before": {"name": "old"},
+                        "after": {"name": "new"},
+                        "diff": diff_json({"name": "old"}, {"name": "new"}),
+                    },
                 )
             permissions.scope_allowed = False
             with session.begin():
@@ -770,6 +799,7 @@ def test_global_entity_undo_skips_store_scope_and_store_entity_requires_store_id
                     business_action=lambda: {
                         "before": {"status": "active"},
                         "after": {"status": "x"},
+                        "diff": diff_json({"status": "active"}, {"status": "x"}),
                     },
                 )
                 dispatcher.undo(

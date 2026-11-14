@@ -11,7 +11,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode
+from crosserp.audit.diff import diff_json
 from crosserp.db.schema import ActionExecution, AgentUndo, EntityEvent, EntityVersion
 from crosserp.iam.scope import AllStores
 from crosserp.ontology.catalog import load_catalog
@@ -45,6 +46,31 @@ def _has_store_dimension(entity: str) -> bool:
     if entity_def is None:
         raise APIError(ErrorCode.VALIDATION_FAILED, "该实体不支持撤销")
     return any(item.split(":", 1)[0].strip() == "storeId" for item in entity_def.properties)
+
+
+class ActionAudit(TypedDict):
+    """有实体 ID 的业务动作必须显式返回的审计契约。before 可以是 None。"""
+
+    before: Any
+    after: Any
+    diff: Any
+
+
+def action_audit(*, before: Any, after: Any) -> ActionAudit:
+    """组装审计契约。不补缺键，before 的显式 None 表示新建没有前像。"""
+    return {"before": before, "after": after, "diff": diff_json(before, after)}
+
+
+def require_action_audit(result: dict[str, Any]) -> ActionAudit:
+    """缺 before、after 或 diff 直接失败。显式 None 与缺键不是同一件事。"""
+    missing = [name for name in ("before", "after", "diff") if name not in result]
+    if missing:
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED,
+            "业务动作缺少审计字段",
+            details={"missing": missing},
+        )
+    return {"before": result["before"], "after": result["after"], "diff": result["diff"]}
 
 
 class UndoPayload(BaseModel):
@@ -367,7 +393,7 @@ class ActionDispatcher:
                 self.undo_restore.restore(
                     self.session, row.entity_type, row.entity_id, payload.before
                 )
-                return {"before": version_row.after_json, "after": payload.before}
+                return dict(action_audit(before=version_row.after_json, after=payload.before))
 
         result = self.dispatch(
             principal=principal,
@@ -467,12 +493,10 @@ class ActionDispatcher:
     ) -> int | None:
         if entity_id is None:
             return None
-        values = _as_mapping(result)
-        before = values.get("before")
-        if before is None and isinstance(payload, dict):
-            before = payload.get("before")
-        after = values.get("after", result)
-        diff = values.get("diff", {"before": before, "after": after})
+        audited = require_action_audit(result)
+        before = audited["before"]
+        after = audited["after"]
+        diff = audited["diff"]
         audit = self.audit_recorder.record(
             principal=principal,
             entity=entity,
@@ -770,4 +794,12 @@ def _request_hash(value: Any) -> str:
     ).hexdigest()
 
 
-__all__ = ["ActionDispatcher", "AutonomyDecision", "RiskTier", "can_ai_execute"]
+__all__ = [
+    "ActionAudit",
+    "ActionDispatcher",
+    "AutonomyDecision",
+    "RiskTier",
+    "action_audit",
+    "can_ai_execute",
+    "require_action_audit",
+]

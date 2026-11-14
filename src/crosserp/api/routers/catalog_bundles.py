@@ -29,7 +29,7 @@ from crosserp.catalog.bundles import (
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.db.schema import Bundle
 from crosserp.iam.scope import AllStores
-from crosserp.platform.dispatcher import RiskTier
+from crosserp.platform.dispatcher import RiskTier, action_audit
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal, get_principal
@@ -182,9 +182,10 @@ def create_bundle_endpoint(
                     components=_components(payload.components),
                     principal=principal,
                 )
+                after = bundle_payload(row)
                 return {
-                    **bundle_payload(row),
-                    "before": {},
+                    **after,
+                    **action_audit(before={}, after=after),
                     "undo": {"action": "Bundle.deactivate", "id": str(row.id)},
                 }
 
@@ -248,8 +249,7 @@ def update_bundle_endpoint(
                 )
                 return {
                     **after,
-                    "before": before,
-                    "after": after,
+                    **action_audit(before=before, after=after),
                     "undo": {"action": "Bundle.update", "id": str(row.id), "payload": before},
                 }
 
@@ -315,7 +315,7 @@ def deactivate_bundles(
 
                 def work(row: Bundle = row) -> dict[str, Any]:
                     before, after = deactivate_bundle(session, row)
-                    return {**after, "before": before, "after": after}
+                    return {**after, **action_audit(before=before, after=after)}
 
                 result = dispatcher.dispatch(
                     principal=principal,

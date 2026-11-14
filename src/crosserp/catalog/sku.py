@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.db.schema import Brand, Category, EntityVersion, Sku, SkuCost, Store
 from crosserp.iam.scope import AllStores, apply_store_scope
+from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
 
@@ -97,8 +98,7 @@ def create_sku(
     result = {
         "id": str(row.id),
         "status": "succeeded",
-        "before": {},
-        "after": sku_dict(row, session),
+        **action_audit(before={}, after=sku_dict(row, session)),
         "undo": {"action": "Sku.update", "payload": {"id": str(row.id), "active": False}},
     }
     return row.id, result
@@ -155,8 +155,7 @@ def update_sku(
     return {
         "id": str(row.id),
         "status": "succeeded",
-        "before": before,
-        "after": after,
+        **action_audit(before=before, after=after),
         "undo": {"action": "Sku.update", "payload": before},
     }
 
@@ -180,8 +179,7 @@ def change_status(
     return {
         "id": str(row.id),
         "status": "succeeded",
-        "before": before,
-        "after": sku_dict(row, session),
+        **action_audit(before=before, after=sku_dict(row, session)),
         "undo": {"action": "Sku.status", "payload": {"ids": [str(row.id)], "active": not active}},
     }
 

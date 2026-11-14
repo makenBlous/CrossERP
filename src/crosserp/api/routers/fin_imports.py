@@ -26,7 +26,7 @@ from crosserp.core.errors import DuplicateImportError, ImportInProgressError
 from crosserp.db.repo.imports import get_successful_import_by_sha256
 from crosserp.db.schema import ImportBatch, OrderLine, Settlement
 from crosserp.iam.scope import AllStores, StoreScope, apply_store_scope, store_contains
-from crosserp.platform.dispatcher import RiskTier
+from crosserp.platform.dispatcher import RiskTier, action_audit
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.permissions import PermissionService, get_permission_service
 from crosserp.platform.principal import Principal
@@ -138,8 +138,10 @@ def _created_payload(imported: ImportResult, batch: ImportBatch) -> dict[str, An
         "errorCount": imported.error_count,
         "status": imported.status.value,
         "message": imported.message,
-        "before": {},
-        "after": {"status": batch.status, "version": batch.version},
+        **action_audit(
+            before={},
+            after={"status": batch.status, "version": batch.version},
+        ),
         "undo": {"action": "IngestBatch.supersede", "payload": {"id": str(batch.id)}},
     }
 

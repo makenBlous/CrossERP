@@ -21,6 +21,7 @@ from crosserp.core.errors import PrecisionError
 from crosserp.db.repo.fx import get_fx_rate, upsert_fx_rate
 from crosserp.db.schema import EntityVersion, FxRate
 from crosserp.db.types import FxRate as FxRateColumn
+from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
@@ -164,8 +165,12 @@ def create_fx_rate(
             approval_type="fxrate",
             request_id=request_id,
         )
+        before = None if existing is None else _fx_item(existing, 0)
         if approval.state != "auto_effective":
-            return _approval_body(approval, applied=False)
+            return {
+                **_approval_body(approval, applied=False),
+                **action_audit(before=before, after=before),
+            }
         upsert_fx_rate(
             session,
             rate_id=entity_id,
@@ -180,9 +185,12 @@ def create_fx_rate(
         row = get_fx_rate(session, payload.period, payload.from_ccy, payload.to_ccy)
         if row is None:
             raise APIError(ErrorCode.INTERNAL_ERROR, "汇率写入后无法读回")
-        body = _fx_item(row, 0)
-        body.update(_approval_body(approval, applied=True))
-        return body
+        after = _fx_item(row, 0)
+        return {
+            **after,
+            **_approval_body(approval, applied=True),
+            **action_audit(before=before, after=after),
+        }
 
     result = make_action_dispatcher(
         session, permission_service, undo_restore=CATALOG_UNDO_RESTORE

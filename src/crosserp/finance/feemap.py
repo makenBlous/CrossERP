@@ -14,7 +14,7 @@ from crosserp.api.schemas import CamelModel
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.db.schema import MappingRule
 from crosserp.iam.scope import AllStores, store_contains
-from crosserp.platform.dispatcher import RiskTier
+from crosserp.platform.dispatcher import RiskTier, action_audit
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
@@ -65,17 +65,20 @@ def confirm_fee_map(
             approval_type="mappingrule",
             request_id=request_id,
         )
+        before = _rule_snapshot(row)
         if approval.state != "auto_effective":
             return {
                 "id": str(row.id),
                 "verified": row.verified,
                 "applied": False,
                 **approval.to_payload(),
+                **action_audit(before=before, after=before),
             }
         row.verified = True
         row.version += 1
         row.updated_at = datetime.now(UTC)
         session.flush()
+        after = _rule_snapshot(row)
         return {
             "id": str(row.id),
             "ruleKey": row.rule_key,
@@ -86,6 +89,7 @@ def confirm_fee_map(
             "applied": True,
             "version": row.version,
             **approval.to_payload(),
+            **action_audit(before=before, after=after),
         }
 
     return cast(
@@ -104,6 +108,18 @@ def confirm_fee_map(
             business_action=business_action,
         ),
     )
+
+
+def _rule_snapshot(row: MappingRule) -> dict[str, Any]:
+    return {
+        "id": str(row.id),
+        "ruleKey": row.rule_key,
+        "kind": row.kind,
+        "ruleVersion": row.rule_version,
+        "status": row.status,
+        "verified": row.verified,
+        "version": row.version,
+    }
 
 
 def _require_scope(permission_service: PermissionService, principal: Principal, body: Any) -> None:
