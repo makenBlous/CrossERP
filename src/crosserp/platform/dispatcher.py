@@ -537,6 +537,9 @@ class ActionDispatcher:
             raise APIError(ErrorCode.VALIDATION_FAILED, "可撤销动作必须返回 before 对象")
         before = result["before"]
         reverse_action, reverse_payload, reverse_permission = _reverse_declaration(result)
+        # 目录外动作仍由事件名校验失败. 权限解析不能改写这条文案, 也不能静默放行.
+        if _CATALOG.action_by_id.get(action) is None:
+            _event_type(action)
         payload = UndoPayload(
             entity=entity,
             entityId=entity_id,
