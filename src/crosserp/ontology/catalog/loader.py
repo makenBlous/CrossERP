@@ -1,7 +1,7 @@
 """实体目录资源加载、规范化和启动时契约校验。"""
 
 # 设计附件的风险文本保留原始中文标点和历史编码，不能改写资源内容。
-# ruff: noqa: RUF001,RUF002,RUF003
+# ruff: noqa: RUF002, RUF003
 
 from __future__ import annotations
 
@@ -14,13 +14,12 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]
 
 _ACTION_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9_]*)\.([A-Za-z][A-Za-z0-9_]*)\b")
-_RISK_MAP = {
-    "无（只读）": "none",
-    "低（自动执行；不改业务数据或只做只读结果）": "low",
-    "中（自动执行；可撤销；不设次数限制；中风险只记每日一条站内摘要）": "medium",
-    "高（agent 可发起；人工审批或本人确认后才生效）": "high",
-    "高（agent 可发起；人工审批后才生效）": "high",
-    "危险（agent 禁止）": "critical",
+_RISK_PREFIX = {
+    "无": "none",
+    "低": "low",
+    "中": "medium",
+    "高": "high",
+    "危": "critical",
 }
 
 
@@ -30,7 +29,7 @@ class ActionTypeDef:
     entity: str
     kind: str
     summary: str
-    permission: str
+    permission: str | tuple[str, ...]
     risk_tier: str
     ai_callable: bool
     ai_max_autonomy: str
@@ -115,20 +114,14 @@ def load_catalog(path: Path | str | None = None) -> OntologyCatalog:
         entity_actions: list[ActionTypeDef] = []
         for raw_action in item["actions"]:
             action_id = str(raw_action["id"])
-            risk = _RISK_MAP.get(str(raw_action["riskTier"])) if "riskTier" in raw_action else None
-            if risk is None:
-                risk = _risk_from_autonomy(
-                    str(raw_action["aiMaxAutonomy"]),
-                    str(raw_action["riskTier"]) if "riskTier" in raw_action else "",
-                )
             autonomy = str(raw_action["aiMaxAutonomy"])
             action = ActionTypeDef(
                 id=action_id,
                 entity=str(item["id"]),
                 kind=str(raw_action["kind"]),
                 summary=str(raw_action["summary"]),
-                permission=str(raw_action["permission"]),
-                risk_tier=risk,
+                permission=_permission_value(action_id, raw_action["permission"]),
+                risk_tier=_risk_from_prefix(raw_action["riskTier"], action_id),
                 ai_callable=autonomy != "L0",
                 ai_max_autonomy=autonomy,
                 emits=tuple(str(x) for x in raw_action["emits"]) if "emits" in raw_action else (),
@@ -181,10 +174,8 @@ def validate_catalog(payload: dict[str, Any]) -> None:
                 raise ValueError(f"重复 action: {action_id}")
             if not action_id.startswith(entity_id + "."):
                 raise ValueError(f"action 不属于实体: {action_id}")
-            if not action["permission"]:
-                raise ValueError(f"action 缺少 permission: {action_id}")
-            if not action["riskTier"] and not action["aiMaxAutonomy"]:
-                raise ValueError(f"action 缺少风险档: {action_id}")
+            _permission_value(action_id, action["permission"])
+            _risk_from_prefix(action["riskTier"], action_id)
             action_ids.add(action_id)
     for entity in entities:
         entity_id = str(entity["id"])
@@ -206,19 +197,20 @@ def validate_catalog(payload: dict[str, Any]) -> None:
         raise ValueError("action 引用了不存在的实体")
 
 
-def _risk_from_autonomy(autonomy: str, risk_text: str = "") -> str:
-    if autonomy == "L1":
-        return "none"
-    if autonomy == "L2":
-        return "high"
-    if autonomy == "L3":
-        # 设计附件在当前工作树中有少量历史编码损坏，仍保留可判定的等级首字。
-        if risk_text.startswith("�У"):
-            return "medium"
-        if risk_text.startswith("�ͣ"):
-            return "low"
-        return "critical"
-    return "critical"
+def _risk_from_prefix(text: object, action_id: str) -> str:
+    if type(text) is not str or text[:1] not in _RISK_PREFIX:
+        raise ValueError(f"未知风险档: {action_id}: {text!r}")
+    return _RISK_PREFIX[text[:1]]
+
+
+def _permission_value(action_id: str, raw: object) -> str | tuple[str, ...]:
+    if type(raw) is str and raw:
+        return raw
+    if type(raw) is list:
+        members = tuple(raw)
+        if members and all(type(item) is str and item for item in members):
+            return members
+    raise ValueError(f"action 权限无效: {action_id}")
 
 
 __all__ = [

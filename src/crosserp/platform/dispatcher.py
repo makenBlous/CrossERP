@@ -11,7 +11,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -699,26 +699,38 @@ def _reverse_declaration(
     else:
         payload = {key: value for key, value in spec.items() if key != "action"}
     if action in _CATALOG.action_by_id:
-        return action, payload, _CATALOG.action_by_id[action].permission
+        declared = _CATALOG.action_by_id[action].permission
+        if type(declared) is tuple:
+            if "permission" not in payload:
+                raise APIError(ErrorCode.VALIDATION_FAILED, "撤销反向动作未声明目录权限")
+            chosen = payload["permission"]
+            if type(chosen) is not str or chosen not in declared:
+                raise APIError(ErrorCode.VALIDATION_FAILED, "撤销反向动作未声明目录权限")
+            return action, payload, chosen
+        return action, payload, cast(str, declared)
     if "permission" not in payload:
         raise APIError(ErrorCode.VALIDATION_FAILED, "撤销反向动作未声明权限")
     return action, payload, payload["permission"]
 
 
-def _catalog_permission(action: str, fallback: str) -> str:
+def _catalog_permission(action: str, endpoint_permission: str) -> str:
     action_def = _CATALOG.action_by_id.get(action)
     if action_def is None:
-        return fallback
-    raw = action_def.raw.get("permission", action_def.permission)
-    if isinstance(raw, list):
-        if fallback not in raw:
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED,
+            "动作不在实体目录",
+            details={"action": action, "permission": endpoint_permission},
+        )
+    declared = action_def.permission
+    if type(declared) is tuple:
+        if endpoint_permission not in declared:
             raise APIError(
                 ErrorCode.VALIDATION_FAILED,
-                "动作权限与目录不一致",
-                details={"action": action, "permission": fallback},
+                "接口权限不是目录集合成员",
+                details={"action": action, "permission": endpoint_permission},
             )
-        return fallback
-    return action_def.permission
+        return endpoint_permission
+    return cast(str, declared)
 
 
 def _with_undo(value: Any, undo: AgentUndo | None) -> Any:
