@@ -93,14 +93,14 @@ P5-01/02 ← P0、P2、P3；P5-03 ← 全部
 
 | 块 | 文件 | 状态 | 顺序 |
 |---|---|---|---|
-| FIX-0 文档 | [FIX-0-docs](p1/fix/FIX-0-docs.md) | 本提交已执行；独立验收未做 | 1 |
-| FIX-1 合并检查 | [FIX-1-guard](p1/fix/FIX-1-guard.md) | 待做 | 2 |
-| FIX-2 财务导入 | [FIX-2-imports](p1/fix/FIX-2-imports.md) | 待做 | 3 |
+| FIX-0 文档 | [FIX-0-docs](p1/fix/FIX-0-docs.md) | 已合入 a7db8d1 | 1 |
+| FIX-1 合并检查 | [FIX-1-guard](p1/fix/FIX-1-guard.md) | 已合入 24831df | 2 |
+| FIX-2 财务导入 | [FIX-2-imports](p1/fix/FIX-2-imports.md) | 已合入 5d625f5 | 3 |
 | FIX-3 目录风险档 | [FIX-3-catalog](p1/fix/FIX-3-catalog.md) | 待做 | 4 |
 | FIX-5 审计 diff | [FIX-5-audit](p1/fix/FIX-5-audit.md) | 待做；须在 FIX-4 和 P2 之前合回 | 5 |
 | FIX-4 审批生效 | [FIX-4-approval](p1/fix/FIX-4-approval.md) | 待做 | 6 |
 | FIX-6 包级验收 | [FIX-6-acceptance](p1/fix/FIX-6-acceptance.md) | 待做；P1 关闭必要条件 | 7 |
-| DOC-P2 设计缺口 | [DOC-P2-design](p1/fix/DOC-P2-design.md) | 待做；FIX-3 合回后再改目录 yaml | FIX-3 之后、P2 之前 |
+| DOC-P2 设计缺口 | [DOC-P2-design](p1/fix/DOC-P2-design.md) | 已合入 709df68 | FIX-3 之前已合入 |
 
 ### P2–P5
 
