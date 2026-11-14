@@ -14,6 +14,7 @@ from crosserp.api.schemas import CamelModel
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.db.schema import MappingRule
 from crosserp.iam.scope import AllStores, store_contains
+from crosserp.platform.approval_effect import register_effect
 from crosserp.platform.dispatcher import RiskTier, action_audit
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.permissions import PermissionService
@@ -56,41 +57,7 @@ def confirm_fee_map(
     def business_action() -> dict[str, Any]:
         if _version_conflicts(body.expected_version, row.version):
             raise _version_error(body.expected_version, row.version)
-        approval = dispatcher.approval_gateway.submit(
-            principal=principal,
-            entity="MappingRule",
-            action="MappingRule.confirm",
-            payload=payload,
-            risk_tier=RiskTier.HIGH.value,
-            approval_type="mappingrule",
-            request_id=request_id,
-        )
-        before = _rule_snapshot(row)
-        if approval.state != "auto_effective":
-            return {
-                "id": str(row.id),
-                "verified": row.verified,
-                "applied": False,
-                **approval.to_payload(),
-                **action_audit(before=before, after=before),
-            }
-        row.verified = True
-        row.version += 1
-        row.updated_at = datetime.now(UTC)
-        session.flush()
-        after = _rule_snapshot(row)
-        return {
-            "id": str(row.id),
-            "ruleKey": row.rule_key,
-            "kind": row.kind,
-            "ruleVersion": row.rule_version,
-            "status": row.status,
-            "verified": True,
-            "applied": True,
-            "version": row.version,
-            **approval.to_payload(),
-            **action_audit(before=before, after=after),
-        }
+        return _mark_fee_map_verified(session, row)
 
     return cast(
         dict[str, Any],
@@ -108,6 +75,48 @@ def confirm_fee_map(
             business_action=business_action,
         ),
     )
+
+
+def apply_fee_map_confirm(
+    session: Session,
+    principal: Principal,
+    permission_service: PermissionService,
+    effect: dict[str, Any],
+) -> dict[str, Any]:
+    rule_id = UUID(effect["entityId"])
+    row = session.get(MappingRule, rule_id)
+    if row is None or row.kind != "fee":
+        raise not_found()
+    _require_scope(permission_service, principal, row.body_json)
+    if row.version != effect["boundVersion"]:
+        raise _version_error(effect["boundVersion"], row.version)
+    return _mark_fee_map_verified(session, row)
+
+
+def fee_map_version(session: Session, entity_id: str) -> int:
+    row = session.get(MappingRule, UUID(entity_id))
+    if row is None:
+        raise not_found()
+    return row.version
+
+
+def _mark_fee_map_verified(session: Session, row: MappingRule) -> dict[str, Any]:
+    before = _rule_snapshot(row)
+    row.verified = True
+    row.version += 1
+    row.updated_at = datetime.now(UTC)
+    session.flush()
+    after = _rule_snapshot(row)
+    return {
+        "id": str(row.id),
+        "ruleKey": row.rule_key,
+        "kind": row.kind,
+        "ruleVersion": row.rule_version,
+        "status": row.status,
+        "verified": True,
+        "version": row.version,
+        **action_audit(before=before, after=after),
+    }
 
 
 def _rule_snapshot(row: MappingRule) -> dict[str, Any]:
@@ -154,5 +163,7 @@ def _version_error(expected: int | None, actual: int) -> APIError:
         details={"expectedVersion": expected, "actualVersion": actual},
     )
 
+
+register_effect("MappingRule.confirm", apply_fee_map_confirm, fee_map_version)
 
 __all__ = ["FeeMapConfirmBody", "confirm_fee_map"]

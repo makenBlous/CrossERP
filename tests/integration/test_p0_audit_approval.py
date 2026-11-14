@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Any
 from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode
 from crosserp.approval.gateway import ApprovalGatewayImpl
@@ -14,7 +16,28 @@ from crosserp.db.migrate import downgrade_base, upgrade_head
 from crosserp.db.repo.users import create_user, grant_role
 from crosserp.db.schema import Approval, AuditLog, WorkflowRule
 from crosserp.db.session import session_scope
+from crosserp.platform.approval_effect import build_effect
 from crosserp.platform.principal import ActorType, Principal
+
+
+def _submit(session: Session, **kwargs: Any):
+    target_id = str(uuid4())
+    return ApprovalGatewayImpl(session).submit(
+        **kwargs,
+        target_id=target_id,
+        effect=build_effect(
+            action=kwargs["action"],
+            entity=kwargs["entity"],
+            entity_id=target_id,
+            permission="approval:create",
+            payload=kwargs["payload"],
+            bound_version=0,
+            risk_tier=kwargs["risk_tier"],
+            principal=kwargs["principal"],
+            request_id=None,
+        ),
+    )
+
 
 pytestmark = pytest.mark.db
 
@@ -26,7 +49,7 @@ def test_resolution_auto_effective_and_agent_confirmation(engine) -> None:
         with session_scope(engine) as session:
             user = create_user(session, username="submitter", password="long-password-1")
             human = Principal(user_id=user.id)
-            auto = ApprovalGatewayImpl(session).submit(
+            auto = _submit(session, 
                 principal=human,
                 entity="mapping",
                 action="create",
@@ -43,7 +66,7 @@ def test_resolution_auto_effective_and_agent_confirmation(engine) -> None:
                 on_behalf_of=user.id,
                 channel="mcp",
             )
-            waiting = ApprovalGatewayImpl(session).submit(
+            waiting = _submit(session, 
                 principal=agent,
                 entity="voucher",
                 action="post",
@@ -83,7 +106,7 @@ def test_configured_approver_excludes_submitter_and_rejects_self_approval(engine
             )
             session.add(rule)
             principal = Principal(user_id=submitter.id)
-            row = ApprovalGatewayImpl(session).submit(
+            row = _submit(session, 
                 principal=principal,
                 entity="voucher",
                 action="post",
@@ -164,7 +187,7 @@ def test_resolution_no_account_and_only_self_are_distinct(engine) -> None:
                 )
             )
             principal = Principal(user_id=submitter.id)
-            no_account = ApprovalGatewayImpl(session).submit(
+            no_account = _submit(session, 
                 principal=principal,
                 entity="no-account",
                 action="create",
@@ -172,7 +195,7 @@ def test_resolution_no_account_and_only_self_are_distinct(engine) -> None:
                 risk_tier="low",
                 approval_type="no-account",
             )
-            only_self = ApprovalGatewayImpl(session).submit(
+            only_self = _submit(session, 
                 principal=principal,
                 entity="only-self",
                 action="create",
@@ -208,7 +231,7 @@ def test_multilevel_rule_skips_unresolvable_step_and_requires_each_live_step(eng
                     updated_at=datetime.now(UTC),
                 )
             )
-            row = ApprovalGatewayImpl(session).submit(
+            row = _submit(session, 
                 principal=Principal(user_id=submitter.id),
                 entity="multi",
                 action="post",
@@ -267,7 +290,7 @@ def test_approval_rejects_payload_mismatch_and_represented_human(engine) -> None
                 is_subagent=True,
                 channel="mcp",
             )
-            row = ApprovalGatewayImpl(session).submit(
+            row = _submit(session, 
                 principal=agent,
                 entity="represented",
                 action="post",

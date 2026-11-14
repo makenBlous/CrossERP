@@ -26,7 +26,27 @@ from crosserp.db.schema import (
 )
 from crosserp.db.session import make_engine, sqlite_file_url
 from crosserp.ledger.write_service import ApprovalRequired, export
+from crosserp.platform.approval_effect import build_effect
 from crosserp.platform.principal import ActorType, Principal, get_principal
+
+
+def _submit(session: Session, **kwargs: Any):
+    target_id = str(uuid4())
+    return ApprovalGatewayImpl(session).submit(
+        **kwargs,
+        target_id=target_id,
+        effect=build_effect(
+            action=kwargs["action"],
+            entity=kwargs["entity"],
+            entity_id=target_id,
+            permission="approval:create",
+            payload=kwargs["payload"],
+            bound_version=0,
+            risk_tier=kwargs["risk_tier"],
+            principal=kwargs["principal"],
+            request_id=None,
+        ),
+    )
 
 
 def _principal(user_id: UUID | None = None, role: str = "admin") -> Principal:
@@ -76,7 +96,7 @@ def _pending_approval(api_engine, *, approval_type: str = "api-voucher") -> tupl
         submitter = _user(session, f"submitter-{uuid4().hex[:8]}", Role.OPERATOR)
         approver = _user(session, f"approver-{uuid4().hex[:8]}", Role.FINANCE)
         _rule(session, approval_type)
-        row = ApprovalGatewayImpl(session).submit(
+        row = _submit(session, 
             principal=Principal(user_id=submitter.id),
             entity="voucher",
             action="post",
@@ -100,7 +120,7 @@ def _awaiting_initiator(api_engine) -> tuple[UUID, UUID, Principal]:
             is_subagent=True,
             channel="mcp",
         )
-        row = ApprovalGatewayImpl(session).submit(
+        row = _submit(session, 
             principal=agent,
             entity="voucher",
             action="post",
@@ -451,7 +471,7 @@ def test_approval_resolution_filter_and_three_reasons(
         session.add(self_rule)
         _rule(session, "api-no-account", role="viewer")
         human = Principal(user_id=submitter.id)
-        only_self = ApprovalGatewayImpl(session).submit(
+        only_self = _submit(session, 
             principal=human,
             entity="mapping",
             action="create",
@@ -459,7 +479,7 @@ def test_approval_resolution_filter_and_three_reasons(
             risk_tier="low",
             approval_type="api-only-self",
         )
-        no_account = ApprovalGatewayImpl(session).submit(
+        no_account = _submit(session, 
             principal=human,
             entity="mapping",
             action="create",
@@ -467,7 +487,7 @@ def test_approval_resolution_filter_and_three_reasons(
             risk_tier="low",
             approval_type="api-no-account",
         )
-        no_rule = ApprovalGatewayImpl(session).submit(
+        no_rule = _submit(session, 
             principal=human,
             entity="mapping",
             action="create",
@@ -492,7 +512,7 @@ def test_admin_submitter_with_approver_rule_stays_pending(api_engine) -> None:
         admin = _user(session, f"admin-submit-{uuid4().hex[:8]}", Role.ADMIN)
         approver = _user(session, f"admin-approver-{uuid4().hex[:8]}", Role.FINANCE)
         _rule(session, "api-admin-rule")
-        row = ApprovalGatewayImpl(session).submit(
+        row = _submit(session, 
             principal=Principal(user_id=admin.id),
             entity="voucher",
             action="post",
@@ -521,7 +541,7 @@ def test_multilevel_rule_with_no_live_steps_is_auto_effective(api_engine) -> Non
             updated_at=datetime.now(UTC),
         )
         session.add(row_rule)
-        row = ApprovalGatewayImpl(session).submit(
+        row = _submit(session, 
             principal=Principal(user_id=submitter.id),
             entity="mapping",
             action="create",

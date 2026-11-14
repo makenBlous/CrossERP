@@ -13,7 +13,6 @@ from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel
-from crosserp.approval.gateway import ApprovalGatewayImpl
 from crosserp.audit.context import AuditContext
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.core.enums import IssueStatus
@@ -33,6 +32,7 @@ from crosserp.iam.scope import AllStores, store_contains
 from crosserp.issues.catalog import render
 from crosserp.issues.service import transition
 from crosserp.ledger.write_service import write_issue_adjustment_draft
+from crosserp.platform.approval_effect import register_effect
 from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.permissions import PermissionService
@@ -202,33 +202,9 @@ def draft_voucher_from_issue(
         issue = session.get(Issue, issue_id)
         if issue is None:
             raise not_found()
-        before = _snapshot(session, issue)
-        approval = ApprovalGatewayImpl(session).submit(
-            principal=principal,
-            entity="ReconIssue",
-            action="ReconIssue.draft_voucher",
-            payload=payload_data,
-            risk_tier="high",
-            approval_type="reconissue",
-            request_id=request_id,
-        )
-        if approval.state != "auto_effective":
-            return {
-                "id": str(issue.id),
-                "status": approval.state,
-                "approvalId": str(approval.approval_id),
-                **action_audit(before=before, after=before),
-            }
-        voucher = _write_draft(session, issue, principal)
-        after = {**before, "voucherId": str(voucher.id)}
-        return {
-            "id": str(voucher.id),
-            "status": voucher.state,
-            "issueId": str(issue.id),
-            "approvalId": str(approval.approval_id),
-            "amount": _money_payload(voucher.total_debit, voucher.currency),
-            **action_audit(before=before, after=after),
-        }
+        if not _in_scope(session, principal, permission_service, issue):
+            raise APIError(ErrorCode.DATA_SCOPE_DENIED, "数据范围不足")
+        return _draft_from_issue(session, issue, principal)
 
     return _dispatch(
         session,
@@ -244,6 +220,46 @@ def draft_voucher_from_issue(
         request_id=request_id,
         business_action=business_action,
     )
+
+
+def apply_draft_voucher(
+    session: Session,
+    principal: Principal,
+    permission_service: PermissionService,
+    effect: dict[str, Any],
+) -> dict[str, Any]:
+    issue_id = UUID(effect["entityId"])
+    issue = session.get(Issue, issue_id)
+    if issue is None:
+        raise not_found()
+    if not _in_scope(session, principal, permission_service, issue):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "数据范围不足")
+    return _draft_from_issue(session, issue, principal)
+
+
+def recon_issue_version(session: Session, entity_id: str) -> int:
+    value = session.scalar(
+        select(func.max(EntityVersion.version)).where(
+            EntityVersion.entity_type == "ReconIssue",
+            EntityVersion.entity_id == entity_id,
+        )
+    )
+    if value is None:
+        return 0
+    return int(value)
+
+
+def _draft_from_issue(session: Session, issue: Issue, principal: Principal) -> dict[str, Any]:
+    before = _snapshot(session, issue)
+    voucher = _write_draft(session, issue, principal)
+    after = {**before, "voucherId": str(voucher.id)}
+    return {
+        "id": str(voucher.id),
+        "status": voucher.state,
+        "issueId": str(issue.id),
+        "amount": _money_payload(voucher.total_debit, voucher.currency),
+        **action_audit(before=before, after=after),
+    }
 
 
 def _dispatch(
@@ -279,6 +295,9 @@ def _dispatch(
     if not isinstance(result, dict):
         raise APIError(ErrorCode.INTERNAL_ERROR, "动作结果必须是对象")
     return result
+
+
+register_effect("ReconIssue.draft_voucher", apply_draft_voucher, recon_issue_version)
 
 
 def _visible_for_write(

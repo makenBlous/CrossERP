@@ -17,8 +17,10 @@ from crosserp.api.metadata import api_endpoint
 from crosserp.api.schemas import CamelModel
 from crosserp.approval.gateway import ApprovalGatewayImpl, ApproverResolver
 from crosserp.approval.state import ConcurrentModification
+from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.db.schema import Approval, ApprovalType, WorkflowRule
 from crosserp.platform.audit import DefaultAuditRecorder
+from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.principal import Principal, get_principal
 
 router = APIRouter()
@@ -204,6 +206,12 @@ def decide_approval(
             )
         except ConcurrentModification as exc:
             raise APIError(ErrorCode.CONFLICT_VERSION, str(exc)) from exc
+        if row.state in {"approved", "rejected"}:
+            make_action_dispatcher(
+                session,
+                request.app.state.permission_service,
+                undo_restore=CATALOG_UNDO_RESTORE,
+            ).complete_approval(row, request_id=request.state.request_id)
         return {"approval": _item(row), "status": row.state}
 
 
@@ -260,6 +268,11 @@ def initiator_confirm(
             content=body.root,
             request_id=request.state.request_id,
         )
+        make_action_dispatcher(
+            session,
+            request.app.state.permission_service,
+            undo_restore=CATALOG_UNDO_RESTORE,
+        ).complete_approval(row, request_id=request.state.request_id)
         return {"approval": _item(row), "status": row.state}
 
 

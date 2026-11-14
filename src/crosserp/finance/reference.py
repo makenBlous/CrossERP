@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 from typing import Any, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import Field, StrictInt, field_validator
 from sqlalchemy import func, select
@@ -14,13 +14,13 @@ from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode
 from crosserp.api.schemas import CamelModel
-from crosserp.approval.gateway import ApprovalGatewayImpl
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.core.currency import require_iso_4217
 from crosserp.core.errors import PrecisionError
 from crosserp.db.repo.fx import get_fx_rate, upsert_fx_rate
 from crosserp.db.schema import EntityVersion, FxRate
 from crosserp.db.types import FxRate as FxRateColumn
+from crosserp.platform.approval_effect import register_effect
 from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.permissions import PermissionService
@@ -156,41 +156,14 @@ def create_fx_rate(
     def business_action() -> dict[str, Any]:
         if existing is not None and payload.expected_version is None:
             raise APIError(ErrorCode.VALIDATION_FAILED, "更新已有汇率必须提供 expectedVersion")
-        approval = ApprovalGatewayImpl(session).submit(
-            principal=principal,
-            entity="FxRate",
-            action="FxRate.create",
-            payload=payload_data,
-            risk_tier="high",
-            approval_type="fxrate",
-            request_id=request_id,
-        )
-        before = None if existing is None else _fx_item(existing, 0)
-        if approval.state != "auto_effective":
-            return {
-                **_approval_body(approval, applied=False),
-                **action_audit(before=before, after=before),
-            }
-        upsert_fx_rate(
+        return _write_fx_rate(
             session,
-            rate_id=entity_id,
-            period=payload.period,
-            from_ccy=payload.from_ccy,
-            to_ccy=payload.to_ccy,
+            entity_id=entity_id,
+            payload=payload,
             rate=rate,
-            source=payload.source,
+            before=None if existing is None else _fx_item(existing, 0),
+            expire_existing=existing,
         )
-        if existing is not None:
-            session.expire(existing)
-        row = get_fx_rate(session, payload.period, payload.from_ccy, payload.to_ccy)
-        if row is None:
-            raise APIError(ErrorCode.INTERNAL_ERROR, "汇率写入后无法读回")
-        after = _fx_item(row, 0)
-        return {
-            **after,
-            **_approval_body(approval, applied=True),
-            **action_audit(before=before, after=after),
-        }
 
     result = make_action_dispatcher(
         session, permission_service, undo_restore=CATALOG_UNDO_RESTORE
@@ -210,20 +183,73 @@ def create_fx_rate(
     return _present(result)
 
 
+def apply_fx_rate_create(
+    session: Session,
+    principal: Principal,
+    permission_service: PermissionService,
+    effect: dict[str, Any],
+) -> dict[str, Any]:
+    permission_service.require(principal, "integration:write")
+    payload = FxRateCreatePayload.model_validate(effect["payload"])
+    entity_id = UUID(effect["entityId"])
+    existing = get_fx_rate(session, payload.period, payload.from_ccy, payload.to_ccy)
+    if existing is not None and payload.expected_version is None:
+        raise APIError(ErrorCode.VALIDATION_FAILED, "更新已有汇率必须提供 expectedVersion")
+    return _write_fx_rate(
+        session,
+        entity_id=entity_id,
+        payload=payload,
+        rate=Decimal(payload.rate),
+        before=None if existing is None else _fx_item(existing, effect["boundVersion"]),
+        expire_existing=existing,
+    )
+
+
+def fx_rate_version(session: Session, entity_id: str) -> int:
+    value = session.scalar(
+        select(func.max(EntityVersion.version)).where(
+            EntityVersion.entity_type == "FxRate",
+            EntityVersion.entity_id == entity_id,
+        )
+    )
+    if value is None:
+        return 0
+    return int(value)
+
+
+def _write_fx_rate(
+    session: Session,
+    *,
+    entity_id: UUID,
+    payload: FxRateCreatePayload,
+    rate: Decimal,
+    before: dict[str, Any] | None,
+    expire_existing: FxRate | None,
+) -> dict[str, Any]:
+    upsert_fx_rate(
+        session,
+        rate_id=entity_id,
+        period=payload.period,
+        from_ccy=payload.from_ccy,
+        to_ccy=payload.to_ccy,
+        rate=rate,
+        source=payload.source,
+    )
+    if expire_existing is not None:
+        session.expire(expire_existing)
+    row = get_fx_rate(session, payload.period, payload.from_ccy, payload.to_ccy)
+    if row is None:
+        raise APIError(ErrorCode.INTERNAL_ERROR, "汇率写入后无法读回")
+    after = _fx_item(row, 0)
+    return {**after, **action_audit(before=before, after=after)}
+
+
 def _present(result: Any) -> dict[str, Any]:
     if not isinstance(result, dict):
         raise APIError(ErrorCode.INTERNAL_ERROR, "汇率动作结果无法序列化")
     if "applied" not in result and "state" in result:
         return {**result, "applied": result["state"] == "auto_effective"}
     return result
-
-
-def _approval_body(approval: Any, *, applied: bool) -> dict[str, Any]:
-    return {
-        "approvalId": str(approval.approval_id),
-        "state": approval.state,
-        "applied": applied,
-    }
 
 
 def _account_item(key: str, mapping: AccountMapping) -> dict[str, Any]:
@@ -258,6 +284,9 @@ def _versions(session: Session, entity_ids: list[str]) -> dict[str, int]:
         .group_by(EntityVersion.entity_id)
     ).all()
     return {str(entity_id): int(version) for entity_id, version in rows}
+
+
+register_effect("FxRate.create", apply_fx_rate_create, fx_rate_version)
 
 
 def _page(rows: list[dict[str, Any]], page: int, page_size: int) -> dict[str, Any]:
