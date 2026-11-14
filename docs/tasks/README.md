@@ -98,7 +98,7 @@ P5-01/02 ← P0、P2、P3；P5-03 ← 全部
 | FIX-2 财务导入 | [FIX-2-imports](p1/fix/FIX-2-imports.md) | 已合入 5d625f5 | 3 |
 | FIX-3 目录风险档 | [FIX-3-catalog](p1/fix/FIX-3-catalog.md) | 已合入 4c97c2a | 4 |
 | FIX-5 审计 diff | [FIX-5-audit](p1/fix/FIX-5-audit.md) | 已合入 3c43928 | 5 |
-| FIX-4 审批生效 | [FIX-4-approval](p1/fix/FIX-4-approval.md) | 待做 | 6 |
+| FIX-4 审批生效 | [FIX-4-approval](p1/fix/FIX-4-approval.md) | 已合入 fbc701f | 6 |
 | FIX-6 包级验收 | [FIX-6-acceptance](p1/fix/FIX-6-acceptance.md) | 待做；P1 关闭必要条件 | 7 |
 | DOC-P2 设计缺口 | [DOC-P2-design](p1/fix/DOC-P2-design.md) | 已合入 709df68 | FIX-3 之前已合入 |
 
