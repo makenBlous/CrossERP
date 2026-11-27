@@ -254,6 +254,30 @@ class Store(Base):
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
 
 
+class Warehouse(Base):
+    """仓库主数据。"""
+
+    __tablename__ = "warehouse"
+    __table_args__ = (
+        Index("ix_warehouse_name", "name"),
+        Index("ix_warehouse_kind", "kind"),
+        Index("ix_warehouse_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    country: Mapped[str] = mapped_column(String(64), nullable=False)
+    owner: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime())
+
+
 class Category(Base):
     """商品类目树。版本由实体动作版本链同步维护。"""
 

@@ -29,8 +29,14 @@ from crosserp.db.schema import (
     Sku,
     SkuMapping,
     Store,
+    Warehouse,
 )
-from crosserp.iam.scope import AllStores, store_contains
+from crosserp.iam.scope import AllStores, AllWarehouses, store_contains
+from crosserp.inv.warehouse import (
+    TRANSIT_WAREHOUSE_ID,
+    WAREHOUSE_STATUSES,
+    WRITABLE_WAREHOUSE_KINDS,
+)
 from crosserp.platform.approval_effect import bind_undo_restore
 from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.permissions import PermissionService
@@ -107,6 +113,30 @@ def _text(row: Any, before: dict[str, Any], *names: str) -> None:
 
 def _store(row: Store, before: dict[str, Any]) -> None:
     _text(row, before, "name", "platform", "marketplace", "currency", "legalEntity")
+
+
+def _warehouse(row: Warehouse, before: dict[str, Any]) -> None:
+    if "name" in before:
+        row.name = str(before["name"])
+    if "kind" in before:
+        kind = str(before["kind"])
+        if kind not in WRITABLE_WAREHOUSE_KINDS:
+            raise APIError(
+                ErrorCode.VALIDATION_FAILED,
+                "仓库类型无效",
+                details={"rule": "KIND_TRANSIT_FORBIDDEN"} if kind == "transit" else {"kind": kind},
+                status_code=422,
+            )
+        row.kind = kind
+    if "country" in before:
+        row.country = str(before["country"])
+    if "owner" in before:
+        row.owner = None if before["owner"] is None else str(before["owner"])
+    if "status" in before:
+        status = str(before["status"])
+        if status not in WAREHOUSE_STATUSES:
+            raise APIError(ErrorCode.VALIDATION_FAILED, "仓库状态无效", status_code=422)
+        row.status = status
 
 
 def _brand(row: Brand, before: dict[str, Any]) -> None:
@@ -314,6 +344,36 @@ def _reverse_ingest_supersede(
     return dict(action_audit(before={"status": previous}, after={"status": row.status}))
 
 
+def _reverse_warehouse_status(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    row = _load(session, Warehouse, entity_id)
+    if row.id == TRANSIT_WAREHOUSE_ID or row.kind == "transit":
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED,
+            "不得修改系统在途仓状态",
+            details={"rule": "KIND_TRANSIT_FORBIDDEN"},
+            status_code=422,
+        )
+    scope = permission_service.warehouse_scope(principal, "Warehouse")
+    if isinstance(scope, AllWarehouses):
+        pass
+    elif row.id not in scope:
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围")
+    status = str(_require_key(payload, "status", "Warehouse.status"))
+    if status not in WAREHOUSE_STATUSES:
+        raise APIError(ErrorCode.VALIDATION_FAILED, "仓库状态无效", status_code=422)
+    previous = row.status
+    row.status = status
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(action_audit(before={"status": previous}, after={"status": row.status}))
+
+
 def _require_batch_stores(
     session: Session, batch_id: UUID, scope: AllStores | frozenset[UUID]
 ) -> None:
@@ -367,12 +427,14 @@ _MODEL = {
     "SkuMapping": SkuMapping,
     "Bundle": Bundle,
     "Store": Store,
+    "Warehouse": Warehouse,
     "IngestBatch": ImportBatch,
     "DedupCandidate": DedupCandidate,
     "CleansingIssue": CleansingIssue,
 }
 _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "Store": _store,
+    "Warehouse": _warehouse,
     "Brand": _brand,
     "Category": _category,
     "Listing": _listing,
@@ -385,6 +447,7 @@ _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
 }
 _RESTORABLE = {
     "Store": frozenset({"name", "platform", "marketplace", "currency", "legalEntity"}),
+    "Warehouse": frozenset({"name", "kind", "country", "owner", "status", "version"}),
     "Brand": frozenset({"name", "active"}),
     "Category": frozenset({"name", "active"}),
     "Listing": frozenset({"status", "asin"}),
@@ -403,6 +466,7 @@ _REVERSE = {
     "Category.status": _reverse_category_status,
     "SkuMapping.delete": _reverse_mapping_delete,
     "IngestBatch.supersede": _reverse_ingest_supersede,
+    "Warehouse.status": _reverse_warehouse_status,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)
