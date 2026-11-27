@@ -1362,7 +1362,7 @@ OPERATION_DRIVERS: dict[tuple[str, str], OperationDriver] = {
         "high",
         200,
         _prepare_mapping_confirm,
-        scope_mode="store_detail",
+        scope_mode="store_write",
         target_model=SkuMapping,
     ),
     ("GET", "/api/v1/catalog/skus"): OperationDriver(
@@ -1761,8 +1761,6 @@ def _expected_status(
         return 404
     if is_agent and driver.risk_tier == "critical":
         return 403
-    if is_agent and driver.risk_tier == "high":
-        return driver.success_status
     if driver.scope_mode == "store_detail" and role_slug in _EMPTY_STORE_SCOPE_ROLES:
         return 404
     if driver.scope_mode == "store_write" and role_slug in _EMPTY_STORE_SCOPE_ROLES:
