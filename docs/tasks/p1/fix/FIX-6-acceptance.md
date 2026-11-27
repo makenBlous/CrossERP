@@ -2,7 +2,13 @@
 
 > **执行编排覆盖声明（2026-11-27 生效）：** 本任务纳入 [MASTER_PLAN.md](../../MASTER_PLAN.md) `Stage 1 (P1-CLOSE)` 执行；调度方式改用内置 Subagent，迁移往返测试实际路径为 `tests/integration/test_migrations.py`；按 maken 2026-11-27 拍板（路径 B：专用服务器部署 MySQL），未配置专用服务器连接串前先凭隔离 SQLite 矩阵 + 三路径 + SQLite 迁移往返放行推进下一阶段，MySQL 8.4 项如实记「未验证（待专用服务器就绪后补验）」并挂账于 [PROJECT_MEMORY.md](../../../PROJECT_MEMORY.md)。
 
-- 状态：待开工。依据：`P1-acceptance.md`（38c2aab 只读验收基线），规则见 `docs/tasks/rules.md`。
+- 状态：已完成 SQLite 包级独立验收并放行（MySQL 8.4 按路径 B 挂账待专用服务器补验）。依据：`P1-acceptance.md`（38c2aab 只读验收基线）与 2026-11-27 [SUBAGENT_SPEC.md](../../SUBAGENT_SPEC.md)，规则见 `docs/tasks/rules.md`。
+
+## 完成记录（2026-11-27 Stage 1 `P1-CLOSE`）
+
+- **新增包级回归**：`tests/api/test_p1_role_ai_matrix.py`（`6 passed`，覆盖 P1 全 67 接口 × 21 角色 × AI 开/关、店铺空/跨店范围、`sku.cost:read` 裁剪）、`tests/api/test_p1_three_paths.py`（5 项测试覆盖 4 个三路径动作 + 27 个双路径原因清单 + `RF-3` 撤权幂等拦截）。
+- **捕获并修复生产缺陷（`2b76261`）**：修复 `SkuMapping.confirm`、`SkuCost.create` 在 `_defer_high_risk` 前未校店铺范围及无 `storeId` 投射跳过范围校验的安全漏洞，补齐 `Sku.update` 投射与 `SkuCost.create` 在 `auto_effective` 分支真实落库（联合 `fix2`/`fix4`/`catalog` 相关测试 `56 passed`）。
+- **迁移与守卫**：隔离 SQLite 下 `tests/integration/test_migrations.py` `6 passed`（74 表往返），`check_merge_guard.py --base 5943f00 --head 84b5595` 退出码 `0`，独立只读终审结论为 `通过`。MySQL 8.4：`未验证（待专用服务器部署就绪后补验）`。
 
 ## 目标
 

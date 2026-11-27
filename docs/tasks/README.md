@@ -78,7 +78,7 @@ P5-01/02 ← P0、P2、P3；P5-03 ← 全部
 | └ 问题处理与转交 | [P1-02-issue](p1/P1-02-issue.md) | 已合入 | 7ea9dfa、498058c |
 | └ 投射与替代 | [P1-02-project](p1/P1-02-project.md) | 已合入 | d1631e0、498058c |
 | └ 映射规则版本 | [P1-02-rules](p1/P1-02-rules.md) | 已合入 | cc616fa、498058c |
-| P1-03 结算对账快赢 | [包](p1/P1-03-finance.md) | 24 个接口已合入（050e9f5、618be84、3891276、4db5c7b），P1 待 FIX-1～6 验收 | 050e9f5 |
+| P1-03 结算对账快赢 | [包](p1/P1-03-finance.md) | 24 个接口已合入（050e9f5、618be84、3891276、4db5c7b），FIX-6 SQLite 包级验收通过（MySQL 待专用服务器补验） | 050e9f5 |
 | └ 结算查询 | [P1-03-settle](p1/P1-03-settle.md) | 已合入 | 740ac97、050e9f5 |
 | └ 对账运行 | [P1-03-recon](p1/P1-03-recon.md) | 已合入 | 67f3bb1、050e9f5 |
 | └ 对账异常 | [P1-03-reconissue](p1/P1-03-reconissue.md) | 已合入 | 199d1b3、050e9f5 |
@@ -100,7 +100,7 @@ P5-01/02 ← P0、P2、P3；P5-03 ← 全部
 | FIX-3 目录风险档 | [FIX-3-catalog](p1/fix/FIX-3-catalog.md) | 已合入 4c97c2a | 4 |
 | FIX-5 审计 diff | [FIX-5-audit](p1/fix/FIX-5-audit.md) | 已合入 3c43928 | 5 |
 | FIX-4 审批生效 | [FIX-4-approval](p1/fix/FIX-4-approval.md) | 已合入 fbc701f | 6 |
-| FIX-6 包级验收 | [FIX-6-acceptance](p1/fix/FIX-6-acceptance.md) | 待做；P1 关闭必要条件 | 7 |
+| FIX-6 包级验收 | [FIX-6-acceptance](p1/fix/FIX-6-acceptance.md) | 已通过 SQLite 验收放行（MySQL 待专用服务器补验） | 7 |
 | DOC-P2 设计缺口 | [DOC-P2-design](p1/fix/DOC-P2-design.md) | 已合入 709df68 | FIX-3 之前已合入 |
 
 ### P2–P5
@@ -121,7 +121,7 @@ P2 已拆单功能草案，未开工。P3–P5 仍未开工，功能拆分待定
 | P5-02 行政、CRM 与广告 | [包](p5/P5-02-office-crm-ads.md) | 5.19、5.15、5.14 | 未开工，拆分待定 |
 | P5-03 IM 审批与全量回归 | [包](p5/P5-03-im-approval-regression.md) | 5.16、5.17、4.11 | 未开工，拆分待定 |
 
-P0-01、P0-02、P0-03、P1-01、P1-02、P1-03 的代码已合入 main。2026-11-14 独立只读验收：P1 不通过，未关闭，FIX-1～6 待做。第 5.10 节来源为「推断」的接口属 P3。P2 草案已导入，未开工。P3–P5 仍拆分待定。
+P0-01、P0-02、P0-03、P1-01、P1-02、P1-03 的代码与 FIX-0～6 已合入 main（FIX-6 同步修复 `SkuMapping.confirm`/`SkuCost.create` 越界绕过与导入投射落库缺陷，SQLite 67 接口×21角色矩阵与三路径验收全部通过；MySQL 8.4 按路径 B 挂账待专用服务器就绪后补验）。第 5.10 节来源为「推断」的接口属 P3。P2 草案已导入（115 接口已追认），准备经由 `Stage 2 (FE-P0P1)` 后依次推进。P3–P5 仍拆分待定。
 
 P2-01 单功能草案：[warehouse](p2/P2-01-warehouse.md)、[stockledger](p2/P2-01-stockledger.md)、[invdoc](p2/P2-01-invdoc.md)、[count](p2/P2-01-count.md)、[alert](p2/P2-01-alert.md)、[order](p2/P2-01-order.md)、[ship](p2/P2-01-ship.md)、[return](p2/P2-01-return.md)、[orderexc](p2/P2-01-orderexc.md)、[carrier](p2/P2-01-carrier.md)、[shipment](p2/P2-01-shipment.md)、[tracking](p2/P2-01-tracking.md)、[freight](p2/P2-01-freight.md)。
 
