@@ -3,9 +3,31 @@ import { assertPermission, database, delay } from '@/api/mock-client'
 import { pageCatalog } from '@/config/pages'
 import { roleTemplates } from '@/config/permissions'
 import { projectAccount, projectAccounts } from '@/mocks/project'
-import type { LeadStage, RoleOverride } from '@/types/crm-admin'
+import type { CrmLead, CrmOpportunityView, CrmTicketMessage, LeadStage, RoleOverride } from '@/types/crm-admin'
 import type { Role } from '@/types/domain'
+import type { CrmAccountEntity, CrmContactEntity, CrmOpportunityEntity, CrmTicketEntity } from '@/types/entities'
 import { addMinor, convertMinor, toDisplay } from '@/utils/money'
+
+export interface CrmOpportunityDetail extends CrmOpportunityView {
+  relatedOrders: Array<{ id: string; orderNo: string }>
+}
+
+export interface CrmContactDetail extends CrmContactEntity {
+  accountName: string
+}
+
+export interface CrmTicketDetail extends CrmTicketEntity {
+  orderId: string | null
+  account: CrmAccountEntity | undefined
+  messages: CrmTicketMessage[]
+}
+
+export interface CrmLeadConvertResult {
+  lead: CrmLead
+  account: CrmAccountEntity
+  contact: CrmContactEntity
+  opportunity: CrmOpportunityEntity
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -211,9 +233,9 @@ export async function fetchLead(id: string) {
 }
 
 // 未来(P5): GET /api/v1/crm/opportunities/{id}
-export async function fetchOpportunity(id: string) {
+export async function fetchOpportunity(id: string): Promise<CrmOpportunityDetail | null> {
   if (isRealModule('crm'))
-    return httpRequest<any>('GET', `/api/v1/crm/opportunities/${encodeURIComponent(id)}`)
+    return httpRequest<CrmOpportunityDetail | null>('GET', `/api/v1/crm/opportunities/${encodeURIComponent(id)}`)
 
   await delay()
   assertPermission('lead:read')
@@ -235,9 +257,9 @@ export async function fetchOpportunity(id: string) {
 }
 
 // 未来(P5): GET /api/v1/crm/contacts/{id}
-export async function fetchContact(id: string) {
+export async function fetchContact(id: string): Promise<CrmContactDetail | null> {
   if (isRealModule('crm'))
-    return httpRequest<any>('GET', `/api/v1/crm/contacts/${encodeURIComponent(id)}`)
+    return httpRequest<CrmContactDetail | null>('GET', `/api/v1/crm/contacts/${encodeURIComponent(id)}`)
 
   await delay()
   assertPermission('contact:read')
@@ -249,9 +271,9 @@ export async function fetchContact(id: string) {
 }
 
 // 未来(P5): GET /api/v1/crm/tickets/{id}
-export async function fetchTicket(id: string) {
+export async function fetchTicket(id: string): Promise<CrmTicketDetail | null> {
   if (isRealModule('crm'))
-    return httpRequest<any>('GET', `/api/v1/crm/tickets/${encodeURIComponent(id)}`)
+    return httpRequest<CrmTicketDetail | null>('GET', `/api/v1/crm/tickets/${encodeURIComponent(id)}`)
 
   await delay()
   assertPermission('ticket:read')
@@ -265,9 +287,9 @@ export async function fetchTicket(id: string) {
 }
 
 // 未来(P5): PATCH /api/v1/crm/leads/{id}/stage
-export async function updateCrmLeadStage(id: string, stage: LeadStage) {
+export async function updateCrmLeadStage(id: string, stage: LeadStage): Promise<CrmLead | null> {
   if (isRealModule('crm'))
-    return httpRequest<any>('PATCH', `/api/v1/crm/leads/${encodeURIComponent(id)}/stage`, { body: { stage } })
+    return httpRequest<CrmLead | null>('PATCH', `/api/v1/crm/leads/${encodeURIComponent(id)}/stage`, { body: { stage } })
 
   await delay()
 
@@ -277,9 +299,9 @@ export async function updateCrmLeadStage(id: string, stage: LeadStage) {
 }
 
 // 未来(P5): POST /api/v1/crm/leads/{id}/convert
-export async function convertCrmLead(id: string) {
+export async function convertCrmLead(id: string): Promise<CrmLeadConvertResult | null> {
   if (isRealModule('crm'))
-    return httpRequest<any>('POST', `/api/v1/crm/leads/${encodeURIComponent(id)}/convert`, { body: {} })
+    return httpRequest<CrmLeadConvertResult | null>('POST', `/api/v1/crm/leads/${encodeURIComponent(id)}/convert`, { body: {} })
 
   await delay()
 
@@ -291,9 +313,9 @@ export async function convertCrmLead(id: string) {
 // 未来(P5): POST /api/v1/crm/tickets
 export async function createCrmTicket(input: { accountId: string
   orderNo: string | null
-  subject: string }) {
+  subject: string }): Promise<CrmTicketEntity> {
   if (isRealModule('crm'))
-    return httpRequest<any>('POST', '/api/v1/crm/tickets', { body: input })
+    return httpRequest<CrmTicketEntity>('POST', '/api/v1/crm/tickets', { body: input })
 
   await delay()
 
@@ -303,9 +325,9 @@ export async function createCrmTicket(input: { accountId: string
 }
 
 // 未来(P5): PATCH /api/v1/crm/tickets/{id}/status
-export async function updateCrmTicketStatus(id: string, status: string) {
+export async function updateCrmTicketStatus(id: string, status: string): Promise<CrmTicketEntity | null> {
   if (isRealModule('crm'))
-    return httpRequest<any>('PATCH', `/api/v1/crm/tickets/${encodeURIComponent(id)}/status`, { body: { status } })
+    return httpRequest<CrmTicketEntity | null>('PATCH', `/api/v1/crm/tickets/${encodeURIComponent(id)}/status`, { body: { status } })
 
   await delay()
 
