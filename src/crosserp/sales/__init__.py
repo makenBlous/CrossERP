@@ -1,5 +1,14 @@
-"""销售订单与履约领域模块。"""
+"""销售订单、订单异常与履约领域模块。"""
 
+from crosserp.sales.exceptions import (
+    OrderExceptionResolveInput,
+    OrderExceptionTagInput,
+    exception_in_scope,
+    list_order_exceptions,
+    order_exception_dict,
+    resolve_order_exception,
+    tag_order_exception,
+)
 from crosserp.sales.orders import (
     get_sales_order,
     list_sales_channels,
@@ -11,11 +20,18 @@ from crosserp.sales.orders import (
 )
 
 __all__ = [
+    "OrderExceptionResolveInput",
+    "OrderExceptionTagInput",
+    "exception_in_scope",
     "get_sales_order",
+    "list_order_exceptions",
     "list_sales_channels",
     "list_sales_fulfillment",
     "list_sales_orders",
+    "order_exception_dict",
     "order_in_scope",
+    "resolve_order_exception",
     "sales_order_dict",
     "sales_scopes",
+    "tag_order_exception",
 ]

@@ -9,6 +9,7 @@ from uuid import UUID
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.catalog.bundles import bundle_in_store_scope, deactivate_bundle
@@ -220,6 +221,18 @@ def _inventory_alert(row: InventoryAlert, before: dict[str, Any]) -> None:
     if "ackedAt" in before:
         raw_acked_at = before["ackedAt"]
         row.acked_at = None if raw_acked_at is None else datetime.fromisoformat(str(raw_acked_at))
+
+
+def _order_exception(row: OrderException, before: dict[str, Any]) -> None:
+    """回退异常订单状态、标签与处置备注(版本号由 restore() 统一递增以对齐 EntityVersion)."""
+    if "status" in before:
+        row.status = str(before["status"])
+    if "tags" in before:
+        row.tags_json = list(before["tags"])
+        flag_modified(row, "tags_json")
+    if "resolutionNote" in before:
+        note = before["resolutionNote"]
+        row.resolution_note = None if note is None else str(note)
 
 
 def _snake(name: str) -> str:
@@ -577,6 +590,7 @@ _MODEL = {
     "Warehouse": Warehouse,
     "InventoryDoc": InventoryDoc,
     "InventoryAlert": InventoryAlert,
+    "OrderException": OrderException,
     "IngestBatch": ImportBatch,
     "DedupCandidate": DedupCandidate,
     "CleansingIssue": CleansingIssue,
@@ -586,6 +600,7 @@ _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "Warehouse": _warehouse,
     "InventoryDoc": _inventory_doc,
     "InventoryAlert": _inventory_alert,
+    "OrderException": _order_exception,
     "Brand": _brand,
     "Category": _category,
     "Listing": _listing,
@@ -601,6 +616,7 @@ _RESTORABLE = {
     "Warehouse": frozenset({"name", "kind", "country", "owner", "status", "version"}),
     "InventoryDoc": frozenset({"status"}),
     "InventoryAlert": frozenset({"status", "ackedBy", "ackedAt"}),
+    "OrderException": frozenset({"status", "tags", "resolutionNote", "version"}),
     "Brand": frozenset({"name", "active"}),
     "Category": frozenset({"name", "active"}),
     "Listing": frozenset({"status", "asin"}),
