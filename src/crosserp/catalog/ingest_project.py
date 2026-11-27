@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -12,6 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
+from crosserp.catalog.cost import create_cost, require_sku_store
+from crosserp.catalog.sku import update_sku
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.db.schema import (
     CleansingIssue,
@@ -69,6 +71,26 @@ class _SkuCreatePayload(_StrictModel):
     internal_sku: str = Field(alias="internalSku", min_length=1)
     title: str
     active: bool
+
+
+class _SkuCostScopePayload(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    internal_sku: str = Field(alias="internalSku", min_length=1, max_length=128)
+
+
+class _UnitCostPayload(_StrictModel):
+    amount_minor: int = Field(alias="amountMinor")
+    currency: str = Field(min_length=1, max_length=16)
+
+
+class _SkuCostCreatePayload(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    internal_sku: str = Field(alias="internalSku", min_length=1, max_length=128)
+    period: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    unit_cost: _UnitCostPayload = Field(alias="unitCost")
+    source: Literal["purchase", "landed", "manual"]
 
 
 class _ProjectionResult(BaseModel):
@@ -170,7 +192,11 @@ def project_batch(
         definition = _ACTION_DEFINITIONS.get((entity, action))
         if definition is None:
             raise APIError(ErrorCode.VALIDATION_ERROR, "映射规则包含未登记的实体动作")
-        _require_projection_scope(permission_service, principal, entity, data)
+        permission_service.require(principal, definition.permission)
+        entity_id = _entity_id(data)
+        _require_projection_scope(
+            session, permission_service, principal, entity, action, entity_id, data
+        )
         existing = session.scalar(
             select(IngestProjection).where(
                 IngestProjection.batch_id == batch.id,
@@ -182,7 +208,6 @@ def project_batch(
         if existing is not None:
             projections.append(existing)
             continue
-        entity_id = _entity_id(data)
         row_key = f"{idempotency_key}:{raw.id}" if idempotency_key else None
 
         def work(
@@ -193,7 +218,14 @@ def project_batch(
             money_value: bool = definition.money,
         ) -> dict[str, Any]:
             return _apply_projection(
-                session, entity_name, action_name, target_id, row_data, money_value
+                session,
+                principal,
+                permission_service,
+                entity_name,
+                action_name,
+                target_id,
+                row_data,
+                money_value,
             )
 
         result = cast(
@@ -232,7 +264,7 @@ def project_batch(
         session.flush()
         projections.append(item)
     batch.projected_count = sum(
-        1 for row in projections if row.status in {"projected", "created", "succeeded"}
+        1 for row in projections if row.status in {"projected", "created", "succeeded", "effective"}
     )
     batch.status = "projected"
     batch.version += 1
@@ -366,15 +398,43 @@ def _entity_id(data: dict[str, Any]) -> str:
 
 
 def _require_projection_scope(
-    permission_service: Any, principal: Principal, entity: str, data: dict[str, Any]
+    session: Session,
+    permission_service: Any,
+    principal: Principal,
+    entity: str,
+    action: str,
+    entity_id: str,
+    data: dict[str, Any],
 ) -> None:
     scope = permission_service.store_scope(principal, entity)
     missing_store = (
         "storeId" not in data or not isinstance(data["storeId"], str) or data["storeId"] == ""
     )
-    if _entity_has_store_dimension(entity) and missing_store:
-        raise APIError(ErrorCode.VALIDATION_ERROR, "店铺维度实体缺少 storeId")
     if missing_store:
+        if entity == "SkuCost":
+            try:
+                cost_scope = _SkuCostScopePayload.model_validate(data)
+            except ValidationError as exc:
+                raise APIError(ErrorCode.VALIDATION_ERROR, "SkuCost 缺少有效 internalSku") from exc
+            require_sku_store(session, principal, permission_service, cost_scope.internal_sku)
+            return
+        if entity == "Sku" and action == "Sku.update":
+            try:
+                sku_uuid = UUID(entity_id)
+            except ValueError as exc:
+                raise APIError(ErrorCode.VALIDATION_ERROR, "Sku.update id 无效") from exc
+            row = session.get(Sku, sku_uuid)
+            if row is None:
+                raise not_found(message="SKU 不存在")
+            if isinstance(scope, AllStores) or (row.store_id is not None and row.store_id in scope):
+                return
+            raise APIError(
+                ErrorCode.DATA_SCOPE_DENIED,
+                "超出店铺数据范围",
+                details={"entity": entity, "storeId": str(row.store_id) if row.store_id else None},
+            )
+        if _entity_has_store_dimension(entity):
+            raise APIError(ErrorCode.VALIDATION_ERROR, "店铺维度实体缺少 storeId")
         return
     try:
         store_id = UUID(data["storeId"])
@@ -391,12 +451,33 @@ def _require_projection_scope(
 
 def _apply_projection(
     session: Session,
+    principal: Principal,
+    permission_service: Any,
     entity: str,
     action: str,
     entity_id: str,
     data: dict[str, Any],
     money: bool,
 ) -> dict[str, Any]:
+    if entity == "SkuCost" and action == "SkuCost.create":
+        try:
+            cost_payload = _SkuCostCreatePayload.model_validate(data)
+            entity_uuid = UUID(entity_id)
+        except (ValidationError, ValueError) as exc:
+            raise APIError(ErrorCode.VALIDATION_ERROR, "SkuCost.create 数据无效") from exc
+        if cost_payload.unit_cost.currency != cost_payload.unit_cost.currency.upper():
+            raise APIError(ErrorCode.VALIDATION_ERROR, "currency 必须是大写 ISO 代码")
+        return create_cost(
+            session,
+            entity_id=entity_uuid,
+            internal_sku=cost_payload.internal_sku,
+            period=cost_payload.period,
+            amount_minor=cost_payload.unit_cost.amount_minor,
+            currency=cost_payload.unit_cost.currency,
+            source=cost_payload.source,
+            principal=principal,
+            permission_service=permission_service,
+        )
     if money:
         return {
             "id": entity_id,
@@ -405,6 +486,18 @@ def _apply_projection(
             "undo": {"action": "draft.discard", "entityType": entity, "entityId": entity_id},
             **action_audit(before=None, after=data),
         }
+    if entity == "Sku" and action == "Sku.update":
+        try:
+            entity_uuid = UUID(entity_id)
+        except ValueError as exc:
+            raise APIError(ErrorCode.VALIDATION_ERROR, "Sku.update id 无效") from exc
+        return update_sku(
+            session,
+            entity_uuid,
+            data,
+            principal=principal,
+            permission_service=permission_service,
+        )
     if entity == "Sku" and action == "Sku.create":
         try:
             sku = _SkuCreatePayload.model_validate(data)

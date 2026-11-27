@@ -90,7 +90,7 @@ def create_cost(
     principal: Principal,
     permission_service: PermissionService,
 ) -> dict[str, Any]:
-    _require_sku_store(session, principal, permission_service, internal_sku)
+    require_sku_store(session, principal, permission_service, internal_sku)
     valid_from, valid_to = period_bounds(period)
     statement = select(SkuCost).where(SkuCost.internal_sku == internal_sku)
     for existing in session.scalars(statement):
@@ -175,7 +175,7 @@ def sku_cost_version(session: Session, entity_id: str) -> int:
     return row.version
 
 
-def _require_sku_store(
+def require_sku_store(
     session: Session,
     principal: Principal,
     permission_service: PermissionService,
@@ -216,4 +216,4 @@ def serialize_cost(row: SkuCost) -> dict[str, Any]:
 
 register_effect("SkuCost.create", apply_sku_cost_create, sku_cost_version)
 
-__all__ = ["create_cost", "list_costs", "period_bounds", "serialize_cost"]
+__all__ = ["create_cost", "list_costs", "period_bounds", "require_sku_store", "serialize_cost"]

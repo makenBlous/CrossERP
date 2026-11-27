@@ -20,6 +20,7 @@ from crosserp.catalog.mapping import (
     confirm_mapping,
     create_mapping,
     mapping_dict,
+    require_mapping_store_scope,
 )
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.db.schema import SkuMapping
@@ -150,9 +151,11 @@ def post_mapping_confirm(
     service: PermissionService = Depends(get_permission_service),
     principal: Principal = Depends(get_principal),
 ) -> dict[str, Any]:
+    service.require(principal, "item:write")
     row = session.get(SkuMapping, body.id)
     if row is None:
         raise not_found(message="映射不存在")
+    require_mapping_store_scope(principal, service, row.store_id)
     dispatcher = make_action_dispatcher(session, service, undo_restore=CATALOG_UNDO_RESTORE)
     return cast(
         dict[str, Any],
