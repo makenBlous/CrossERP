@@ -428,6 +428,52 @@ class InventoryDocLine(Base):
     posted_amount_minor: Mapped[Decimal | None] = mapped_column(Money4(), nullable=True)
 
 
+class StockCount(Base):
+    """仓库盘点单头。"""
+
+    __tablename__ = "stock_count"
+    __table_args__ = (
+        Index("ix_stock_count_warehouse_id", "warehouse_id"),
+        Index("ix_stock_count_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
+    note: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    posted_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+
+
+class StockCountLine(Base):
+    """仓库盘点单明细行。"""
+
+    __tablename__ = "stock_count_line"
+    __table_args__ = (
+        Index("ix_stock_count_line_count_id", "count_id"),
+        Index("ix_stock_count_line_internal_sku", "internal_sku"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    count_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("stock_count.id"), nullable=False
+    )
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    internal_sku: Mapped[str] = mapped_column(String(128), nullable=False)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("batch.id"), nullable=True
+    )
+    book_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    count_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
 class Category(Base):
     """商品类目树。版本由实体动作版本链同步维护。"""
 

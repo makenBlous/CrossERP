@@ -29,6 +29,8 @@ from crosserp.db.schema import (
     Settlement,
     Sku,
     SkuMapping,
+    StockCount,
+    StockCountLine,
     Store,
     Warehouse,
 )
@@ -54,6 +56,8 @@ class CatalogUndoRestore:
         return entity_type in _MODEL or entity_type in _CUSTOM
 
     def restorable_fields(self, entity_type: str) -> frozenset[str]:
+        if entity_type == "StockCount":
+            return frozenset({"status", "lines"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -412,6 +416,34 @@ def _reverse_inventory_doc_cancel_draft(
     return dict(action_audit(before={"status": previous}, after={"status": row.status}))
 
 
+def _reverse_stock_count_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    from crosserp.inv.counts import has_pending_submit_approval
+
+    row = _load(session, StockCount, entity_id)
+    scope = permission_service.warehouse_scope(principal, "StockCount")
+    if isinstance(scope, AllWarehouses):
+        pass
+    elif not warehouse_contains(scope, row.warehouse_id):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围")
+    if row.status not in {"draft", "counting"} or has_pending_submit_approval(session, row.id):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "当前状态的盘点单不可撤销作废",
+            status_code=409,
+        )
+    previous = row.status
+    row.status = "cancelled"
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(action_audit(before={"status": previous}, after={"status": row.status}))
+
+
 def _require_batch_stores(
     session: Session, batch_id: UUID, scope: AllStores | frozenset[UUID]
 ) -> None:
@@ -453,9 +485,34 @@ def _recon_issue(session: Session, entity_id: str, before: dict[str, Any]) -> No
     session.flush()
 
 
+def _stock_count_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退 StockCount.set_lines 写入的状态、实盘行数量与版本号."""
+    from crosserp.inv.counts import has_pending_submit_approval
+
+    row = session.get(StockCount, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+    if row.status not in {"draft", "counting"} or has_pending_submit_approval(session, row.id):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "当前状态的盘点单不可回退实盘数量",
+            status_code=409,
+        )
+    if "status" in before:
+        row.status = str(before["status"])
+    if "lines" in before:
+        for item in before["lines"]:
+            line_row = session.get(StockCountLine, UUID(str(item["lineId"])))
+            if line_row is not None and line_row.count_id == row.id:
+                line_row.count_qty = item["countQty"]
+    _touch(row, bump_version=True)
+    session.flush()
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
+    "StockCount": _stock_count_restore,
 }
 _MODEL = {
     "Brand": Brand,
@@ -509,6 +566,7 @@ _REVERSE = {
     "IngestBatch.supersede": _reverse_ingest_supersede,
     "Warehouse.status": _reverse_warehouse_status,
     "InventoryDoc.cancel_draft": _reverse_inventory_doc_cancel_draft,
+    "StockCount.cancel_draft": _reverse_stock_count_cancel_draft,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)
