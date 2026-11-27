@@ -254,6 +254,268 @@ class Store(Base):
     version: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
 
 
+class Warehouse(Base):
+    """仓库主数据。"""
+
+    __tablename__ = "warehouse"
+    __table_args__ = (
+        Index("ix_warehouse_name", "name"),
+        Index("ix_warehouse_kind", "kind"),
+        Index("ix_warehouse_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    country: Mapped[str] = mapped_column(String(64), nullable=False)
+    owner: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime())
+
+
+class Batch(Base):
+    """库存批次与效期主数据。"""
+
+    __tablename__ = "batch"
+    __table_args__ = (
+        UniqueConstraint("internal_sku", "batch_no", name="uq_batch_sku_batch_no"),
+        Index("ix_batch_batch_no", "batch_no"),
+        Index("ix_batch_internal_sku", "internal_sku"),
+        Index("ix_batch_expires_at", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    batch_no: Mapped[str] = mapped_column(String(128), nullable=False)
+    internal_sku: Mapped[str] = mapped_column(String(128), nullable=False)
+    expires_at: Mapped[date | None] = mapped_column(Date(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class StockBalance(Base):
+    """仓库 x SKU x 批次结存余额。"""
+
+    __tablename__ = "stock_balance"
+    __table_args__ = (
+        UniqueConstraint(
+            "warehouse_id",
+            "internal_sku",
+            "batch_key",
+            name="uq_stock_balance_wh_sku_batch",
+        ),
+        CheckConstraint("on_hand >= 0", name="on_hand_non_negative"),
+        CheckConstraint("reserved >= 0", name="reserved_non_negative"),
+        Index("ix_stock_balance_warehouse_id", "warehouse_id"),
+        Index("ix_stock_balance_internal_sku", "internal_sku"),
+        Index("ix_stock_balance_batch_id", "batch_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=False
+    )
+    internal_sku: Mapped[str] = mapped_column(String(128), nullable=False)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("batch.id"), nullable=True
+    )
+    batch_key: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    on_hand: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reserved: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    balance_amount_minor: Mapped[Decimal] = mapped_column(
+        Money4(), nullable=False, default=Decimal("0.0000")
+    )
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    moving_avg_unit_cost: Mapped[str] = mapped_column(String(32), nullable=False, default="0.0000")
+    is_sellable: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class StockMovement(Base):
+    """库存流水台账(只追加, 禁止更新或删除)."""
+
+    __tablename__ = "stock_movement"
+    __table_args__ = (
+        Index("ix_stock_movement_warehouse_id", "warehouse_id"),
+        Index("ix_stock_movement_internal_sku", "internal_sku"),
+        Index("ix_stock_movement_batch_id", "batch_id"),
+        Index("ix_stock_movement_source_type", "source_type"),
+        Index("ix_stock_movement_source_id", "source_id"),
+        Index("ix_stock_movement_posted_at", "posted_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=False
+    )
+    internal_sku: Mapped[str] = mapped_column(String(128), nullable=False)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("batch.id"), nullable=True
+    )
+    qty_delta: Mapped[int] = mapped_column(Integer, nullable=False)
+    value_delta_minor: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    balance_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    balance_value_minor: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    moving_avg_unit_cost: Mapped[str] = mapped_column(String(32), nullable=False)
+    source_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_id: Mapped[uuid.UUID] = mapped_column(Uuid(), nullable=False)
+    posted_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class InventoryDoc(Base):
+    """库存业务单据头(入库、出库、调拨)."""
+
+    __tablename__ = "inventory_doc"
+    __table_args__ = (
+        Index("ix_inventory_doc_kind", "kind"),
+        Index("ix_inventory_doc_warehouse_id", "warehouse_id"),
+        Index("ix_inventory_doc_source_warehouse_id", "source_warehouse_id"),
+        Index("ix_inventory_doc_destination_warehouse_id", "destination_warehouse_id"),
+        Index("ix_inventory_doc_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=True
+    )
+    source_warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=True
+    )
+    destination_warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
+    reverse_reason: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    posted_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    reversed_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+
+
+class InventoryDocLine(Base):
+    """库存业务单据明细行."""
+
+    __tablename__ = "inventory_doc_line"
+    __table_args__ = (
+        Index("ix_inventory_doc_line_doc_id", "doc_id"),
+        Index("ix_inventory_doc_line_internal_sku", "internal_sku"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    doc_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("inventory_doc.id"), nullable=False
+    )
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    internal_sku: Mapped[str] = mapped_column(String(128), nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("batch.id"), nullable=True
+    )
+    amount_minor: Mapped[Decimal | None] = mapped_column(Money4(), nullable=True)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    posted_amount_minor: Mapped[Decimal | None] = mapped_column(Money4(), nullable=True)
+
+
+class StockCount(Base):
+    """仓库盘点单头。"""
+
+    __tablename__ = "stock_count"
+    __table_args__ = (
+        Index("ix_stock_count_warehouse_id", "warehouse_id"),
+        Index("ix_stock_count_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
+    note: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    posted_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+
+
+class StockCountLine(Base):
+    """仓库盘点单明细行。"""
+
+    __tablename__ = "stock_count_line"
+    __table_args__ = (
+        Index("ix_stock_count_line_count_id", "count_id"),
+        Index("ix_stock_count_line_internal_sku", "internal_sku"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    count_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("stock_count.id"), nullable=False
+    )
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    internal_sku: Mapped[str] = mapped_column(String(128), nullable=False)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("batch.id"), nullable=True
+    )
+    book_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    count_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class InventoryAlert(Base):
+    """库存预警记录 (低于安全库存、积压与 30 天临期)."""
+
+    __tablename__ = "inventory_alert"
+    __table_args__ = (
+        UniqueConstraint(
+            "warehouse_id",
+            "internal_sku",
+            "batch_key",
+            "kind",
+            name="uq_inv_alert_wh_sku_batch_kind",
+        ),
+        Index("ix_inventory_alert_warehouse_id", "warehouse_id"),
+        Index("ix_inventory_alert_internal_sku", "internal_sku"),
+        Index("ix_inventory_alert_batch_id", "batch_id"),
+        Index("ix_inventory_alert_kind", "kind"),
+        Index("ix_inventory_alert_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=False
+    )
+    internal_sku: Mapped[str] = mapped_column(String(128), nullable=False)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("batch.id"), nullable=True
+    )
+    batch_key: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
+    current_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    threshold_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expires_at: Mapped[date | None] = mapped_column(Date(), nullable=True)
+    acked_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=True
+    )
+    acked_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
 class Category(Base):
     """商品类目树。版本由实体动作版本链同步维护。"""
 

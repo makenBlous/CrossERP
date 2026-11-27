@@ -17,7 +17,7 @@ from crosserp.db.session import session_scope, sqlite_file_url
 
 pytestmark = pytest.mark.db
 
-_EXPECTED_COUNT = 76  # 74 张表现有表加上 user_warehouse_grant 与 agent_warehouse_scope
+_EXPECTED_COUNT = 85  # 84 张现有表加上 inventory_alert
 
 
 def _url(engine: Engine) -> str:

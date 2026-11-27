@@ -1,6 +1,6 @@
 # Stage 3（P2-BACKEND）全域实施路线规划（PLAN）
 
-- **状态：** Stage 3A（`P2-00`）开发中；Stage 3B / 3C 按本计划串行推进。
+- **状态：** Stage 3A（`P2-00`）已合入 `main`、Stage 3B-1（库存底座 5 块 23 接口，`0044`–`0048`）已完成验收闭环；Stage 3B-2 与 Stage 3C 按本计划串行推进。
 - **依据：** [MASTER_PLAN.md](../MASTER_PLAN.md)、[08 后端模块与 API 设计 v4](../../design/08-后端模块与API设计.md)（第 5、8.1、15 章）、[OpenAPI 草案](../../design/08/openapi-draft.yaml)、[实体目录](../../design/08/ontology-entities.yaml)、[07 成本记账与补货计划补齐](../../design/07-成本记账与补货计划补齐.md)。
 - **工程规则：** [rules.md](../rules.md)、[acceptance.md](../acceptance.md)、[任务总览](../README.md)。
 

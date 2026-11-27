@@ -258,13 +258,13 @@ Expected: PASS（exit code 0）。
 
 > 规则：进入以下任意阶段前，主控必须先读取当时 `main` 最新状态与对应设计/任务卡，生成该阶段的 `docs/tasks/<stage>/PLAN.md`（写死精确签名、路径与先红后绿测试），再派发 Subagent 按子包微批次执行；每个子包微批次通过 `check_merge_guard.py` 与只读验收后即 `--no-ff` 合入 `main` 并即时更新 `docs/PROJECT_MEMORY.md`。
 
-- [ ] **Task 8: Stage 3A — `P2-00` 仓库数据范围 `WarehouseScope`**（串行，微批次 1 块）
+- [x] **Task 8: Stage 3A — `P2-00` 仓库数据范围 `WarehouseScope`**（已合入 `main @ ecb8e116`）
   - 依据：[P2-00-whscope.md](p2/P2-00-whscope.md)、[08 §15.2](../design/08-后端模块与API设计.md)；
   - 交付：`crosserp.iam.scope` 新增 `WarehouseScope`、`PermissionService.warehouse_scope`、`apply_warehouse_scope`、`warehouse_contains`；实现店铺×仓库双维交集与未实现维度（`purchaseOrder` 等）`SCOPE_DIMENSION_UNIMPLEMENTED` 拒绝；迁移角色模板/用户仓库范围并扩充 `tests/guard/test_iam_matrix.py` 至 21 角色仓库维度；单块过检后合入 `main`。
 
 - [ ] **Task 9: Stage 3B — `P2-01` 订单、库存与物流（13 块，61 接口）**（串行，拆 2 个微批次合入）
-  - **微批次 3B-1（库存底座 6 块）**：`P2-01-warehouse` → `P2-01-stockledger`（唯一 `post_stock_movement` 移动加权计算与负库存 `NEGATIVE_STOCK_DENIED`）→ `P2-01-invdoc`（入/出库与虚拟在途仓两段式调拨、全额红字冲销）→ `P2-01-count`（盘点 6 接口闭环）→ `P2-01-alert`（效期/安全库存预警）；过检合入 `main`。
-  - **微批次 3B-2（订单与头程物流 7 块）**：`P2-01-order`（迁移旧 `order_line` 至 `sales_order` 并改写 `ingest_project.py` 读本体目录不再手写 `_ACTION_DEFINITIONS`）→ `P2-01-ship`（整批事务发货 + FBA 仓强扣）→ `P2-01-return`（退货处置与原出库成本回溯）→ `P2-01-orderexc` → `P2-01-carrier` → `P2-01-shipment`（运单在途流转与费用）→ `P2-01-tracking` → `P2-01-freight`；过检合入 `main`。
+  - [x] **微批次 3B-1（库存底座 5 块 23 接口，`0044`–`0048`）**：`P2-01-warehouse` → `P2-01-stockledger`（唯一 `post_stock_movement` 移动加权计算与负库存 `NEGATIVE_STOCK_DENIED`）→ `P2-01-invdoc`（入/出库与虚拟在途仓两段式调拨、全额红字冲销）→ `P2-01-count`（盘点 6 接口闭环）→ `P2-01-alert`（效期/安全库存预警）；已完成全部单块验收与阶段闭环，待合入 `main`。
+  - [ ] **微批次 3B-2（订单与头程物流 8 块 38 接口）**：`P2-01-order`（迁移旧 `order_line` 至 `sales_order` 并改写 `ingest_project.py` 读本体目录不再手写 `_ACTION_DEFINITIONS`）→ `P2-01-ship`（整批事务发货 + FBA 仓强扣）→ `P2-01-return`（退货处置与原出库成本回溯）→ `P2-01-orderexc` → `P2-01-carrier` → `P2-01-shipment`（运单在途流转与费用）→ `P2-01-tracking` → `P2-01-freight`；过检合入 `main`。
 
 - [ ] **Task 10: Stage 3C — `P2-02` 补货、采购、通知与工作台（14 块，54 接口）**（串行，拆 2 个微批次合入 + P2 关账）
   - **微批次 3C-1（采购供应商 8 块）**：`supplier`（税号/银行卡字段脱敏）→ `rfq`（`Rfq.send` 仅记 `not_sent`）→ `contract` → `po`（外币采购强传正数 `rate`）→ `receipt`（部分收货/超收 `OVER_RECEIPT`）→ `preturn` → `score`（90 日动态评分）→ `statement`；过检合入 `main`。

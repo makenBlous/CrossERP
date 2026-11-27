@@ -3,7 +3,7 @@
 > **全周期 Subagent 总控入口（2026-11-27 已批准生效）：** 剩余全部后端、前端切换与验收任务统一按 [全周期 Subagent 编排规范（SUBAGENT_SPEC.md）](SUBAGENT_SPEC.md) 与 [全周期主实施计划（MASTER_PLAN.md）](MASTER_PLAN.md) 推进。
 > 本目录是任务卡与实施计划的**唯一来源**。每个功能包、每个已拆分的单功能各有一个文件，写明方向、依赖、必须复用的共用函数、验收标准和当前进度。
 > 设计依据：[08 后端模块与 API 设计 v4](../design/08-后端模块与API设计.md)（含[实体目录](../design/08/ontology-entities.yaml)、[OpenAPI 草案](../design/08/openapi-draft.yaml)）和 [07 成本记账与补货计划补齐](../design/07-成本记账与补货计划补齐.md)。
-> 进度更新于 2026-11-28（北京时间）。`FIX-0～6` 与 `DOC-P2`（P2=115 接口已追认）均已合入 `main`；`D4` 定为专用服务器部署 MySQL 8.4（未配连接串前按路径 B 挂账并以隔离 SQLite 验收放行推进）；`Stage 2 (FE-P0P1)` 已完成前端底座搭建、A04/A05 密码页与 P0/P1 首批 61 页（155 个 `/api/v1` 接口）真实接口适配并通过 `mock / real` 双跑验收；`Stage 3A` 已交付 [P2 实施计划](p2/PLAN.md) 与 [P2-00 仓库数据范围](p2/P2-00-whscope.md) 底座（迁移 `0043_iam_warehouse_scope`、21 角色仓库矩阵通过），下一步推进 `Stage 3B-1`（`P2-01` 库存底座 5 块）。已合入只表示代码在 `main` 上，不表示包级验收通过。
+> 进度更新于 2026-11-28（北京时间）。`FIX-0～6` 与 `DOC-P2`（P2=115 接口已追认）均已合入 `main`；`D4` 定为专用服务器部署 MySQL 8.4（未配连接串前按路径 B 挂账并以隔离 SQLite 验收放行推进）；`Stage 2 (FE-P0P1)` 已完成首批 61 页（155 个 `/api/v1` 接口）适配与双跑验收；`Stage 3A` 已合入 `P2-00 WarehouseScope`（`0043`）；`Stage 3B-1` 已完成 `P2-01` 库存底座 5 块 **23 个 `/api/v1` 接口**（迁移 `0044`–`0048`，全仓累计已实现 **178 个 `/api/v1` 接口**），下一步推进 `Stage 3B-2`（订单与头程物流 8 块）。已合入只表示代码在 `main` 上，不表示包级验收通过。
 
 ## 怎么读
 
@@ -110,7 +110,7 @@ P2 已拆单功能草案，未开工。P3–P5 仍未开工，功能拆分待定
 | 功能包 | 文件 | 08 v4 依据 | 状态 |
 |---|---|---|---|
 | P2-00 仓库数据范围 | [P2-00-whscope](p2/P2-00-whscope.md)（见 [PLAN](p2/PLAN.md)） | IAM 范围 | 已合入（Stage 3A 隔离 SQLite 与 21 角色矩阵验收通过；MySQL 待专用服务器补验） |
-| P2-01 订单、库存与物流 | [包](p2/P2-01-order-inventory-logistics.md) | 5.6、5.7、5.9 | 草案；FIX-1～5 和 DOC-P2 完成后开工 |
+| P2-01 订单、库存与物流 | [包](p2/P2-01-order-inventory-logistics.md)（见 [PLAN](p2/PLAN.md)） | 5.6、5.7、5.9 | 进行中：库存底座 5 块 23 接口（`warehouse`/`stockledger`/`invdoc`/`count`/`alert`，迁移 `0044`–`0048`）已完成隔离 SQLite 验收待合入 `main`；订单物流 8 块待 `Stage 3B-2` 推进 |
 | P2-02 补货、采购与站内通知 | [包](p2/P2-02-replenishment-procurement-notify.md) | 5.7、5.8、5.17、5.4；07 | 草案；FIX-1～5 和 DOC-P2 完成后开工 |
 | P3-01 资金、总账、核销与税务 | [包](p3/P3-01-finance-ledger-tax.md) | 5.10–5.13；07 | 未开工，拆分待定 |
 | P3-02 数字孪生与推演 | [包](p3/P3-02-twin.md) | 5.25、9.5 | 未开工，拆分待定 |

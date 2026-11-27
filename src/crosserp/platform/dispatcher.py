@@ -22,7 +22,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from crosserp.api.errors import APIError, ErrorCode
 from crosserp.audit.diff import diff_json
 from crosserp.db.schema import ActionExecution, AgentUndo, Approval, EntityEvent, EntityVersion
-from crosserp.iam.scope import AllStores
+from crosserp.iam.scope import AllStores, AllWarehouses
 from crosserp.ontology.catalog import load_catalog
 from crosserp.platform.approval import ApprovalGateway, ApprovalSubmission
 from crosserp.platform.approval_effect import (
@@ -53,6 +53,22 @@ def _has_store_dimension(entity: str) -> bool:
     if entity_def is None:
         raise APIError(ErrorCode.VALIDATION_FAILED, "该实体不支持撤销")
     return any(item.split(":", 1)[0].strip() == "storeId" for item in entity_def.properties)
+
+
+_WAREHOUSE_DIMENSION_KEYS = (
+    "warehouseId",
+    "sourceWarehouseId",
+    "destinationWarehouseId",
+    "originWarehouseId",
+)
+
+
+def _warehouse_dimension_keys(entity: str) -> tuple[str, ...]:
+    entity_def = _CATALOG.entity_by_id.get(entity)
+    if entity_def is None:
+        raise APIError(ErrorCode.VALIDATION_FAILED, "该实体不支持撤销")
+    declared = {item.split(":", 1)[0].strip() for item in entity_def.properties}
+    return tuple(key for key in _WAREHOUSE_DIMENSION_KEYS if key in declared)
 
 
 class ActionAudit(TypedDict):
@@ -814,16 +830,30 @@ class ActionDispatcher:
         self, row: AgentUndo, principal: Principal, payload: UndoPayload
     ) -> None:
         self.permission_service.require(principal, payload.permission, row.entity_id)
-        if not _has_store_dimension(payload.entity):
-            return
-        if "storeId" not in payload.before:
-            raise APIError(ErrorCode.VALIDATION_FAILED, "店铺维度实体撤销缺少 storeId")
-        scope = self.permission_service.store_scope(principal, row.entity_type)
-        if isinstance(scope, AllStores):
-            return
-        store_id = payload.before["storeId"]
-        if UUID(str(store_id)) not in scope:
-            raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出店铺数据范围")
+        if _has_store_dimension(payload.entity):
+            if "storeId" not in payload.before:
+                raise APIError(ErrorCode.VALIDATION_FAILED, "店铺维度实体撤销缺少 storeId")
+            scope = self.permission_service.store_scope(principal, row.entity_type)
+            if isinstance(scope, AllStores):
+                pass
+            elif UUID(str(payload.before["storeId"])) not in scope:
+                raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出店铺数据范围")
+        warehouse_keys = _warehouse_dimension_keys(payload.entity)
+        if payload.entity == "Warehouse" or warehouse_keys:
+            wh_scope = self.permission_service.warehouse_scope(principal, row.entity_type)
+            if isinstance(wh_scope, AllWarehouses):
+                return
+            if payload.entity == "Warehouse":
+                if UUID(row.entity_id) not in wh_scope:
+                    raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围")
+                return
+            for key in warehouse_keys:
+                if (
+                    key in payload.before
+                    and payload.before[key] is not None
+                    and UUID(str(payload.before[key])) not in wh_scope
+                ):
+                    raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围")
 
     def _emit_events(
         self,

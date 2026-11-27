@@ -20,6 +20,8 @@ from crosserp.db.schema import (
     CleansingIssue,
     DedupCandidate,
     ImportBatch,
+    InventoryAlert,
+    InventoryDoc,
     Issue,
     Listing,
     Match,
@@ -28,9 +30,17 @@ from crosserp.db.schema import (
     Settlement,
     Sku,
     SkuMapping,
+    StockCount,
+    StockCountLine,
     Store,
+    Warehouse,
 )
-from crosserp.iam.scope import AllStores, store_contains
+from crosserp.iam.scope import AllStores, AllWarehouses, store_contains, warehouse_contains
+from crosserp.inv.warehouse import (
+    TRANSIT_WAREHOUSE_ID,
+    WAREHOUSE_STATUSES,
+    WRITABLE_WAREHOUSE_KINDS,
+)
 from crosserp.platform.approval_effect import bind_undo_restore
 from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.permissions import PermissionService
@@ -47,6 +57,8 @@ class CatalogUndoRestore:
         return entity_type in _MODEL or entity_type in _CUSTOM
 
     def restorable_fields(self, entity_type: str) -> frozenset[str]:
+        if entity_type == "StockCount":
+            return frozenset({"status", "lines"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -109,6 +121,30 @@ def _store(row: Store, before: dict[str, Any]) -> None:
     _text(row, before, "name", "platform", "marketplace", "currency", "legalEntity")
 
 
+def _warehouse(row: Warehouse, before: dict[str, Any]) -> None:
+    if "name" in before:
+        row.name = str(before["name"])
+    if "kind" in before:
+        kind = str(before["kind"])
+        if kind not in WRITABLE_WAREHOUSE_KINDS:
+            raise APIError(
+                ErrorCode.VALIDATION_FAILED,
+                "仓库类型无效",
+                details={"rule": "KIND_TRANSIT_FORBIDDEN"} if kind == "transit" else {"kind": kind},
+                status_code=422,
+            )
+        row.kind = kind
+    if "country" in before:
+        row.country = str(before["country"])
+    if "owner" in before:
+        row.owner = None if before["owner"] is None else str(before["owner"])
+    if "status" in before:
+        status = str(before["status"])
+        if status not in WAREHOUSE_STATUSES:
+            raise APIError(ErrorCode.VALIDATION_FAILED, "仓库状态无效", status_code=422)
+        row.status = status
+
+
 def _brand(row: Brand, before: dict[str, Any]) -> None:
     _text(row, before, "name", "active")
 
@@ -163,6 +199,22 @@ def _bundle(row: Bundle, before: dict[str, Any]) -> None:
         row.components_json = before["components"]
     if "active" in before:
         row.active = before["active"]
+
+
+def _inventory_doc(row: InventoryDoc, before: dict[str, Any]) -> None:
+    if "status" in before:
+        row.status = str(before["status"])
+
+
+def _inventory_alert(row: InventoryAlert, before: dict[str, Any]) -> None:
+    if "status" in before:
+        row.status = str(before["status"])
+    if "ackedBy" in before:
+        raw_acked_by = before["ackedBy"]
+        row.acked_by = None if raw_acked_by is None else UUID(str(raw_acked_by))
+    if "ackedAt" in before:
+        raw_acked_at = before["ackedAt"]
+        row.acked_at = None if raw_acked_at is None else datetime.fromisoformat(str(raw_acked_at))
 
 
 def _snake(name: str) -> str:
@@ -314,6 +366,96 @@ def _reverse_ingest_supersede(
     return dict(action_audit(before={"status": previous}, after={"status": row.status}))
 
 
+def _reverse_warehouse_status(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    row = _load(session, Warehouse, entity_id)
+    if row.id == TRANSIT_WAREHOUSE_ID or row.kind == "transit":
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED,
+            "不得修改系统在途仓状态",
+            details={"rule": "KIND_TRANSIT_FORBIDDEN"},
+            status_code=422,
+        )
+    scope = permission_service.warehouse_scope(principal, "Warehouse")
+    if isinstance(scope, AllWarehouses):
+        pass
+    elif row.id not in scope:
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围")
+    status = str(_require_key(payload, "status", "Warehouse.status"))
+    if status not in WAREHOUSE_STATUSES:
+        raise APIError(ErrorCode.VALIDATION_FAILED, "仓库状态无效", status_code=422)
+    previous = row.status
+    row.status = status
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(action_audit(before={"status": previous}, after={"status": row.status}))
+
+
+def _reverse_inventory_doc_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    row = _load(session, InventoryDoc, entity_id)
+    scope = permission_service.warehouse_scope(principal, "InventoryDoc")
+    if isinstance(scope, AllWarehouses):
+        pass
+    elif row.kind == "transfer":
+        if not (
+            warehouse_contains(scope, row.source_warehouse_id)
+            and warehouse_contains(scope, row.destination_warehouse_id)
+        ):
+            raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围")
+    elif not warehouse_contains(scope, row.warehouse_id):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围")
+    if row.status != "draft":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅草稿状态的库存单据可撤销",
+            status_code=409,
+        )
+    previous = row.status
+    row.status = "cancelled"
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(action_audit(before={"status": previous}, after={"status": row.status}))
+
+
+def _reverse_stock_count_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    from crosserp.inv.counts import has_pending_submit_approval
+
+    row = _load(session, StockCount, entity_id)
+    scope = permission_service.warehouse_scope(principal, "StockCount")
+    if isinstance(scope, AllWarehouses):
+        pass
+    elif not warehouse_contains(scope, row.warehouse_id):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围")
+    if row.status not in {"draft", "counting"} or has_pending_submit_approval(session, row.id):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "当前状态的盘点单不可撤销作废",
+            status_code=409,
+        )
+    previous = row.status
+    row.status = "cancelled"
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(action_audit(before={"status": previous}, after={"status": row.status}))
+
+
 def _require_batch_stores(
     session: Session, batch_id: UUID, scope: AllStores | frozenset[UUID]
 ) -> None:
@@ -355,9 +497,34 @@ def _recon_issue(session: Session, entity_id: str, before: dict[str, Any]) -> No
     session.flush()
 
 
+def _stock_count_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退 StockCount.set_lines 写入的状态、实盘行数量与版本号."""
+    from crosserp.inv.counts import has_pending_submit_approval
+
+    row = session.get(StockCount, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+    if row.status not in {"draft", "counting"} or has_pending_submit_approval(session, row.id):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "当前状态的盘点单不可回退实盘数量",
+            status_code=409,
+        )
+    if "status" in before:
+        row.status = str(before["status"])
+    if "lines" in before:
+        for item in before["lines"]:
+            line_row = session.get(StockCountLine, UUID(str(item["lineId"])))
+            if line_row is not None and line_row.count_id == row.id:
+                line_row.count_qty = item["countQty"]
+    _touch(row, bump_version=True)
+    session.flush()
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
+    "StockCount": _stock_count_restore,
 }
 _MODEL = {
     "Brand": Brand,
@@ -367,12 +534,18 @@ _MODEL = {
     "SkuMapping": SkuMapping,
     "Bundle": Bundle,
     "Store": Store,
+    "Warehouse": Warehouse,
+    "InventoryDoc": InventoryDoc,
+    "InventoryAlert": InventoryAlert,
     "IngestBatch": ImportBatch,
     "DedupCandidate": DedupCandidate,
     "CleansingIssue": CleansingIssue,
 }
 _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "Store": _store,
+    "Warehouse": _warehouse,
+    "InventoryDoc": _inventory_doc,
+    "InventoryAlert": _inventory_alert,
     "Brand": _brand,
     "Category": _category,
     "Listing": _listing,
@@ -385,6 +558,9 @@ _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
 }
 _RESTORABLE = {
     "Store": frozenset({"name", "platform", "marketplace", "currency", "legalEntity"}),
+    "Warehouse": frozenset({"name", "kind", "country", "owner", "status", "version"}),
+    "InventoryDoc": frozenset({"status"}),
+    "InventoryAlert": frozenset({"status", "ackedBy", "ackedAt"}),
     "Brand": frozenset({"name", "active"}),
     "Category": frozenset({"name", "active"}),
     "Listing": frozenset({"status", "asin"}),
@@ -403,6 +579,9 @@ _REVERSE = {
     "Category.status": _reverse_category_status,
     "SkuMapping.delete": _reverse_mapping_delete,
     "IngestBatch.supersede": _reverse_ingest_supersede,
+    "Warehouse.status": _reverse_warehouse_status,
+    "InventoryDoc.cancel_draft": _reverse_inventory_doc_cancel_draft,
+    "StockCount.cancel_draft": _reverse_stock_count_cancel_draft,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)

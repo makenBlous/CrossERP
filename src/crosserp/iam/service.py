@@ -28,6 +28,7 @@ from crosserp.db.schema import (
     UserRole,
     UserStoreGrant,
     UserWarehouseGrant,
+    Warehouse,
 )
 from crosserp.iam.scope import (
     LegalEntityScope,
@@ -467,6 +468,11 @@ class IAMService:
             apply_agent_narrowing, agent_warehouse_ids = self._agent_scope_ids(
                 session, principal, AgentWarehouseScope.agent_id, AgentWarehouseScope.warehouse_id
             )
+            universe_warehouse_ids = (
+                frozenset(session.scalars(select(Warehouse.id)))
+                | assigned_warehouse_ids
+                | agent_warehouse_ids
+            )
         role_rules, global_rules = self._split_scope_rules(
             rules, entity, chooser=choose_warehouse_entity_rules
         )
@@ -479,7 +485,7 @@ class IAMService:
             deny_tokens=deny_tokens,
             apply_agent_narrowing=apply_agent_narrowing,
             agent_warehouse_ids=agent_warehouse_ids,
-            universe_warehouse_ids=assigned_warehouse_ids | agent_warehouse_ids,
+            universe_warehouse_ids=universe_warehouse_ids,
         )
 
     def _active_role_slugs(self, user_id: UUID) -> set[str]:
