@@ -9,11 +9,13 @@ from uuid import UUID
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.catalog.bundles import bundle_in_store_scope, deactivate_bundle
 from crosserp.catalog.sku import ensure_store_allowed
 from crosserp.db.schema import (
+    Approval,
     Brand,
     Bundle,
     Category,
@@ -25,8 +27,12 @@ from crosserp.db.schema import (
     Issue,
     Listing,
     Match,
+    OrderException,
     OrderLine,
     ReconRun,
+    SalesOrder,
+    SalesOrderLine,
+    SalesReturn,
     Settlement,
     Sku,
     SkuMapping,
@@ -59,6 +65,8 @@ class CatalogUndoRestore:
     def restorable_fields(self, entity_type: str) -> frozenset[str]:
         if entity_type == "StockCount":
             return frozenset({"status", "lines"})
+        if entity_type == "SalesOrder":
+            return frozenset({"status", "exists"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -215,6 +223,18 @@ def _inventory_alert(row: InventoryAlert, before: dict[str, Any]) -> None:
     if "ackedAt" in before:
         raw_acked_at = before["ackedAt"]
         row.acked_at = None if raw_acked_at is None else datetime.fromisoformat(str(raw_acked_at))
+
+
+def _order_exception(row: OrderException, before: dict[str, Any]) -> None:
+    """回退异常订单状态、标签与处置备注(版本号由 restore() 统一递增以对齐 EntityVersion)."""
+    if "status" in before:
+        row.status = str(before["status"])
+    if "tags" in before:
+        row.tags_json = list(before["tags"])
+        flag_modified(row, "tags_json")
+    if "resolutionNote" in before:
+        note = before["resolutionNote"]
+        row.resolution_note = None if note is None else str(note)
 
 
 def _snake(name: str) -> str:
@@ -456,6 +476,62 @@ def _reverse_stock_count_cancel_draft(
     return dict(action_audit(before={"status": previous}, after={"status": row.status}))
 
 
+def _reverse_sales_return_cancel(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 SalesOrder.returns 登记的未处置退货单."""
+    return_id = UUID(str(_require_key(payload, "returnId", "SalesReturn.cancel")))
+    row = _load(session, SalesReturn, str(return_id))
+    order = _load(session, SalesOrder, entity_id)
+    if row.order_id != order.id:
+        raise APIError(ErrorCode.VALIDATION_FAILED, "退货单与原订单不匹配", status_code=422)
+
+    s_scope = permission_service.store_scope(principal, "SalesReturn")
+    w_scope = permission_service.warehouse_scope(principal, "SalesReturn")
+    if not store_contains(s_scope, row.store_id) or (
+        row.warehouse_id is not None and not warehouse_contains(w_scope, row.warehouse_id)
+    ):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出数据范围", status_code=403)
+    if order.warehouse_id is not None and not warehouse_contains(w_scope, order.warehouse_id):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
+
+    if row.status not in {"registered", "received"}:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "当前状态的退货单不可撤销",
+            status_code=409,
+        )
+    pending_approval = session.scalar(
+        select(Approval.id).where(
+            Approval.target_type == "SalesReturn",
+            Approval.target_id == str(row.id),
+            Approval.state.in_(("pending", "awaiting_initiator")),
+        )
+    )
+    if pending_approval is not None:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的退货处置单, 不可撤销",
+            status_code=409,
+        )
+
+    previous = row.status
+    row.status = "cancelled"
+    _touch(row, bump_version=True)
+    _touch(order, bump_version=True)
+    session.flush()
+    return dict(
+        action_audit(
+            before={"returnId": str(row.id), "status": previous},
+            after={"returnId": str(row.id), "status": row.status},
+        )
+    )
+
+
 def _require_batch_stores(
     session: Session, batch_id: UUID, scope: AllStores | frozenset[UUID]
 ) -> None:
@@ -521,10 +597,45 @@ def _stock_count_restore(session: Session, entity_id: str, before: dict[str, Any
     session.flush()
 
 
+def _sales_order_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退 SalesOrder 投射状态或删除新建的投射订单草稿。"""
+    from decimal import Decimal
+
+    row = session.get(SalesOrder, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+    if "exists" in before and before["exists"] is False:
+        session.execute(delete(OrderException).where(OrderException.order_id == row.id))
+        session.execute(delete(SalesOrderLine).where(SalesOrderLine.order_id == row.id))
+        session.delete(row)
+        session.flush()
+        return
+    if "status" in before:
+        row.status = str(before["status"])
+    if "fulfillment" in before:
+        row.fulfillment = str(before["fulfillment"])
+    if "warehouseId" in before:
+        raw_wh = before["warehouseId"]
+        row.warehouse_id = None if raw_wh is None else UUID(str(raw_wh))
+    if "trackingNo" in before:
+        raw_tn = before["trackingNo"]
+        row.tracking_no = None if raw_tn is None else str(raw_tn)
+    if "shippedAt" in before:
+        raw_shipped = before["shippedAt"]
+        row.shipped_at = None if raw_shipped is None else datetime.fromisoformat(str(raw_shipped))
+    if "refund" in before and before["refund"] is not None:
+        refund_data = before["refund"]
+        row.refund_amount_minor = Decimal(int(refund_data["amountMinor"])).scaleb(-4)
+        row.currency = str(refund_data["currency"])
+    _touch(row, bump_version=True)
+    session.flush()
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
     "StockCount": _stock_count_restore,
+    "SalesOrder": _sales_order_restore,
 }
 _MODEL = {
     "Brand": Brand,
@@ -537,6 +648,7 @@ _MODEL = {
     "Warehouse": Warehouse,
     "InventoryDoc": InventoryDoc,
     "InventoryAlert": InventoryAlert,
+    "OrderException": OrderException,
     "IngestBatch": ImportBatch,
     "DedupCandidate": DedupCandidate,
     "CleansingIssue": CleansingIssue,
@@ -546,6 +658,7 @@ _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "Warehouse": _warehouse,
     "InventoryDoc": _inventory_doc,
     "InventoryAlert": _inventory_alert,
+    "OrderException": _order_exception,
     "Brand": _brand,
     "Category": _category,
     "Listing": _listing,
@@ -561,6 +674,7 @@ _RESTORABLE = {
     "Warehouse": frozenset({"name", "kind", "country", "owner", "status", "version"}),
     "InventoryDoc": frozenset({"status"}),
     "InventoryAlert": frozenset({"status", "ackedBy", "ackedAt"}),
+    "OrderException": frozenset({"status", "tags", "resolutionNote", "version"}),
     "Brand": frozenset({"name", "active"}),
     "Category": frozenset({"name", "active"}),
     "Listing": frozenset({"status", "asin"}),
@@ -582,6 +696,7 @@ _REVERSE = {
     "Warehouse.status": _reverse_warehouse_status,
     "InventoryDoc.cancel_draft": _reverse_inventory_doc_cancel_draft,
     "StockCount.cancel_draft": _reverse_stock_count_cancel_draft,
+    "SalesReturn.cancel": _reverse_sales_return_cancel,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)
