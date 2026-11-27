@@ -3,7 +3,7 @@
 > **全周期 Subagent 总控入口（2026-11-27 已批准生效）：** 剩余全部后端、前端切换与验收任务统一按 [全周期 Subagent 编排规范（SUBAGENT_SPEC.md）](SUBAGENT_SPEC.md) 与 [全周期主实施计划（MASTER_PLAN.md）](MASTER_PLAN.md) 推进。
 > 本目录是任务卡与实施计划的**唯一来源**。每个功能包、每个已拆分的单功能各有一个文件，写明方向、依赖、必须复用的共用函数、验收标准和当前进度。
 > 设计依据：[08 后端模块与 API 设计 v4](../design/08-后端模块与API设计.md)（含[实体目录](../design/08/ontology-entities.yaml)、[OpenAPI 草案](../design/08/openapi-draft.yaml)）和 [07 成本记账与补货计划补齐](../design/07-成本记账与补货计划补齐.md)。
-> 进度更新于 2026-11-27（北京时间）。`FIX-0～5` 与 `DOC-P2`（P2=115 接口已追认）均已合入 `main`；`D4` 定为专用服务器部署 MySQL 8.4（未配连接串前按路径 B 挂账并以隔离 SQLite 验收放行推进）；主线采取「前后端按期随动闭环」，紧接执行 `MASTER_PLAN.md` `Stage 1 (P1-CLOSE / FIX-6)` → `Stage 2 (FE-P0P1)` → `P2–P5`。已合入只表示代码在 `main` 上，不表示包级验收通过。
+> 进度更新于 2026-11-28（北京时间）。`FIX-0～6` 与 `DOC-P2`（P2=115 接口已追认）均已合入 `main`；`D4` 定为专用服务器部署 MySQL 8.4（未配连接串前按路径 B 挂账并以隔离 SQLite 验收放行推进）；`Stage 2 (FE-P0P1)` 已完成前端底座搭建、A04/A05 密码页与 P0/P1 首批 61 页（155 个 `/api/v1` 接口）真实接口适配并通过 `mock / real` 双跑验收，下一步进入 `Stage 3 (P2-BACKEND)`（`P2-00 WarehouseScope` → `P2-01` → `P2-02`）。已合入只表示代码在 `main` 上，不表示包级验收通过。
 
 ## 怎么读
 
@@ -121,7 +121,7 @@ P2 已拆单功能草案，未开工。P3–P5 仍未开工，功能拆分待定
 | P5-02 行政、CRM 与广告 | [包](p5/P5-02-office-crm-ads.md) | 5.19、5.15、5.14 | 未开工，拆分待定 |
 | P5-03 IM 审批与全量回归 | [包](p5/P5-03-im-approval-regression.md) | 5.16、5.17、4.11 | 未开工，拆分待定 |
 
-P0-01、P0-02、P0-03、P1-01、P1-02、P1-03 的代码与 FIX-0～6 已合入 main（FIX-6 同步修复 `SkuMapping.confirm`/`SkuCost.create` 越界绕过与导入投射落库缺陷，SQLite 67 接口×21角色矩阵与三路径验收全部通过；MySQL 8.4 按路径 B 挂账待专用服务器就绪后补验）。第 5.10 节来源为「推断」的接口属 P3。P2 草案已导入（115 接口已追认），准备经由 `Stage 2 (FE-P0P1)` 后依次推进。P3–P5 仍拆分待定。
+P0-01、P0-02、P0-03、P1-01、P1-02、P1-03 的代码与 FIX-0～6 已合入 main（FIX-6 同步修复 `SkuMapping.confirm`/`SkuCost.create` 越界绕过与导入投射落库缺陷，SQLite 67 接口×21角色矩阵与三路径验收全部通过；MySQL 8.4 按路径 B 挂账待专用服务器就绪后补验）。`Stage 2 (FE-P0P1)` 已完成 `http.ts`、`scripts/export_openapi_ts.py`、A04/A05、P0/P1 service 层双轨对接与隔离端口 `18101/18102` `mock/real` 双跑验证（累计切通首批 **61 页 / 155 接口**，默认仍保持 `mock` 零回归）。第 5.10 节来源为「推断」的接口属 P3。P2 草案已导入（115 接口已追认），下一步从 [P2-00-whscope](p2/P2-00-whscope.md) 开工推进。P3–P5 仍拆分待定。
 
 P2-01 单功能草案：[warehouse](p2/P2-01-warehouse.md)、[stockledger](p2/P2-01-stockledger.md)、[invdoc](p2/P2-01-invdoc.md)、[count](p2/P2-01-count.md)、[alert](p2/P2-01-alert.md)、[order](p2/P2-01-order.md)、[ship](p2/P2-01-ship.md)、[return](p2/P2-01-return.md)、[orderexc](p2/P2-01-orderexc.md)、[carrier](p2/P2-01-carrier.md)、[shipment](p2/P2-01-shipment.md)、[tracking](p2/P2-01-tracking.md)、[freight](p2/P2-01-freight.md)。
 
