@@ -122,6 +122,7 @@ export function registerUnauthorizedHandler(handler: (() => void) | null): void 
 /** 中止全部进行中的 HTTP 请求并清空追踪集合。 */
 export function abortAllPendingRequests(): void {
   const controllers = [...pendingControllers]
+
   pendingControllers.clear()
 
   for (const controller of controllers)
@@ -141,8 +142,8 @@ function generateUuidV4(): string {
       bytes[i] = Math.floor(Math.random() * 256)
   }
 
-  bytes[6] = (bytes[6] & 0x0f) | 0x40
-  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  bytes[6] = (bytes[6] & 0x0F) | 0x40
+  bytes[8] = (bytes[8] & 0x3F) | 0x80
 
   const hex = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('')
 
@@ -198,6 +199,7 @@ function parseErrorPayload(rawText: string): BackendErrorPayload | null {
 function buildFlowError(status: number, statusText: string, rawText: string): FlowError {
   const payload = parseErrorPayload(rawText)
   const fallbackMessage = statusText.length > 0 ? statusText : `请求失败 (${status})`
+
   const message = typeof payload?.message === 'string' && payload.message.length > 0
     ? payload.message
     : fallbackMessage
@@ -222,9 +224,11 @@ export async function httpRequest<T>(
   options: HttpRequestOptions = {},
 ): Promise<T> {
   const controller = new AbortController()
+
   pendingControllers.add(controller)
 
   const externalSignal = options.signal
+
   const handleExternalAbort = () => {
     controller.abort()
   }
