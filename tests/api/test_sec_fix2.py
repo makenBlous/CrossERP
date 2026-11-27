@@ -98,6 +98,11 @@ def test_dispatcher_factory_requires_undo_restore_registry() -> None:
         def data_scope_filter(self, *_args, **_kwargs) -> dict[str, object]:
             return {}
 
+        def warehouse_scope(self, *_args, **_kwargs) -> object:
+            from crosserp.iam.scope import ALL_WAREHOUSES
+
+            return ALL_WAREHOUSES
+
         def current_permissions(self, principal: Principal) -> frozenset[str]:
             return principal.permissions
 

@@ -1,6 +1,6 @@
 # 仓库数据范围（IAM 扩展）（P2-00-whscope）
 
-- **状态：** 草稿，未开工
+- **状态：** 已完成实施与隔离 SQLite 门禁验证（待合入 `main`；MySQL 8.4 按路径 B 挂账待专用服务器补验）
 - **功能包：** P2-00（见 [README](../README.md)）
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 - **依据：** 08 v4 第 5 节接口表、`08/openapi-draft.yaml`、`08/ontology-entities.yaml`；没有出处的一律标"设计缺口"，不自己编，也不从页面假数据推
@@ -56,9 +56,9 @@ store_scope 不动，只新增并列函数。之后 P2-01/P2-02 所有按仓库�
 7. 审计含 actor_type、on_behalf_of、request_id；请求结束后用全新 Session 能查到结果。
 8. `check_merge_guard.py --base <切出点>` 0 命中，或者命中已在验收报告中逐条豁免（FIX-1 修好之后才有效）。
 9. 独立验收报告 `<块>-accept.txt` 结论为"通过"。
-10. warehouse 范围：AllWarehouses、空集合、指定集合三种都有测试；空集合列表为空，单条 404，写 403。
-11. 未实现的范围类型（purchaseOrder、department、self、skuCategory 等）继续拒绝，有一条测试断言不会退化成 AllWarehouses。
-12. `tests/guard/test_iam_matrix.py` 扩到 warehouse 维度，21 个角色模板逐个断言。
+10. warehouse 范围：AllWarehouses、空集合、指定集合三种都有测试；空集合列表为空，单条 404，写 403。（已完成：`tests/unit/test_warehouse_scope_resolve.py`、`tests/api/test_p2_00_warehouse_scope.py`）
+11. 未实现的范围类型（purchaseOrder、department、self、skuCategory 等）继续拒绝，有一条测试断言不会退化成 AllWarehouses。（已完成：`assert_no_unimplemented_scope` 抛出 403 `DATA_SCOPE_DENIED` / `SCOPE_DIMENSION_UNIMPLEMENTED`）
+12. `tests/guard/test_iam_matrix.py` 扩到 warehouse 维度，21 个角色模板逐个断言。（已完成：`test_all_21_roles_warehouse_scope_expectations`）
 
 ## 验收命令
 

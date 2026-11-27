@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-11-28（Asia/Shanghai） / Stage 2 收尾 / `FE-P0P1` 隔离端口 `mock/real` 双跑验收与全套门禁通过（首批 61 页 / 155 个 `/api/v1` 接口完成双轨对接；MySQL 8.4 继续按路径 B 挂账），准备进入 `Stage 3 (P2-BACKEND)`。
+> **最后更新：** 2026-11-28（Asia/Shanghai） / Stage 3A 收尾 / `P2-00 WarehouseScope`（迁移 `0043_iam_warehouse_scope`、76 表授权覆盖、21 角色矩阵与隔离 SQLite 验收通过）与 `docs/tasks/p2/PLAN.md` 合入 `main`（MySQL 8.4 继续按路径 B 挂账），下一步进入 `Stage 3B-1 (P2-01 库存底座 5 块)`。
 
 ## 1. 项目定位
 
@@ -171,6 +171,7 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 58. Stage 1（2026-11-27）：所有 Windows 隔离 `pytest` 命令强制显式追加 `--basetemp` 隔离目录，避免系统共享 `%TEMP%\pytest-of-cimi\pytest-current` 引发 `[WinError 5]` 权限锁。
 59. Stage 2（2026-11-28，`Ruling #59`）：因宿主 `pnpm@12.23.0` 在目录联接下运行 `pnpm exec` 会同步改坏主仓相对符号链接，授权用原生 `pnpm@10.6.1` 在断开联接后冻结离线恢复主仓 `frontend/node_modules`，此后所有工作树禁用 `pnpm`/`pnpm exec`/`npx`，一律改用纯 `node node_modules/...` 命令（联接树同步复制 gitignored 的 `icons.css`）。
 60. Stage 2（2026-11-28）：并行 `Workspace="share"` 工作副本开工必先 `git fetch` + `checkout --detach FETCH_HEAD` 对齐阶段最新基线；同时记入双跑暴露的 2 项现有后端观测（`catalog_category` 等部分历史路由未挂载 `_write_guard`、`ApproverResolver._candidates` 仅按 `admin`/`finance` 筛选审批人），留待后续阶段按设计统筹补齐，本阶段不擅动 `src/crosserp/`。
+61. Stage 3A（2026-11-28）：P2-00 迁移 `0043_iam_warehouse_scope` 接在单链头 `0028_role_template_scopes` 之后；因 `warehouse` 表由 `P2-01-warehouse` (`0044`) 创建，`0043` 暂不加跨表外键、`IAMService.warehouse_scope` 暂以 `assigned_warehouse_ids | agent_warehouse_ids` 作为 `universe_warehouse_ids` 并在 `0044` 补齐 `Warehouse.id` 全集查询；MySQL 8.4 继续按路径 B 挂账。
 
 ## 8. 更新规则
 

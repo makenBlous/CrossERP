@@ -1427,6 +1427,29 @@ class AgentStoreScope(Base):
     store_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("store.id"), primary_key=True)
 
 
+class UserWarehouseGrant(Base):
+    """用户负责或被授权的仓库.
+
+    因 warehouse 表在 P2-01-warehouse(0044)创建, 暂不设数据库外键, 由 P2-01 或存在性校验承接.
+    """
+
+    __tablename__ = "user_warehouse_grant"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("app_user.id"), primary_key=True)
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(Uuid(), primary_key=True)
+    granted_by: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("app_user.id"))
+    granted_at: Mapped[datetime] = mapped_column(UtcDateTime())
+
+
+class AgentWarehouseScope(Base):
+    """智能体仓库收窄. 没有行表示不额外限制; warehouse 表在 P2-01-warehouse(0044)创建."""
+
+    __tablename__ = "agent_warehouse_scope"
+
+    agent_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(Uuid(), primary_key=True)
+
+
 class IamAccessReview(Base):
     __tablename__ = "iam_access_review"
 

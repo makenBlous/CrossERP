@@ -53,6 +53,11 @@ class _Permissions:
             return frozenset(UUID(str(item)) for item in filters["storeIds"])
         return AllStores()
 
+    def warehouse_scope(self, _principal: Principal, _entity: str):
+        from crosserp.iam.scope import ALL_WAREHOUSES
+
+        return ALL_WAREHOUSES
+
 
 def _app(
     tmp_path, *, allowed: set[str], scope: dict[str, object] | None = None
