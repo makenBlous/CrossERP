@@ -15,6 +15,7 @@ from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.catalog.bundles import bundle_in_store_scope, deactivate_bundle
 from crosserp.catalog.sku import ensure_store_allowed
 from crosserp.db.schema import (
+    Approval,
     Brand,
     Bundle,
     Category,
@@ -31,6 +32,7 @@ from crosserp.db.schema import (
     ReconRun,
     SalesOrder,
     SalesOrderLine,
+    SalesReturn,
     Settlement,
     Sku,
     SkuMapping,
@@ -474,6 +476,62 @@ def _reverse_stock_count_cancel_draft(
     return dict(action_audit(before={"status": previous}, after={"status": row.status}))
 
 
+def _reverse_sales_return_cancel(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 SalesOrder.returns 登记的未处置退货单."""
+    return_id = UUID(str(_require_key(payload, "returnId", "SalesReturn.cancel")))
+    row = _load(session, SalesReturn, str(return_id))
+    order = _load(session, SalesOrder, entity_id)
+    if row.order_id != order.id:
+        raise APIError(ErrorCode.VALIDATION_FAILED, "退货单与原订单不匹配", status_code=422)
+
+    s_scope = permission_service.store_scope(principal, "SalesReturn")
+    w_scope = permission_service.warehouse_scope(principal, "SalesReturn")
+    if not store_contains(s_scope, row.store_id) or (
+        row.warehouse_id is not None and not warehouse_contains(w_scope, row.warehouse_id)
+    ):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出数据范围", status_code=403)
+    if order.warehouse_id is not None and not warehouse_contains(w_scope, order.warehouse_id):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
+
+    if row.status not in {"registered", "received"}:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "当前状态的退货单不可撤销",
+            status_code=409,
+        )
+    pending_approval = session.scalar(
+        select(Approval.id).where(
+            Approval.target_type == "SalesReturn",
+            Approval.target_id == str(row.id),
+            Approval.state.in_(("pending", "awaiting_initiator")),
+        )
+    )
+    if pending_approval is not None:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的退货处置单, 不可撤销",
+            status_code=409,
+        )
+
+    previous = row.status
+    row.status = "cancelled"
+    _touch(row, bump_version=True)
+    _touch(order, bump_version=True)
+    session.flush()
+    return dict(
+        action_audit(
+            before={"returnId": str(row.id), "status": previous},
+            after={"returnId": str(row.id), "status": row.status},
+        )
+    )
+
+
 def _require_batch_stores(
     session: Session, batch_id: UUID, scope: AllStores | frozenset[UUID]
 ) -> None:
@@ -638,6 +696,7 @@ _REVERSE = {
     "Warehouse.status": _reverse_warehouse_status,
     "InventoryDoc.cancel_draft": _reverse_inventory_doc_cancel_draft,
     "StockCount.cancel_draft": _reverse_stock_count_cancel_draft,
+    "SalesReturn.cancel": _reverse_sales_return_cancel,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)

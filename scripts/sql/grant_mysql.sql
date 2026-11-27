@@ -44,6 +44,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.inventory_alert TO 'crosserp_ap
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.sales_order TO 'crosserp_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.sales_order_line TO 'crosserp_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.order_exception TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.sales_return TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.sales_return_line TO 'crosserp_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.listing TO 'crosserp_app'@'%';
 GRANT SELECT, INSERT ON crosserp.audit_log TO 'crosserp_app'@'%';
 GRANT SELECT, UPDATE ON crosserp.audit_head TO 'crosserp_app'@'%';
@@ -145,6 +147,8 @@ GRANT SELECT ON crosserp.inventory_alert TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.sales_order TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.sales_order_line TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.order_exception TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.sales_return TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.sales_return_line TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.listing TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.security_event TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.voucher TO 'crosserp_agent'@'%';

@@ -830,6 +830,54 @@ class OrderException(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
 
 
+class SalesReturn(Base):
+    """销售退货单主表。"""
+
+    __tablename__ = "sales_return"
+    __table_args__ = (
+        Index("ix_sales_return_order_id", "order_id"),
+        Index("ix_sales_return_store_id", "store_id"),
+        Index("ix_sales_return_warehouse_id", "warehouse_id"),
+        Index("ix_sales_return_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("sales_order.id"), nullable=False
+    )
+    store_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("store.id"), nullable=False)
+    warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="received")
+    disposition: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    disposed_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class SalesReturnLine(Base):
+    """销售退货单明细行。"""
+
+    __tablename__ = "sales_return_line"
+    __table_args__ = (
+        Index("ix_sales_return_line_return_id", "return_id"),
+        Index("ix_sales_return_line_internal_sku", "internal_sku"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    return_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("sales_return.id"), nullable=False
+    )
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    internal_sku: Mapped[str] = mapped_column(String(128), nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class Settlement(Base):
     """一次结算或一次打款。"""
 
