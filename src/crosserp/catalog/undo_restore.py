@@ -20,6 +20,7 @@ from crosserp.db.schema import (
     CleansingIssue,
     DedupCandidate,
     ImportBatch,
+    InventoryDoc,
     Issue,
     Listing,
     Match,
@@ -31,7 +32,7 @@ from crosserp.db.schema import (
     Store,
     Warehouse,
 )
-from crosserp.iam.scope import AllStores, AllWarehouses, store_contains
+from crosserp.iam.scope import AllStores, AllWarehouses, store_contains, warehouse_contains
 from crosserp.inv.warehouse import (
     TRANSIT_WAREHOUSE_ID,
     WAREHOUSE_STATUSES,
@@ -193,6 +194,11 @@ def _bundle(row: Bundle, before: dict[str, Any]) -> None:
         row.components_json = before["components"]
     if "active" in before:
         row.active = before["active"]
+
+
+def _inventory_doc(row: InventoryDoc, before: dict[str, Any]) -> None:
+    if "status" in before:
+        row.status = str(before["status"])
 
 
 def _snake(name: str) -> str:
@@ -374,6 +380,38 @@ def _reverse_warehouse_status(
     return dict(action_audit(before={"status": previous}, after={"status": row.status}))
 
 
+def _reverse_inventory_doc_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    row = _load(session, InventoryDoc, entity_id)
+    scope = permission_service.warehouse_scope(principal, "InventoryDoc")
+    if isinstance(scope, AllWarehouses):
+        pass
+    elif row.kind == "transfer":
+        if not (
+            warehouse_contains(scope, row.source_warehouse_id)
+            and warehouse_contains(scope, row.destination_warehouse_id)
+        ):
+            raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围")
+    elif not warehouse_contains(scope, row.warehouse_id):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围")
+    if row.status != "draft":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅草稿状态的库存单据可撤销",
+            status_code=409,
+        )
+    previous = row.status
+    row.status = "cancelled"
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(action_audit(before={"status": previous}, after={"status": row.status}))
+
+
 def _require_batch_stores(
     session: Session, batch_id: UUID, scope: AllStores | frozenset[UUID]
 ) -> None:
@@ -428,6 +466,7 @@ _MODEL = {
     "Bundle": Bundle,
     "Store": Store,
     "Warehouse": Warehouse,
+    "InventoryDoc": InventoryDoc,
     "IngestBatch": ImportBatch,
     "DedupCandidate": DedupCandidate,
     "CleansingIssue": CleansingIssue,
@@ -435,6 +474,7 @@ _MODEL = {
 _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "Store": _store,
     "Warehouse": _warehouse,
+    "InventoryDoc": _inventory_doc,
     "Brand": _brand,
     "Category": _category,
     "Listing": _listing,
@@ -448,6 +488,7 @@ _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
 _RESTORABLE = {
     "Store": frozenset({"name", "platform", "marketplace", "currency", "legalEntity"}),
     "Warehouse": frozenset({"name", "kind", "country", "owner", "status", "version"}),
+    "InventoryDoc": frozenset({"status"}),
     "Brand": frozenset({"name", "active"}),
     "Category": frozenset({"name", "active"}),
     "Listing": frozenset({"status", "asin"}),
@@ -467,6 +508,7 @@ _REVERSE = {
     "SkuMapping.delete": _reverse_mapping_delete,
     "IngestBatch.supersede": _reverse_ingest_supersede,
     "Warehouse.status": _reverse_warehouse_status,
+    "InventoryDoc.cancel_draft": _reverse_inventory_doc_cancel_draft,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)

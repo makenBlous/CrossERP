@@ -369,6 +369,65 @@ class StockMovement(Base):
     posted_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
 
 
+class InventoryDoc(Base):
+    """库存业务单据头(入库、出库、调拨)."""
+
+    __tablename__ = "inventory_doc"
+    __table_args__ = (
+        Index("ix_inventory_doc_kind", "kind"),
+        Index("ix_inventory_doc_warehouse_id", "warehouse_id"),
+        Index("ix_inventory_doc_source_warehouse_id", "source_warehouse_id"),
+        Index("ix_inventory_doc_destination_warehouse_id", "destination_warehouse_id"),
+        Index("ix_inventory_doc_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=True
+    )
+    source_warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=True
+    )
+    destination_warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
+    reverse_reason: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    posted_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    reversed_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+
+
+class InventoryDocLine(Base):
+    """库存业务单据明细行."""
+
+    __tablename__ = "inventory_doc_line"
+    __table_args__ = (
+        Index("ix_inventory_doc_line_doc_id", "doc_id"),
+        Index("ix_inventory_doc_line_internal_sku", "internal_sku"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    doc_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("inventory_doc.id"), nullable=False
+    )
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    internal_sku: Mapped[str] = mapped_column(String(128), nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("batch.id"), nullable=True
+    )
+    amount_minor: Mapped[Decimal | None] = mapped_column(Money4(), nullable=True)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    posted_amount_minor: Mapped[Decimal | None] = mapped_column(Money4(), nullable=True)
+
+
 class Category(Base):
     """商品类目树。版本由实体动作版本链同步维护。"""
 
