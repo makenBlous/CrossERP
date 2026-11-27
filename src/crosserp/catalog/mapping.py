@@ -71,6 +71,17 @@ def _scope_store_allowed(
     return isinstance(scope, AllStores) or store_id in scope
 
 
+def require_mapping_store_scope(
+    principal: Principal, permission_service: PermissionService, store_id: UUID
+) -> None:
+    if not _scope_store_allowed(principal, permission_service, store_id):
+        raise APIError(
+            ErrorCode.DATA_SCOPE_DENIED,
+            "超出店铺数据范围",
+            details={"entity": "SkuMapping", "storeId": str(store_id)},
+        )
+
+
 def mapping_dict(row: SkuMapping) -> dict[str, Any]:
     return {
         "id": str(row.id),
@@ -150,8 +161,9 @@ def confirm_mapping(
     expected_version: int | None,
 ) -> dict[str, Any]:
     row = session.get(SkuMapping, mapping_id)
-    if row is None or not _scope_store_allowed(principal, permission_service, row.store_id):
+    if row is None:
         raise not_found(message="映射不存在")
+    require_mapping_store_scope(principal, permission_service, row.store_id)
     if expected_version is not None and expected_version != row.version:
         raise APIError(
             ErrorCode.CONFLICT_VERSION,
@@ -175,3 +187,14 @@ def confirm_mapping(
 
 
 register_effect("SkuMapping.confirm", apply_sku_mapping_confirm, sku_mapping_version)
+
+__all__ = [
+    "MappingConfirmInput",
+    "MappingCreateInput",
+    "apply_sku_mapping_confirm",
+    "confirm_mapping",
+    "create_mapping",
+    "mapping_dict",
+    "require_mapping_store_scope",
+    "sku_mapping_version",
+]

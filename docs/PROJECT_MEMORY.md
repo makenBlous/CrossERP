@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-11-27（Asia/Shanghai） / 主控规划 / 见本提交（`SUBAGENT_SPEC.md` 与 `MASTER_PLAN.md` 已批准落库，紧接执行 `Stage 1 (P1-CLOSE)`）。
+> **最后更新：** 2026-11-27（Asia/Shanghai） / Stage 1 收尾 / `P1-CLOSE (FIX-6)` SQLite 包级独立验收通过并合入 `main`（MySQL 8.4 挂账待专用服务器补验），准备进入 `Stage 2 (FE-P0P1)`。
 
 ## 1. 项目定位
 
@@ -100,10 +100,10 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 
 核实时间：2026-11-27（Asia/Shanghai）。命令：`git log -n 10 --oneline`、`git worktree list`、`check_api_contract.py`。
 
-- **main 基线：** `720017b`（紧接本次规范与计划落库提交）。`FIX-0～FIX-5`（含 `fbc701f` 高风险批准业务生效）与 `DOC-P2`（`709df68`）已全部合入 `main`。已注册 `/api/v1` 操作 **155 个（29.0%，契约脚本 0 误差通过）**、业务表 **74 张**、Alembic 迁移 **45 个**、测试函数 **717 个**；前端仍为 100% mock 原型（`http.ts` 未建）。
-- **当前待执行队列**：按 [MASTER_PLAN.md](tasks/MASTER_PLAN.md) 紧接启动 **`Stage 1 (P1-CLOSE / FIX-6)`**，随后按 11 阶段路线推进 `FE-P0P1` 与 `P2–P5`。
-- **MySQL 8.4 挂账项**：本机无 Docker 与 `mysqld.exe`；按 2026-11-27 拍板（路径 B），待专用服务器部署 MySQL 8.4 并提供测试连接串后统一补验迁移往返与 `-m db`。
-- **工作树状态**：当前仅主工作区 `D:\make\write\work\CrossERP`，无残留任务工作树。没有碰 `~/.crosserp`。
+- **main 基线：** `5943f00` → 本次 `Stage 1 (P1-CLOSE / FIX-6)` `--no-ff` 合入提交。P0 与 P1（商品目录、数据进入、财务快赢共 **155 个 `/api/v1` 操作**，含 P1 的 67 个端点）**已通过 SQLite 包级独立验收并放行**（业务表 **74 张**、Alembic 迁移 **45 个**；`test_p1_role_ai_matrix.py` 6 passed，`test_p1_three_paths.py` 及相关套件 56 passed，`test_migrations.py` 6 passed，`check_merge_guard.py` 0 命中，独立只读验收结论 `通过`）。期间捕获并修复了 `SkuMapping.confirm` / `SkuCost.create` 在高风险审批截断前绕过店铺范围校验、`Sku.update` 投射与 `SkuCost.create` `auto_effective` 投射落库 3 项生产代码缺陷（`2b76261`）。
+- **当前待执行队列**：按 [MASTER_PLAN.md](tasks/MASTER_PLAN.md) 紧接启动 **`Stage 2 (FE-P0P1)`**（前端 `http.ts` 底座 + `A04/A05` + P0/P1 共 61 页切真实 `/api/v1` 并双跑验收），随后推进 `Stage 3 (P2-BACKEND)`。
+- **MySQL 8.4 挂账项**：按 2026-11-27 拍板（路径 B），`Stage 1` 期间专用服务器 MySQL 8.4 连接串尚未配置，MySQL 迁移往返与 `-m db` 实测记为「未验证（待专用服务器部署就绪后补验）」并持续在此挂账。
+- **工作树状态**：`stage1-p1-close` 合入后拆除，仅保留主工作区 `D:\make\write\work\CrossERP`。没有碰 `~/.crosserp`。
 
 ## 7. 自主决策记录摘要
 
@@ -164,6 +164,9 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 53. D3（2026-11-14 15:37）：FIX-1～5 全部合入 main 之后才开 P2。FIX-6 是 P1 关闭的必要条件。
 54. D5（2026-11-14 15:37）：P2 的 12 条设计缺口先补进 08 和 `08/openapi-draft.yaml`（DOC-P2），补完再开 P2；不从页面假数据推字段。
 55. DOC-P2 为补齐盘点创建、录入、列表、详情，把 P2 接口数从 111 改为 115。按推荐先合入 `709df68`，待 maken 追认。隔离库全量 pytest 709 passed / 7 skipped。
+56. Stage 1（2026-11-27）：P4 `PUT /agent/mode` 上线前，“AI 关”以真人 `ActorType.HUMAN` 走通及 `ActionDispatcher(ai_enabled=False/ai_mode="off")` 拦截非只读 Agent 动作（`AI_MODE_OFF`）作为口径验证。
+57. Stage 1（2026-11-27）：三路径测试按 `ingest_project._ACTION_DEFINITIONS` 校验 4 个已登记投射动作，其余 27 个 P1 写动作验证双路径一致性并在 `TWO_PATH_ONLY_REASONS` 登记原因。
+58. Stage 1（2026-11-27）：所有 Windows 隔离 `pytest` 命令强制显式追加 `--basetemp` 隔离目录，避免系统共享 `%TEMP%\pytest-of-cimi\pytest-current` 引发 `[WinError 5]` 权限锁。
 
 ## 8. 更新规则
 
