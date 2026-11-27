@@ -1,5 +1,7 @@
 # P1 包级独立验收（FIX-6）
 
+> **执行编排覆盖声明（2026-11-27 生效）：** 本任务纳入 [MASTER_PLAN.md](../../MASTER_PLAN.md) `Stage 1 (P1-CLOSE)` 执行；调度方式改用内置 Subagent，迁移往返测试实际路径为 `tests/integration/test_migrations.py`；按 maken 2026-11-27 拍板（路径 B：专用服务器部署 MySQL），未配置专用服务器连接串前先凭隔离 SQLite 矩阵 + 三路径 + SQLite 迁移往返放行推进下一阶段，MySQL 8.4 项如实记「未验证（待专用服务器就绪后补验）」并挂账于 [PROJECT_MEMORY.md](../../../PROJECT_MEMORY.md)。
+
 - 状态：待开工。依据：`P1-acceptance.md`（38c2aab 只读验收基线），规则见 `docs/tasks/rules.md`。
 
 ## 目标

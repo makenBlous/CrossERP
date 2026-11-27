@@ -1,5 +1,7 @@
 # 后端开发共用规则（所有功能任务必须遵守）
 
+> **执行编排覆盖声明（2026-11-27 生效）：** 本文 §1～§6 的契约、安全边界、唯一共用函数、禁止防御性编程与测试库隔离红线继续严格有效；涉及**执行器调度（内置 Subagent 替代 grok CLI）、运行账本路径（`%TEMP%\cx-pw\sdd\<stage>\`）、工作树子包微批次合入及 D4 专用服务器 MySQL 挂账规则**，一律以已批准的 [SUBAGENT_SPEC.md](SUBAGENT_SPEC.md) 与 [MASTER_PLAN.md](MASTER_PLAN.md) 为准。
+
 > 本文件合并了仓库外原有的 `COMMON.md`、`NODEF.md`、`DBISO.md`、`P1-COMMON.md`、`P1-ING-COMMON.md`、`P1-FIN-COMMON.md` 以及监督方历次追加的硬性规则（截至 2026-11-12）。之后新任务卡只引用本文件，不再引用仓库外的规则文件。
 > 规则优先级见 [README](README.md) 的"规则优先级"一节。
 

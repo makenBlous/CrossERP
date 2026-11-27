@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-11-15（Asia/Shanghai） / 后端收尾 / 见本提交（FIX-4 已合回）。P1 仍不通过，待 FIX-6。
+> **最后更新：** 2026-11-27（Asia/Shanghai） / 主控规划 / 见本提交（`SUBAGENT_SPEC.md` 与 `MASTER_PLAN.md` 已批准落库，紧接执行 `Stage 1 (P1-CLOSE)`）。
 
 ## 1. 项目定位
 
@@ -72,6 +72,14 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 - P0 收尾不要卡住已开发完的 P1：导入和财务在独立整合工作树并行准备，P0 放行后快进合入（t182u）。
 - 建立本文并直接写入 main，供切换 agent 后同步，且由 agent 自动更新（t183u/t184u）。
 
+### 4.4 2026-11-27（全周期 Subagent 编排规范与实施路线拍板）
+
+- **批准全周期调度规范与主计划**：批准 [SUBAGENT_SPEC.md](tasks/SUBAGENT_SPEC.md) 与 [MASTER_PLAN.md](tasks/MASTER_PLAN.md)，采用**方案 C（混合双模内置 Subagent 编排 + 子包微批次 `--no-ff` 合入）**，覆盖原外部 `grok CLI` 调度及单块开树约定，并在 `rules.md`、`acceptance.md`、`FIX-6-acceptance.md` 同步添加覆盖声明。
+- **前后端按期随动闭环**：在 `FIX-6` 后紧接执行 `FE-P0P1` 切通首批 61 页（覆盖已实现的 155 个 `/api/v1` 接口）；此后 `P2` → `P3` → `P4` → `P5` 每完成一期后端即随动完成当期前端切换与 `mock/real` 双跑验收（累计推进：61 → 109 → 152 → 198 → 237 页）。
+- **数据库验证门控（`D4` 定案：路径 B，专用服务器部署 MySQL 8.4）**：日常单块开发仅跑隔离 SQLite；期终收尾探测专用服务器连接串（`CROSSERP_MYSQL_TEST_URL` 或 `test-url.txt`），未就绪前允许凭隔离 SQLite `21 角色×AI` 矩阵、三路径一致性与 `tests/integration/test_migrations.py` 迁移往返放行推进下一阶段，验收报告如实记「MySQL 8.4：未验证（待专用服务器就绪后补验）」并在此挂账。
+- **追认 `DOC-P2` 接口规模**：正式追认盘点新增 4 个接口，P2 定为 **115 个接口**（全仓 OpenAPI 共 535 操作）。
+- **阶段关键工程边界**：P3-02 推演转草稿对所有具推演权限角色开放（逐条重新过权限与审批）；P4-01 前单设抛弃型探针 `P4-00-SPIKE`；P4 自动化验收采用本地确定性 Fake OpenAI SSE 桩，P5-03 交付可插拔 `ApprovalChannel` 与确定性沙盒回调桩；前端不运行 `pnpm install`，由 Python 脚本 `scripts/export_openapi_ts.py` 生成契约类型。
+
 ## 5. 开发规则摘要
 
 细节只维护在 [rules.md](tasks/rules.md)，此处是方便同步的摘要。
@@ -90,46 +98,12 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 
 ## 6. 当前状态
 
-核实时间：2026-11-14 15:59（Asia/Shanghai）。命令：`git log --first-parent main`、`git worktree list`。
+核实时间：2026-11-27（Asia/Shanghai）。命令：`git log -n 10 --oneline`、`git worktree list`、`check_api_contract.py`。
 
-- **main 头：** `38c2aab`（`38c2aabb62b73f6e9a3a8ec1304c44d8f1332c12`，2026-11-14 14:17）。`git rev-parse origin/main` 与 main 相同，38c2aab **已推送**到 origin/main（不是本提交推送的；本提交不推送）。此前任务状态提交是 `1de1910`。数据范围合回是 `86ac2ec`，记忆是 `02b983f`。`data.db` 未读、未重建、未改名。
-- **P0–P1 状态由 2026-11-14 独立验收复核，P1 未关闭。** 代码在 main 上不等于验收通过。
-- **P0-02 数据范围已合回 `86ac2ec`。** 功能提交 `f043f2f`，合入当时 main 的合并提交 `8ea3142`，期间令牌修复 `01229df`。隔离库 `sqlite:///C:/Users/cimi/AppData/Local/Temp/cx-pw/backend/db/sec-scope2-handoff.db`：`ruff format --check` 0、`ruff check` 0、`mypy` 0（246 个源文件）、`pytest -q` 667 passed / 7 skipped / 0 failed、`check_doc_links.py` 0、`check_grants_cover_all_tables.py` 0（74 张表）。SQLite 迁移往返通过，单一 head 是 `0028_role_template_scopes`。未跑：MySQL 3306 未监听，未启动，未跑 `-m db` 和 MySQL 迁移往返；未单独跑 API 合同脚本和密钥扫描。
-- **P1-02 导入已合回 `498058c`。** 导入树已拆。
-- **P1-03 的 24 个已有财务接口已合回。** 原始行 `618be84`，费用确认 `3891276`，财务导入 `4db5c7b`。隔离库全量 `pytest -q`：执行代理自述 709 passed、7 skipped、退出码 0、用时 1976 秒，**未核实**。MySQL 未验证：2026-11-14 15:59 查看 3306 与 3418 均未监听，按 D4 未启动，未跑 `-m db`。P1 包级验收未完成。`data.db` 未动。
-
-### 各批进度
-
-- **P0：已放行（2026-11-12 15:32，`p0tail-ok`）。** 新建类撤销空操作已于 `a83896e` 合入。`data.db` 仍是 15:25 按 `271b26b` 重建的那份。财务和导入合回都不重建。
-- **P0-02 数据范围挂角色（sec-scope2）：** 已合回 `86ac2ec`。第二次重建 `data.db` 的旧授权仍在，但本次明确不重建。
-- **P1-01 商品目录：** 均已合入 main。
-- **P1-02 导入：** 已合回 `498058c`。见上面的验证结果。
-- **P1-03 财务：** 24 个已有接口已合回。第 5.10 节来源为「推断」的应收应付、核销、资金流水仍属 P3。2026-11-14 独立只读验收：P1 不通过，待 FIX-1～6，未关闭。
-- **P2：** 设计缺口已合回 `709df68`。接口数按盘点 4 个新接口改为 115，待 maken 追认。单功能仍未开工，须等 FIX-1～5 合入。
-- **P3–P5：** 未开工，功能拆分待定。
-
-### 已建立的工作树（2026-11-14 15:59）
-
-| 工作树 | 基于 | 说明 |
-|---|---|---|
-| 主工作区 `D:/make/write/work/CrossERP` | `fbc701f` | FIX-1～5 与 DOC-P2 已合回。`fix-4` 本记忆提交后拆除。FIX-6 待 D4 |
-
-`sec-scope2` 与财务树此前已拆。`D:\make\write\work\CrossERP-wt` 目录仍在，2026-11-14 15:59 列表为空；是否还有未登记残留，未逐项再核实。没有碰 `~/.crosserp`。
-
-合回仍是一次一块：审查或修复通过 → 把最新 main 合进该树并跑全量 → `--no-ff` 合回 main → 更新记忆 → 拆树。
-
-### 未解决问题
-
-- 合并前检查在「把 main 合进功能树」的合并提交上会把 main 新文件当成新增，可能误报 G2。由 FIX-1 处理；修复前历史命中不能按误报批量豁免。
-- `ActionDispatcher` 审计 diff 的 `.get` 默认值（决策 46）由 FIX-5 处理，必须在 FIX-4 和 P2 之前合回。
-- `check_merge_guard.py` 已合入 `00d3f8b`。之后每块合回前先跑该脚本，再按 acceptance.md 做独立验收。
-- 四个合并任务（merge-p0-tail、merge-p1-ing、merge-p1-fin、sec-scope2）已合入 main。2026-11-14 15:59 查看 `%TEMP%\cx-pw\backend\`，没有 `_archive/` 子目录。仓库外旧卡是否已逐份归档：未核实。本轮不移动仓库外旧卡。仓库内 `docs/tasks/_archive/` 仍在，被索引引用，不移走。
-- `check_merge_guard.py --base 271b26b --head f043f2f` 退出码 1，无 G1。误报：D2 `cf0cb72a3f1c`、`d70c28500bf6` 是「该层没有范围贡献」的 `return None`，调用方在两边都空时抛错；D3 `0b29b9ca4b84`、`85e90024c91e`、`8c021204c173` 是类型不对就抛错，不是兼容回退。修复提交 `01229df` 对 `8ea3142` 退出码 0。
-
-### 待 maken 决定
-
-- MySQL 3418 何时启动（D4）待 maken 决定。在此之前不启动 MySQL，验收里 MySQL 一项写「未验证」。文档和历史事项里的预览/浮动窗等是否推送，仍由 maken 决定。此后推送仍须另行授权；38c2aab 已在 origin/main，不把本提交写成新的推送。
-- 08 第 12.2 节仍待拍板的项（会计口径最终核实、实际平台账号与权限、月度 LLM 预算、DeerFlow 版本锁定、孪生同步频率、实体目录源头、推演转草稿权限、中风险清单复核、后期 IM 渠道等）；确认前继续用演示默认值或保持待定，不在开发中替补。
+- **main 基线：** `720017b`（紧接本次规范与计划落库提交）。`FIX-0～FIX-5`（含 `fbc701f` 高风险批准业务生效）与 `DOC-P2`（`709df68`）已全部合入 `main`。已注册 `/api/v1` 操作 **155 个（29.0%，契约脚本 0 误差通过）**、业务表 **74 张**、Alembic 迁移 **45 个**、测试函数 **717 个**；前端仍为 100% mock 原型（`http.ts` 未建）。
+- **当前待执行队列**：按 [MASTER_PLAN.md](tasks/MASTER_PLAN.md) 紧接启动 **`Stage 1 (P1-CLOSE / FIX-6)`**，随后按 11 阶段路线推进 `FE-P0P1` 与 `P2–P5`。
+- **MySQL 8.4 挂账项**：本机无 Docker 与 `mysqld.exe`；按 2026-11-27 拍板（路径 B），待专用服务器部署 MySQL 8.4 并提供测试连接串后统一补验迁移往返与 `-m db`。
+- **工作树状态**：当前仅主工作区 `D:\make\write\work\CrossERP`，无残留任务工作树。没有碰 `~/.crosserp`。
 
 ## 7. 自主决策记录摘要
 

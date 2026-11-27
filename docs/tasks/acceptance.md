@@ -1,5 +1,7 @@
 # 合并前验收流程：自动检查 + 独立验收 agent
 
+> **执行编排覆盖声明（2026-11-27 生效）：** 本文 §2 自动检查与 §3.1/§3.3 六段式独立只读验收标准继续严格有效；§3.2 启动方式（改用内置只读 `research` Subagent 替代外部 `start_task_grok.ps1`）与报告落盘路径（`%TEMP%\cx-pw\sdd\<stage>\task-<N>-accept.md`）以 [SUBAGENT_SPEC.md](SUBAGENT_SPEC.md) 为准。
+
 > 目的：拦住"知道规则但为了让测试通过而放松"的改动（删改安全断言、静默放行、兜底写法），并横向对比各模块是否一致使用共用函数。
 > 适用：每个功能块合入 main 之前；合并任务（merge-*）在 `git merge` 之前执行。
 
