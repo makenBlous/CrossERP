@@ -1059,6 +1059,12 @@ def test_sales_ship_idempotency_isolation_conflict_revoke_and_fresh_session(
         order_b = _seed_order(
             api_engine, store_id=store_id, warehouse_id=wh_id, lines=[("SKU-IDEM", 3)]
         )
+        order_batch_1 = _seed_order(
+            api_engine, store_id=store_id, warehouse_id=wh_id, lines=[("SKU-IDEM", 2)]
+        )
+        order_batch_2 = _seed_order(
+            api_engine, store_id=store_id, warehouse_id=wh_id, lines=[("SKU-IDEM", 1)]
+        )
 
         admin, _ = _create_user_principal(api_engine, role=Role.ADMIN.value)
         user_a, _ = _create_user_principal(
@@ -1137,7 +1143,54 @@ def test_sales_ship_idempotency_isolation_conflict_revoke_and_fresh_session(
             assert other.json()["id"] == str(order_b)
             assert other.json()["id"] != first.json()["id"]
 
-            # 4. 撤权后同键回放 -> 404
+            # 4. 保留权限点但收回数据范围 -> 相同键回放拒绝 403 DATA_SCOPE_DENIED
+            with Session(api_engine) as session, session.begin():
+                for sg in session.scalars(
+                    select(UserStoreGrant).where(UserStoreGrant.user_id == user_a.user_id)
+                ):
+                    session.delete(sg)
+            _switch_principal(client, monkeypatch, user_a)
+            revoked_store = client.post(
+                f"/api/v1/sales/orders/{order_a}/ship",
+                headers={"Idempotency-Key": "ship-idem-1"},
+                json=body_a,
+            )
+            assert revoked_store.status_code == 403
+            assert revoked_store.json()["code"] == ErrorCode.DATA_SCOPE_DENIED
+            assert revoked_store.json()["details"]["orderId"] == str(order_a)
+
+            # 恢复店铺范围、收回仓库范围 -> 相同 Idempotency-Key 回放仍拒绝 403 DATA_SCOPE_DENIED
+            _grant_store_and_warehouse(
+                api_engine,
+                user_id=user_a.user_id,
+                store_ids=[store_id],
+                warehouse_ids=[],
+                granter_id=admin.user_id,
+            )
+            with Session(api_engine) as session, session.begin():
+                for wg in session.scalars(
+                    select(UserWarehouseGrant).where(UserWarehouseGrant.user_id == user_a.user_id)
+                ):
+                    session.delete(wg)
+            revoked_wh = client.post(
+                f"/api/v1/sales/orders/{order_a}/ship",
+                headers={"Idempotency-Key": "ship-idem-1"},
+                json=body_a,
+            )
+            assert revoked_wh.status_code == 403
+            assert revoked_wh.json()["code"] == ErrorCode.DATA_SCOPE_DENIED
+            assert revoked_wh.json()["details"]["orderId"] == str(order_a)
+
+            # 恢复仓库范围后继续测试撤权回放 404
+            _grant_store_and_warehouse(
+                api_engine,
+                user_id=user_a.user_id,
+                store_ids=[],
+                warehouse_ids=[wh_id],
+                granter_id=admin.user_id,
+            )
+
+            # 5. 撤销操作权限点后同键回放 -> 404
             with Session(api_engine) as session, session.begin():
                 session.add(
                     IamPermissionOverride(
@@ -1157,12 +1210,7 @@ def test_sales_ship_idempotency_isolation_conflict_revoke_and_fresh_session(
             )
             assert revoked.status_code == 404
 
-            # AI 提交审批时的 AuditLog (actor_type / on_behalf_of / request_id)
-            _switch_principal(client, monkeypatch, agent_a)
-            order_c = _seed_order(
-                api_engine, store_id=store_id, warehouse_id=wh_id, lines=[("SKU-IDEM", 1)]
-            )
-            ai_req_id = f"req-ai-ship-{uuid4().hex[:8]}"
+            # 6. 恢复权限后测试批量接口同键同体回放、同键不同体 409 与范围撤权回放 403
             with Session(api_engine) as session, session.begin():
                 overrides = list(
                     session.scalars(
@@ -1174,6 +1222,78 @@ def test_sales_ship_idempotency_isolation_conflict_revoke_and_fresh_session(
                 )
                 for ov in overrides:
                     session.delete(ov)
+
+            batch_body = {
+                "orders": [
+                    {"id": str(order_batch_1), "expectedVersion": 1},
+                    {"id": str(order_batch_2), "expectedVersion": 1},
+                ],
+                "occurredAt": "2026-11-24T12:00:00Z",
+            }
+            batch_first = client.post(
+                "/api/v1/sales/orders/ship",
+                headers={"Idempotency-Key": "ship-batch-idem-1", "X-Request-ID": "req-ship-batch"},
+                json=batch_body,
+            )
+            assert batch_first.status_code == 200, batch_first.text
+            assert batch_first.json()["status"] == "shipped"
+            assert batch_first.json()["shippedOrderIds"] == [
+                str(order_batch_1),
+                str(order_batch_2),
+            ]
+            batch_replay = client.post(
+                "/api/v1/sales/orders/ship",
+                headers={"Idempotency-Key": "ship-batch-idem-1"},
+                json=batch_body,
+            )
+            assert batch_replay.status_code == 200
+            assert batch_replay.json() == batch_first.json()
+
+            batch_mismatch = client.post(
+                "/api/v1/sales/orders/ship",
+                headers={"Idempotency-Key": "ship-batch-idem-1"},
+                json={
+                    "orders": [
+                        {"id": str(order_batch_1), "expectedVersion": 1},
+                        {"id": str(order_batch_2), "expectedVersion": 1},
+                    ],
+                    "occurredAt": "2026-11-24T13:00:00Z",
+                },
+            )
+            assert batch_mismatch.status_code == 409
+            assert batch_mismatch.json()["code"] in {
+                ErrorCode.IDEMPOTENCY_CONFLICT,
+                ErrorCode.IDEMPOTENCY_REPLAY_MISMATCH,
+            }
+
+            with Session(api_engine) as session, session.begin():
+                for wg in session.scalars(
+                    select(UserWarehouseGrant).where(UserWarehouseGrant.user_id == user_a.user_id)
+                ):
+                    session.delete(wg)
+            batch_revoked_scope = client.post(
+                "/api/v1/sales/orders/ship",
+                headers={"Idempotency-Key": "ship-batch-idem-1"},
+                json=batch_body,
+            )
+            assert batch_revoked_scope.status_code == 403
+            assert batch_revoked_scope.json()["code"] == ErrorCode.DATA_SCOPE_DENIED
+            assert batch_revoked_scope.json()["details"]["orderId"] == str(order_batch_1)
+
+            _grant_store_and_warehouse(
+                api_engine,
+                user_id=user_a.user_id,
+                store_ids=[],
+                warehouse_ids=[wh_id],
+                granter_id=admin.user_id,
+            )
+
+            # AI 提交审批时的 AuditLog (actor_type / on_behalf_of / request_id)
+            _switch_principal(client, monkeypatch, agent_a)
+            order_c = _seed_order(
+                api_engine, store_id=store_id, warehouse_id=wh_id, lines=[("SKU-IDEM", 1)]
+            )
+            ai_req_id = f"req-ai-ship-{uuid4().hex[:8]}"
             ai_resp = client.post(
                 f"/api/v1/sales/orders/{order_c}/ship",
                 headers={"Idempotency-Key": "ship-idem-ai", "X-Request-ID": ai_req_id},
@@ -1183,7 +1303,7 @@ def test_sales_ship_idempotency_isolation_conflict_revoke_and_fresh_session(
             assert ai_resp.json()["applied"] is False
             assert ai_resp.json()["status"] == "awaiting_initiator"
 
-        # 5. 全新 Session 校验 AuditLog 与 StockMovement
+        # 7. 全新 Session 校验 AuditLog 与 StockMovement
         with Session(api_engine) as fresh:
             human_audit = fresh.get(AuditLog, UUID(first.json()["auditLogId"]))
             assert human_audit is not None
@@ -1210,6 +1330,6 @@ def test_sales_ship_idempotency_isolation_conflict_revoke_and_fresh_session(
             )
             assert mv_a is not None
             assert mv_a.qty_delta == -2
-            assert _balance_snapshot(api_engine, wh_id, "SKU-IDEM") == (15, 150_000)
+            assert _balance_snapshot(api_engine, wh_id, "SKU-IDEM") == (12, 120_000)
     finally:
         api_engine.dispose()

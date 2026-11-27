@@ -174,15 +174,15 @@ def _current_entity_version(session: Session, order_id: UUID) -> int:
     return 0 if value is None else int(value)
 
 
-def _validate_order_for_ship(
+def _validate_order_access(
     session: Session,
     order_id: UUID,
-    expected_version: int,
     s_scope: StoreScope,
     w_scope: WarehouseScope,
     *,
     lock_row: bool,
-) -> tuple[SalesOrder, list[SalesOrderLine]]:
+) -> SalesOrder:
+    """校验订单存在性与店铺/仓库双维访问范围(不含业务状态与版本)."""
     stmt = select(SalesOrder).where(SalesOrder.id == order_id)
     if lock_row and session.bind is not None and session.bind.dialect.name != "sqlite":
         stmt = stmt.with_for_update()
@@ -204,12 +204,7 @@ def _validate_order_for_ship(
                 details={"orderId": order_id_text},
                 status_code=403,
             )
-        raise APIError(
-            ErrorCode.VALIDATION_FAILED,
-            "销售订单缺少履约仓库",
-            details={"rule": "WAREHOUSE_REQUIRED", "orderId": order_id_text},
-            status_code=422,
-        )
+        return order
 
     if not store_contains(s_scope, order.store_id) or not warehouse_contains(
         w_scope, order.warehouse_id
@@ -219,6 +214,27 @@ def _validate_order_for_ship(
             "超出数据范围",
             details={"orderId": order_id_text},
             status_code=403,
+        )
+    return order
+
+
+def _validate_order_for_ship(
+    session: Session,
+    order_id: UUID,
+    expected_version: int,
+    s_scope: StoreScope,
+    w_scope: WarehouseScope,
+    *,
+    lock_row: bool,
+) -> tuple[SalesOrder, list[SalesOrderLine]]:
+    order = _validate_order_access(session, order_id, s_scope, w_scope, lock_row=lock_row)
+    order_id_text = str(order.id)
+    if order.warehouse_id is None:
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED,
+            "销售订单缺少履约仓库",
+            details={"rule": "WAREHOUSE_REQUIRED", "orderId": order_id_text},
+            status_code=422,
         )
 
     warehouse = session.get(Warehouse, order.warehouse_id)
@@ -495,6 +511,8 @@ def ship_sales_order(
     permission_service.require(principal, "delivery_note:submit")
     s_scope, w_scope = sales_scopes(principal, permission_service, "SalesOrder")
     order_id = _parse_order_uuid(raw_order_id)
+    _validate_order_access(session, order_id, s_scope, w_scope, lock_row=False)
+
     occurred_utc = payload.occurred_at.astimezone(UTC)
     payload_data = {
         "orderId": str(order_id),
@@ -577,6 +595,9 @@ def ship_sales_orders(
                 status_code=422,
             )
         seen_ids.add(item.id)
+
+    for item in payload.orders:
+        _validate_order_access(session, item.id, s_scope, w_scope, lock_row=False)
 
     occurred_utc = payload.occurred_at.astimezone(UTC)
     payload_data = {
