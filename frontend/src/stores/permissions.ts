@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { isRealModule } from '@/api/http'
 import { setRealPermissionSnapshot } from '@/api/mock-client'
 import type { EffectivePermission, PermissionSubject, TemporaryGrant, UserPermissionOverride } from '@/types/foundation'
 import { computeEffectivePermissions, narrowAiPermissions } from '@/utils/permission-engine'
@@ -31,8 +32,18 @@ export const usePermissionStore = defineStore('permissions', {
         temporaryGrants: state.temporaryGrants,
       })
 
-      if (state.realPermissions === null)
+      if (state.realPermissions === null) {
+        if (isRealModule('auth')) {
+          return base.map(item => ({
+            ...item,
+            allowed: false,
+            sources: [],
+            deniedBy: ['服务端权限未就绪'],
+          }))
+        }
+
         return base
+      }
 
       const allowedSet = new Set(state.realPermissions)
 

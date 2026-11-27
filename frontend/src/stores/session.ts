@@ -144,11 +144,15 @@ export const useSessionStore = defineStore('session', {
     displayName: state => (state.realDisplayName.length > 0 ? state.realDisplayName : demoIdentities[state.role].name),
   },
   actions: {
-    applyMePayload(me: MePayload) {
+    registerAuthUnauthorizedHandler() {
       attachUnauthorizedHandler(() => {
+        abortAllPendingRequests()
         this.clearRealSessionState()
         replaceWithLoginPage()
       })
+    },
+    applyMePayload(me: MePayload) {
+      this.registerAuthUnauthorizedHandler()
 
       const validRoles = Array.isArray(me.roles)
         ? me.roles.filter((item): item is Role => roles.includes(item as Role))
@@ -188,11 +192,9 @@ export const useSessionStore = defineStore('session', {
         return
       }
 
-      attachUnauthorizedHandler(() => {
-        this.clearRealSessionState()
-        replaceWithLoginPage()
-      })
+      this.registerAuthUnauthorizedHandler()
       abortAllPendingRequests()
+      this.clearRealSessionState()
 
       const me = await httpRequest<MePayload>('POST', '/api/v1/auth/login', {
         body: {
@@ -211,10 +213,7 @@ export const useSessionStore = defineStore('session', {
         return this.isLoggedIn
       }
 
-      attachUnauthorizedHandler(() => {
-        this.clearRealSessionState()
-        replaceWithLoginPage()
-      })
+      this.registerAuthUnauthorizedHandler()
 
       try {
         const me = await httpRequest<MePayload>('GET', '/api/v1/auth/me', {
@@ -243,16 +242,11 @@ export const useSessionStore = defineStore('session', {
       writeStorage(NAME_KEY, this.loginName)
       writeStorage(ROLE_KEY, this.role)
     },
-    setRole(role: Role) {
+    setRole(role: Role): Promise<void> | void {
+      if (isRealModule('auth'))
+        return this.logout()
+
       abortAllPendingRequests()
-
-      if (isRealModule('auth')) {
-        usePermissionStore().resetRealSession()
-        this.role = role
-
-        return
-      }
-
       this.role = role
       writeStorage(ROLE_KEY, role)
     },
@@ -277,6 +271,8 @@ export const useSessionStore = defineStore('session', {
 /** 注册全局 401 未授权处理器，供路由守卫在首次请求前挂载。 */
 export function ensureUnauthorizedHandler() {
   attachUnauthorizedHandler(() => {
+    abortAllPendingRequests()
+
     const store = useSessionStore()
 
     store.clearRealSessionState()
