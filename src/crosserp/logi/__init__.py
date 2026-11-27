@@ -1,0 +1,43 @@
+"""物流与头程领域包。"""
+
+from crosserp.logi.carriers import (
+    CARRIER_STATUSES,
+    RATE_CARD_CHARGE_BASES,
+    CarrierCreateInput,
+    CarrierStatusInput,
+    CarrierStatusVersionItem,
+    CarrierUpdateInput,
+    RateBandInput,
+    RateCardCreateInput,
+    RateCardUpdateInput,
+    batch_status_carriers,
+    carrier_dict,
+    create_carrier,
+    create_rate_card,
+    list_carriers,
+    list_rate_cards,
+    rate_card_dict,
+    update_carrier,
+    update_rate_card,
+)
+
+__all__ = [
+    "CARRIER_STATUSES",
+    "RATE_CARD_CHARGE_BASES",
+    "CarrierCreateInput",
+    "CarrierStatusInput",
+    "CarrierStatusVersionItem",
+    "CarrierUpdateInput",
+    "RateBandInput",
+    "RateCardCreateInput",
+    "RateCardUpdateInput",
+    "batch_status_carriers",
+    "carrier_dict",
+    "create_carrier",
+    "create_rate_card",
+    "list_carriers",
+    "list_rate_cards",
+    "rate_card_dict",
+    "update_carrier",
+    "update_rate_card",
+]

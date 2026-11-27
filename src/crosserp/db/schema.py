@@ -878,6 +878,49 @@ class SalesReturnLine(Base):
     qty: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class Carrier(Base):
+    """物流承运商主数据。"""
+
+    __tablename__ = "carrier"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'inactive')", name="status"),
+        Index("ix_carrier_status", "status"),
+        Index("ix_carrier_name", "name"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class RateCard(Base):
+    """承运商运价卡主数据。"""
+
+    __tablename__ = "rate_card"
+    __table_args__ = (
+        CheckConstraint(
+            "charge_basis IN ('chargeable_weight', 'actual_weight', 'volume', 'qty')",
+            name="charge_basis",
+        ),
+        Index("ix_rate_card_carrier_zone", "carrier_id", "zone"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    carrier_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("carrier.id"), nullable=False)
+    charge_basis: Mapped[str] = mapped_column(String(32), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    zone: Mapped[str] = mapped_column(String(64), nullable=False)
+    bands_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
 class Settlement(Base):
     """一次结算或一次打款。"""
 

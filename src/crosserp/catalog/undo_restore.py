@@ -18,6 +18,7 @@ from crosserp.db.schema import (
     Approval,
     Brand,
     Bundle,
+    Carrier,
     Category,
     CleansingIssue,
     DedupCandidate,
@@ -29,6 +30,7 @@ from crosserp.db.schema import (
     Match,
     OrderException,
     OrderLine,
+    RateCard,
     ReconRun,
     SalesOrder,
     SalesOrderLine,
@@ -47,6 +49,7 @@ from crosserp.inv.warehouse import (
     WAREHOUSE_STATUSES,
     WRITABLE_WAREHOUSE_KINDS,
 )
+from crosserp.logi.carriers import CARRIER_STATUSES, RATE_CARD_CHARGE_BASES
 from crosserp.platform.approval_effect import bind_undo_restore
 from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.permissions import PermissionService
@@ -67,6 +70,8 @@ class CatalogUndoRestore:
             return frozenset({"status", "lines"})
         if entity_type == "SalesOrder":
             return frozenset({"status", "exists"})
+        if entity_type == "RateCard":
+            return frozenset({"chargeBasis", "currency", "zone", "bands"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -235,6 +240,16 @@ def _order_exception(row: OrderException, before: dict[str, Any]) -> None:
     if "resolutionNote" in before:
         note = before["resolutionNote"]
         row.resolution_note = None if note is None else str(note)
+
+
+def _carrier(row: Carrier, before: dict[str, Any]) -> None:
+    if "name" in before:
+        row.name = str(before["name"])
+    if "status" in before:
+        status = str(before["status"])
+        if status not in CARRIER_STATUSES:
+            raise APIError(ErrorCode.VALIDATION_FAILED, "承运商状态无效", status_code=422)
+        row.status = status
 
 
 def _snake(name: str) -> str:
@@ -414,6 +429,48 @@ def _reverse_warehouse_status(
     _touch(row, bump_version=True)
     session.flush()
     return dict(action_audit(before={"status": previous}, after={"status": row.status}))
+
+
+def _reverse_carrier_status(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    _principal: Principal,
+    _permission_service: PermissionService,
+) -> dict[str, Any]:
+    row = _load(session, Carrier, entity_id)
+    status = str(_require_key(payload, "status", "Carrier.status"))
+    if status not in CARRIER_STATUSES:
+        raise APIError(ErrorCode.VALIDATION_FAILED, "承运商状态无效", status_code=422)
+    previous = row.status
+    if previous == status:
+        raise APIError(ErrorCode.ILLEGAL_TRANSITION, "承运商已处于目标状态", status_code=409)
+    row.status = status
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(action_audit(before={"status": previous}, after={"status": row.status}))
+
+
+def _reverse_rate_card_delete_created(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    _principal: Principal,
+    _permission_service: PermissionService,
+) -> dict[str, Any]:
+    row = _load(session, RateCard, entity_id)
+    before = {
+        "id": str(row.id),
+        "carrierId": str(row.carrier_id),
+        "chargeBasis": row.charge_basis,
+        "currency": row.currency,
+        "zone": row.zone,
+        "bands": [dict(item) for item in row.bands_json],
+        "version": row.version,
+    }
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
 
 
 def _reverse_inventory_doc_cancel_draft(
@@ -631,14 +688,39 @@ def _sales_order_restore(session: Session, entity_id: str, before: dict[str, Any
     session.flush()
 
 
+def _rate_card_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退 RateCard.update 写入的计费基准、币种、区域、价格带与版本号。"""
+    row = session.get(RateCard, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+    if not any(key in before for key in ("chargeBasis", "currency", "zone", "bands")):
+        raise APIError(ErrorCode.VALIDATION_FAILED, EMPTY_BEFORE)
+    if "chargeBasis" in before:
+        charge_basis = str(before["chargeBasis"])
+        if charge_basis not in RATE_CARD_CHARGE_BASES:
+            raise APIError(ErrorCode.VALIDATION_FAILED, "计费基准无效", status_code=422)
+        row.charge_basis = charge_basis
+    if "currency" in before:
+        row.currency = str(before["currency"])
+    if "zone" in before:
+        row.zone = str(before["zone"])
+    if "bands" in before:
+        row.bands_json = [dict(item) for item in before["bands"]]
+        flag_modified(row, "bands_json")
+    _touch(row, bump_version=True)
+    session.flush()
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
     "StockCount": _stock_count_restore,
     "SalesOrder": _sales_order_restore,
+    "RateCard": _rate_card_restore,
 }
 _MODEL = {
     "Brand": Brand,
+    "Carrier": Carrier,
     "Category": Category,
     "Listing": Listing,
     "Sku": Sku,
@@ -656,6 +738,7 @@ _MODEL = {
 _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "Store": _store,
     "Warehouse": _warehouse,
+    "Carrier": _carrier,
     "InventoryDoc": _inventory_doc,
     "InventoryAlert": _inventory_alert,
     "OrderException": _order_exception,
@@ -672,6 +755,7 @@ _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
 _RESTORABLE = {
     "Store": frozenset({"name", "platform", "marketplace", "currency", "legalEntity"}),
     "Warehouse": frozenset({"name", "kind", "country", "owner", "status", "version"}),
+    "Carrier": frozenset({"name", "status", "version"}),
     "InventoryDoc": frozenset({"status"}),
     "InventoryAlert": frozenset({"status", "ackedBy", "ackedAt"}),
     "OrderException": frozenset({"status", "tags", "resolutionNote", "version"}),
@@ -694,6 +778,8 @@ _REVERSE = {
     "SkuMapping.delete": _reverse_mapping_delete,
     "IngestBatch.supersede": _reverse_ingest_supersede,
     "Warehouse.status": _reverse_warehouse_status,
+    "Carrier.status": _reverse_carrier_status,
+    "RateCard.delete_created": _reverse_rate_card_delete_created,
     "InventoryDoc.cancel_draft": _reverse_inventory_doc_cancel_draft,
     "StockCount.cancel_draft": _reverse_stock_count_cancel_draft,
     "SalesReturn.cancel": _reverse_sales_return_cancel,
