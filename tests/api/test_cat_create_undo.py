@@ -255,6 +255,11 @@ class _Permissions:
 
         return AllStores()
 
+    def warehouse_scope(self, _principal: Principal, _entity: str):
+        from crosserp.iam.scope import ALL_WAREHOUSES
+
+        return ALL_WAREHOUSES
+
 
 def test_undo_with_empty_before_and_no_reverse_does_not_succeed(tmp_path: Path) -> None:
     url = sqlite_file_url(tmp_path / "empty-undo.db")

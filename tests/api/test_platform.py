@@ -38,6 +38,11 @@ class _UnitPermissionService:
     def data_scope_filter(self, _principal, _entity):
         return {}
 
+    def warehouse_scope(self, _principal, _entity):
+        from crosserp.iam.scope import ALL_WAREHOUSES
+
+        return ALL_WAREHOUSES
+
     def current_permissions(self, principal):
         return principal.permissions
 

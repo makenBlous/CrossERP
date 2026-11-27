@@ -382,6 +382,11 @@ def test_agent_money_projection_creates_approval_without_business_entity(api_eng
         def store_scope(self, _principal, _entity):
             return AllStores()
 
+        def warehouse_scope(self, _principal, _entity):
+            from crosserp.iam.scope import ALL_WAREHOUSES
+
+            return ALL_WAREHOUSES
+
         def current_permissions(self, principal):
             return principal.permissions
 

@@ -39,6 +39,11 @@ class _UnitPermissionService:
     def data_scope_filter(self, _principal, _entity):
         return {}
 
+    def warehouse_scope(self, _principal, _entity):
+        from crosserp.iam.scope import ALL_WAREHOUSES
+
+        return ALL_WAREHOUSES
+
     def current_permissions(self, principal):
         return principal.permissions
 
@@ -117,6 +122,11 @@ def test_subagent_scope_is_nested_and_rechecks_represented_permissions(api_engin
         def data_scope_filter(self, _principal: Principal, _entity: str) -> dict[str, object]:
             return {}
 
+        def warehouse_scope(self, _principal: Principal, _entity: str) -> object:
+            from crosserp.iam.scope import ALL_WAREHOUSES
+
+            return ALL_WAREHOUSES
+
     service = MutablePermissions()
     session = Session(api_engine)
     represented = uuid4()
@@ -179,6 +189,11 @@ def test_stage_failure_stops_pipeline_without_success_artifacts() -> None:
 
             def data_scope_filter(self, *_args: object) -> dict[str, object]:
                 return {}
+
+            def warehouse_scope(self, *_args: object) -> object:
+                from crosserp.iam.scope import ALL_WAREHOUSES
+
+                return ALL_WAREHOUSES
 
         dispatcher = _dispatcher(session, Deny())
         dispatcher.hooks = {

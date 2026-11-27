@@ -34,6 +34,11 @@ class _PermissionService:
     def data_scope_filter(self, *_args: object, **_kwargs: object) -> dict[str, object]:
         return {}
 
+    def warehouse_scope(self, *_args: object, **_kwargs: object) -> object:
+        from crosserp.iam.scope import ALL_WAREHOUSES
+
+        return ALL_WAREHOUSES
+
     def current_permissions(self, principal: Principal) -> frozenset[str]:
         return principal.permissions
 

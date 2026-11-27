@@ -58,6 +58,11 @@ class _Permissions:
     def store_scope(self, _principal, _entity):
         return AllStores() if self.scope_allowed else frozenset()
 
+    def warehouse_scope(self, _principal, _entity):
+        from crosserp.iam.scope import ALL_WAREHOUSES
+
+        return ALL_WAREHOUSES if self.scope_allowed else frozenset()
+
 
 def _dispatcher(session, permissions):
     return make_action_dispatcher(session, permissions, undo_restore=CATALOG_UNDO_RESTORE)

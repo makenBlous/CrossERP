@@ -8,7 +8,7 @@ from typing import Any, Protocol, cast
 from fastapi import Request
 
 from crosserp.api.errors import APIError, ErrorCode
-from crosserp.iam.scope import LegalEntityScope, PeriodScope, StoreScope
+from crosserp.iam.scope import LegalEntityScope, PeriodScope, StoreScope, WarehouseScope
 from crosserp.iam.service import IAMService
 from crosserp.platform.principal import Principal
 
@@ -24,6 +24,8 @@ class PermissionService(Protocol):
     def data_scope_filter(self, principal: Principal, entity: str) -> Mapping[str, Any]: ...
 
     def store_scope(self, principal: Principal, entity: str) -> StoreScope: ...
+
+    def warehouse_scope(self, principal: Principal, entity: str) -> WarehouseScope: ...
 
     def period_scope(self, principal: Principal, entity: str) -> PeriodScope: ...
 
@@ -68,6 +70,11 @@ class DefaultPermissionService:
         if self.iam is None:
             raise RuntimeError("PermissionService 必须绑定 IAMService")
         return self.iam.store_scope(principal, entity)
+
+    def warehouse_scope(self, principal: Principal, entity: str) -> WarehouseScope:
+        if self.iam is None:
+            raise RuntimeError("PermissionService 必须绑定 IAMService")
+        return self.iam.warehouse_scope(principal, entity)
 
     def period_scope(self, principal: Principal, entity: str) -> PeriodScope:
         if self.iam is None:

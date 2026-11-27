@@ -30,6 +30,7 @@
 |---|---|---|
 | 权限判断 | `crosserp.platform.permissions.PermissionService`（`require`、`current_permissions`、`serialize`），请求内用 `get_permission_service(request)` 取 | 不按角色名、会话快照判断权限 |
 | 店铺数据范围 | `PermissionService.store_scope(principal, entity)` → `crosserp.iam.scope.StoreScope`（`AllStores` 或 `frozenset[UUID]`）；查询里用 `crosserp.iam.scope.apply_store_scope(statement, column, scope)` | 缺规则、格式错、未知范围类型一律报错，不放行；空集返回空结果。不得自写 `_store_ids`、`allowed_store_ids`，不得"没有 storeIds 就放行" |
+| 仓库数据范围 | `PermissionService.warehouse_scope(principal, entity)` → `crosserp.iam.scope.WarehouseScope`（`AllWarehouses` 或 `frozenset[UUID]`）；查询里用 `crosserp.iam.scope.apply_warehouse_scope(statement, column, scope)` | 与 `store_scope` 同级，未实现维度直接报错 `DATA_SCOPE_DENIED`（`details.rule="SCOPE_DIMENSION_UNIMPLEMENTED"`）；空集返回空结果，缺规则不退化为 `AllWarehouses` |
 | 其他数据范围 | `PermissionService.data_scope_filter(principal, entity)` | 期间、法人等新范围类型在 IAM 里扩展，不在业务模块里另写 |
 | 字段权限 | `PermissionService.serialize(...)`，成本字段按 `sku.cost:read` | 不在路由里手工删字段 |
 | 写动作执行 | `crosserp.platform.factory.make_action_dispatcher(session, permission_service)`，在请求自己的 `with session.begin()` 里构造并 `dispatch` | 不直接 `ActionDispatcher(...)`，不用全局共享执行器；业务写入全部放进 business_action，dispatch 之前不得改会话 |

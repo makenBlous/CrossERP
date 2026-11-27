@@ -53,6 +53,11 @@ class _Permissions:
 
         return AllStores()
 
+    def warehouse_scope(self, _principal: Principal, _entity: str) -> object:
+        from crosserp.iam.scope import ALL_WAREHOUSES
+
+        return ALL_WAREHOUSES
+
 
 def _engine():
     directory = TemporaryDirectory()

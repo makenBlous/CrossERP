@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -14,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from crosserp.db.schema import (
     AgentStoreScope,
+    AgentWarehouseScope,
     AppUser,
     IamDataScopeRule,
     IamFieldPolicy,
@@ -25,15 +27,20 @@ from crosserp.db.schema import (
     Store,
     UserRole,
     UserStoreGrant,
+    UserWarehouseGrant,
 )
 from crosserp.iam.scope import (
     LegalEntityScope,
     PeriodScope,
+    ScopeRule,
     StoreScope,
+    WarehouseScope,
     choose_entity_rules,
+    choose_warehouse_entity_rules,
     resolve_legal_entity_scope,
     resolve_period_scope,
     resolve_store_scope,
+    resolve_warehouse_scope,
     role_tokens_for_dimension,
 )
 
@@ -419,8 +426,12 @@ class IAMService:
                 session, effective_user_id, checked_at
             )
             universe_store_ids = frozenset(session.scalars(select(Store.id)))
-            apply_agent_narrowing, agent_store_ids = self._agent_store_ids(session, principal)
-        role_rules, global_rules = self._split_scope_rules(rules, entity)
+            apply_agent_narrowing, agent_store_ids = self._agent_scope_ids(
+                session, principal, AgentStoreScope.agent_id, AgentStoreScope.store_id
+            )
+        role_rules, global_rules = self._split_scope_rules(
+            rules, entity, chooser=choose_entity_rules
+        )
         return resolve_store_scope(
             role_tokens,
             role_rules=role_rules,
@@ -431,6 +442,44 @@ class IAMService:
             apply_agent_narrowing=apply_agent_narrowing,
             agent_store_ids=agent_store_ids,
             universe_store_ids=universe_store_ids,
+        )
+
+    def warehouse_scope(self, principal: Principal, entity: str) -> WarehouseScope:
+        """返回全部仓库或仓库 id 集合。未实现维度或格式不对时拒绝放行。"""
+        effective_user_id = principal.effective_user_id
+        if effective_user_id is None:
+            raise _api_error("AUTH_REQUIRED", "需要登录")
+        role_tokens = self._role_store_tokens(effective_user_id)
+        checked_at = datetime.now(UTC)
+        with Session(self.engine) as session:
+            role_ids = self._role_uuid_ids(session, self._active_role_slugs(effective_user_id))
+            rules = self._applicable_scope_rules(session, entity, role_ids)
+            assigned_warehouse_ids = frozenset(
+                session.scalars(
+                    select(UserWarehouseGrant.warehouse_id).where(
+                        UserWarehouseGrant.user_id == effective_user_id
+                    )
+                )
+            )
+            allow_tokens, deny_tokens = self._scope_exception_tokens(
+                session, effective_user_id, checked_at
+            )
+            apply_agent_narrowing, agent_warehouse_ids = self._agent_scope_ids(
+                session, principal, AgentWarehouseScope.agent_id, AgentWarehouseScope.warehouse_id
+            )
+        role_rules, global_rules = self._split_scope_rules(
+            rules, entity, chooser=choose_warehouse_entity_rules
+        )
+        return resolve_warehouse_scope(
+            role_tokens,
+            role_rules=role_rules,
+            global_rules=global_rules,
+            assigned_warehouse_ids=assigned_warehouse_ids,
+            allow_tokens=allow_tokens,
+            deny_tokens=deny_tokens,
+            apply_agent_narrowing=apply_agent_narrowing,
+            agent_warehouse_ids=agent_warehouse_ids,
+            universe_warehouse_ids=assigned_warehouse_ids | agent_warehouse_ids,
         )
 
     def _active_role_slugs(self, user_id: UUID) -> set[str]:
@@ -466,7 +515,11 @@ class IAMService:
         return list(session.scalars(statement))
 
     def _split_scope_rules(
-        self, rules: list[IamDataScopeRule], entity: str
+        self,
+        rules: list[IamDataScopeRule],
+        entity: str,
+        *,
+        chooser: Callable[[Sequence[tuple[str, str, Any]], str], list[ScopeRule]],
     ) -> tuple[list[tuple[str, Any]], list[tuple[str, Any]]]:
         grouped: dict[UUID, list[tuple[str, str, Any]]] = {}
         global_rows: list[tuple[str, str, Any]] = []
@@ -478,8 +531,8 @@ class IAMService:
             grouped.setdefault(row.role_id, []).append(item)
         role_rules: list[tuple[str, Any]] = []
         for rows in grouped.values():
-            role_rules.extend(choose_entity_rules(rows, entity))
-        return role_rules, choose_entity_rules(global_rows, entity)
+            role_rules.extend(chooser(rows, entity))
+        return role_rules, chooser(global_rows, entity)
 
     def _scope_exception_tokens(
         self, session: Session, user_id: UUID, checked_at: datetime
@@ -506,22 +559,18 @@ class IAMService:
                 target.add(item)
         return allow, deny
 
-    def _agent_store_ids(
-        self, session: Session, principal: Principal
+    def _agent_scope_ids(
+        self, session: Session, principal: Principal, agent_col: Any, id_col: Any
     ) -> tuple[bool, frozenset[UUID]]:
         if not principal.is_agent:
             return False, frozenset()
         agent_id = principal.agent_id
         if agent_id is None:
             raise _api_error("VALIDATION_FAILED", "智能体数据范围缺少 agent_id")
-        store_ids = frozenset(
-            session.scalars(
-                select(AgentStoreScope.store_id).where(AgentStoreScope.agent_id == agent_id)
-            )
-        )
-        if not store_ids:
+        scoped_ids = frozenset(session.scalars(select(id_col).where(agent_col == agent_id)))
+        if not scoped_ids:
             return False, frozenset()
-        return True, store_ids
+        return True, scoped_ids
 
     def period_scope(self, principal: Principal, entity: str) -> PeriodScope:
         """返回全部期间或 YYYY-MM 集合。格式不对时拒绝放行。"""
