@@ -40,6 +40,7 @@
 | 撤销 | medium 动作由 dispatcher 在同一事务写 `agent_undo`；动作可声明撤销函数，否则按 EntityVersion 回退；入口 `POST /agent/suggestions/{id}/undo` → `ActionDispatcher.undo` | 不支持的类型必须报错，不得静默成功；中风险动作缺实体 ID 必须报错 |
 | 文件 | 平台 FileObject（记录 SHA-256），文件目录只有一个定义 | 不新增可选 `output_dir` 之类第二条路径 |
 | 账务写出 | `ledger/write_service.py` 是唯一写出口，只生成草稿 | |
+| 库存台账记账 | `crosserp.inv.posting.post_stock_movement(...)` | 唯一库存余额与只追加流水写入口，按 07 A-5.1 移动加权计算并禁止负库存 |
 
 如果需要的能力共用函数里没有：先在进度文件写明原因和最小改动，在平台层扩展并补测试，**不得在业务模块里另起一套**，也不得在共享组件里按路径或实体开特例。
 
