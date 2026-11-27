@@ -1,6 +1,15 @@
 import { defineStore } from 'pinia'
-import type { Role } from '@/types/domain'
+import {
+  abortAllPendingRequests,
+  httpRequest,
+  isRealModule,
+  registerUnauthorizedHandler,
+  setCsrfTokenCache,
+} from '@/api/http'
 import { roleTemplates } from '@/config/permissions'
+import { FlowError } from '@/mocks/services/errors'
+import { usePermissionStore } from '@/stores/permissions'
+import type { Role } from '@/types/domain'
 
 const AUTH_KEY = 'crosserp-auth'
 const ROLE_KEY = 'crosserp-role'
@@ -8,6 +17,26 @@ const NAME_KEY = 'crosserp-name'
 
 const legacyRoles: Role[] = ['admin', 'operator', 'finance', 'viewer', 'auditor']
 const roles: Role[] = [...legacyRoles, ...roleTemplates.map(item => item.id as Role)]
+
+export interface MeDataScope {
+  entity: string
+  scopes: string[]
+  filters: Record<string, unknown>
+}
+
+export interface MePayload {
+  userId: string
+  displayName: string
+  roles: string[]
+  permissions: string[]
+  dataScopes: MeDataScope[]
+  fieldPolicies: unknown[]
+  aiMode: string
+  locale: string
+  timezone: string
+  baseCurrency: string
+  csrfToken?: string | null
+}
 
 /**
  * 每个演示角色对应一个独立的演示用户身份。
@@ -87,38 +116,172 @@ function replaceWithLoginPage() {
   window.location.replace(loginPageHref())
 }
 
+let unauthorizedHandlerRegistered = false
+
+function attachUnauthorizedHandler(onUnauthorized: () => void) {
+  if (unauthorizedHandlerRegistered)
+    return
+
+  unauthorizedHandlerRegistered = true
+  registerUnauthorizedHandler(onUnauthorized)
+}
+
 export const useSessionStore = defineStore('session', {
   state: () => ({
-    isLoggedIn: readStorage(AUTH_KEY) === '1',
+    isLoggedIn: isRealModule('auth') ? false : readStorage(AUTH_KEY) === '1',
     role: readRole(),
 
     // 登录框里输入的账号名，只用于展示；审批和审计使用角色对应的演示身份。
-    loginName: readStorage(NAME_KEY) || '',
+    loginName: isRealModule('auth') ? '' : (readStorage(NAME_KEY) || ''),
+    realUserId: null as string | null,
+    realDisplayName: '',
+    realRoles: [] as Role[],
+    dataScopes: [] as MeDataScope[],
+    hydrated: false,
   }),
   getters: {
-    userId: state => demoIdentities[state.role].id,
-    displayName: state => demoIdentities[state.role].name,
+    userId: state => (state.realUserId && state.realUserId.length > 0 ? state.realUserId : demoIdentities[state.role].id),
+    displayName: state => (state.realDisplayName.length > 0 ? state.realDisplayName : demoIdentities[state.role].name),
   },
   actions: {
+    applyMePayload(me: MePayload) {
+      attachUnauthorizedHandler(() => {
+        this.clearRealSessionState()
+        replaceWithLoginPage()
+      })
+
+      const validRoles = Array.isArray(me.roles)
+        ? me.roles.filter((item): item is Role => roles.includes(item as Role))
+        : []
+
+      this.isLoggedIn = true
+      this.realUserId = me.userId
+      this.realDisplayName = me.displayName
+      this.loginName = me.displayName
+      this.realRoles = validRoles
+      if (validRoles.length > 0)
+        this.role = validRoles[0]
+      this.dataScopes = Array.isArray(me.dataScopes) ? me.dataScopes : []
+      this.hydrated = true
+
+      setCsrfTokenCache(me.csrfToken ?? null)
+      usePermissionStore().setServerPermissions(Array.isArray(me.permissions) ? me.permissions : [])
+    },
+    clearRealSessionState() {
+      this.isLoggedIn = false
+      this.realUserId = null
+      this.realDisplayName = ''
+      this.loginName = ''
+      this.realRoles = []
+      this.dataScopes = []
+      this.hydrated = true
+
+      removeStorage(AUTH_KEY)
+      removeStorage(NAME_KEY)
+      setCsrfTokenCache(null)
+      usePermissionStore().resetRealSession()
+    },
+    async loginWithCredentials(username: string, password: string): Promise<void> {
+      if (!isRealModule('auth')) {
+        this.login(username)
+
+        return
+      }
+
+      attachUnauthorizedHandler(() => {
+        this.clearRealSessionState()
+        replaceWithLoginPage()
+      })
+      abortAllPendingRequests()
+
+      const me = await httpRequest<MePayload>('POST', '/api/v1/auth/login', {
+        body: {
+          username: username.trim(),
+          password,
+        },
+        skipAuthRedirect: true,
+      })
+
+      this.applyMePayload(me)
+    },
+    async hydrateMe(): Promise<boolean> {
+      if (!isRealModule('auth')) {
+        this.hydrated = true
+
+        return this.isLoggedIn
+      }
+
+      attachUnauthorizedHandler(() => {
+        this.clearRealSessionState()
+        replaceWithLoginPage()
+      })
+
+      try {
+        const me = await httpRequest<MePayload>('GET', '/api/v1/auth/me', {
+          skipAuthRedirect: true,
+        })
+
+        this.applyMePayload(me)
+
+        return true
+      }
+      catch (error: unknown) {
+        if (error instanceof FlowError && error.status === 401) {
+          this.clearRealSessionState()
+
+          return false
+        }
+
+        throw error
+      }
+    },
     login(name: string) {
       this.isLoggedIn = true
       this.loginName = name.trim()
+      this.hydrated = true
       writeStorage(AUTH_KEY, '1')
       writeStorage(NAME_KEY, this.loginName)
       writeStorage(ROLE_KEY, this.role)
     },
     setRole(role: Role) {
+      abortAllPendingRequests()
+
+      if (isRealModule('auth')) {
+        usePermissionStore().resetRealSession()
+        this.role = role
+
+        return
+      }
+
       this.role = role
       writeStorage(ROLE_KEY, role)
     },
-    logout() {
-      this.isLoggedIn = false
-      this.loginName = ''
-      removeStorage(AUTH_KEY)
-      removeStorage(NAME_KEY)
+    async logout(): Promise<void> {
+      abortAllPendingRequests()
+
+      if (isRealModule('auth') && this.isLoggedIn) {
+        try {
+          await httpRequest('POST', '/api/v1/auth/logout', { skipAuthRedirect: true })
+        }
+        catch {
+          // 会话已过期或网络异常时忽略登出接口错误，确保本地状态被彻底清理。
+        }
+      }
+
+      this.clearRealSessionState()
       replaceWithLoginPage()
     },
   },
 })
+
+/** 注册全局 401 未授权处理器，供路由守卫在首次请求前挂载。 */
+export function ensureUnauthorizedHandler() {
+  attachUnauthorizedHandler(() => {
+    const store = useSessionStore()
+
+    store.clearRealSessionState()
+    replaceWithLoginPage()
+  })
+}
 
 export const sessionRoles = roles
