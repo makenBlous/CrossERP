@@ -740,6 +740,96 @@ class OrderLine(Base):
     raw_row_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("raw_row.id"))
 
 
+class SalesOrder(Base):
+    """销售订单主表。来源为历史 order_line 回填或导入投射。"""
+
+    __tablename__ = "sales_order"
+    __table_args__ = (
+        UniqueConstraint("store_id", "order_no", name="uq_sales_order_store_order_no"),
+        Index("ix_sales_order_store_id", "store_id"),
+        Index("ix_sales_order_order_no", "order_no"),
+        Index("ix_sales_order_ordered_at", "ordered_at"),
+        Index("ix_sales_order_status", "status"),
+        Index("ix_sales_order_fulfillment", "fulfillment"),
+        Index("ix_sales_order_warehouse_id", "warehouse_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    store_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("store.id"), nullable=False)
+    order_no: Mapped[str] = mapped_column(String(128), nullable=False)
+    ordered_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    fulfillment: Mapped[str] = mapped_column(String(32), nullable=False, default="Merchant")
+    warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=True
+    )
+    tracking_no: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    shipped_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    refund_amount_minor: Mapped[Decimal] = mapped_column(
+        Money4(), nullable=False, default=Decimal("0.0000")
+    )
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    opportunity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    shipment_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    buyer_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    buyer_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class SalesOrderLine(Base):
+    """销售订单行。"""
+
+    __tablename__ = "sales_order_line"
+    __table_args__ = (
+        Index("ix_sales_order_line_order_id", "order_id"),
+        Index("ix_sales_order_line_internal_sku", "internal_sku"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("sales_order.id"), nullable=False
+    )
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    internal_sku: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    unit_price_amount: Mapped[Decimal | None] = mapped_column(Money4(), nullable=True)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+
+
+class OrderException(Base):
+    """异常订单记录. 不提供手工创建接口, 由投射或物流轨迹分类生成."""
+
+    __tablename__ = "order_exception"
+    __table_args__ = (
+        Index("ix_order_exception_order_id", "order_id"),
+        Index("ix_order_exception_store_id", "store_id"),
+        Index("ix_order_exception_warehouse_id", "warehouse_id"),
+        Index("ix_order_exception_kind", "kind"),
+        Index("ix_order_exception_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("sales_order.id"), nullable=False
+    )
+    store_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("store.id"), nullable=False)
+    warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=True
+    )
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
+    tags_json: Mapped[list[str]] = mapped_column(JSON(), nullable=False, default=list)
+    resolution_note: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
 class Settlement(Base):
     """一次结算或一次打款。"""
 

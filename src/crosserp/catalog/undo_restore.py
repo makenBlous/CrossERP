@@ -25,8 +25,11 @@ from crosserp.db.schema import (
     Issue,
     Listing,
     Match,
+    OrderException,
     OrderLine,
     ReconRun,
+    SalesOrder,
+    SalesOrderLine,
     Settlement,
     Sku,
     SkuMapping,
@@ -59,6 +62,8 @@ class CatalogUndoRestore:
     def restorable_fields(self, entity_type: str) -> frozenset[str]:
         if entity_type == "StockCount":
             return frozenset({"status", "lines"})
+        if entity_type == "SalesOrder":
+            return frozenset({"status", "exists"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -521,10 +526,45 @@ def _stock_count_restore(session: Session, entity_id: str, before: dict[str, Any
     session.flush()
 
 
+def _sales_order_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退 SalesOrder 投射状态或删除新建的投射订单草稿。"""
+    from decimal import Decimal
+
+    row = session.get(SalesOrder, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+    if "exists" in before and before["exists"] is False:
+        session.execute(delete(OrderException).where(OrderException.order_id == row.id))
+        session.execute(delete(SalesOrderLine).where(SalesOrderLine.order_id == row.id))
+        session.delete(row)
+        session.flush()
+        return
+    if "status" in before:
+        row.status = str(before["status"])
+    if "fulfillment" in before:
+        row.fulfillment = str(before["fulfillment"])
+    if "warehouseId" in before:
+        raw_wh = before["warehouseId"]
+        row.warehouse_id = None if raw_wh is None else UUID(str(raw_wh))
+    if "trackingNo" in before:
+        raw_tn = before["trackingNo"]
+        row.tracking_no = None if raw_tn is None else str(raw_tn)
+    if "shippedAt" in before:
+        raw_shipped = before["shippedAt"]
+        row.shipped_at = None if raw_shipped is None else datetime.fromisoformat(str(raw_shipped))
+    if "refund" in before and before["refund"] is not None:
+        refund_data = before["refund"]
+        row.refund_amount_minor = Decimal(int(refund_data["amountMinor"])).scaleb(-4)
+        row.currency = str(refund_data["currency"])
+    _touch(row, bump_version=True)
+    session.flush()
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
     "StockCount": _stock_count_restore,
+    "SalesOrder": _sales_order_restore,
 }
 _MODEL = {
     "Brand": Brand,

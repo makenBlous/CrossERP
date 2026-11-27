@@ -4,28 +4,36 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, ValidationError
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.catalog.cost import create_cost, require_sku_store
 from crosserp.catalog.sku import update_sku
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
+from crosserp.core.money import to_amount_minor
 from crosserp.db.schema import (
     CleansingIssue,
     EntityEvent,
     ImportBatch,
     IngestProjection,
     MappingRule,
+    OrderException,
     RawRow,
+    SalesOrder,
+    SalesOrderLine,
     Sku,
+    SkuMapping,
+    Warehouse,
 )
-from crosserp.iam.scope import AllStores
-from crosserp.ontology.catalog import load_catalog
+from crosserp.iam.scope import AllStores, store_contains, warehouse_contains
+from crosserp.inv.warehouse import TRANSIT_WAREHOUSE_ID
+from crosserp.ontology.catalog import OntologyCatalog, load_catalog
 from crosserp.platform.dispatcher import RiskTier, action_audit
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.principal import Principal
@@ -33,6 +41,12 @@ from crosserp.platform.principal import Principal
 _CATALOG = load_catalog()
 # Sku.create 会写入 store_id. 本体属性列表没有 storeId.
 _STORE_DIMENSION_ENTITIES = frozenset({"Sku"})
+_MONEY_ENTITIES = frozenset({"SkuCost", "Settlement", "Voucher", "OpeningBatch"})
+_SALES_ORDER_STATUSES = frozenset(
+    {"pending", "shipped", "cancelled", "partially_refunded", "closed"}
+)
+_KNOWN_FULFILLMENTS = frozenset({"FBA", "FBM", "Merchant"})
+_PROJECTION_EXCEPTION_KINDS = frozenset({"sku_unmapped", "qty_mismatch", "fulfillment_unknown"})
 
 
 class _StrictModel(BaseModel):
@@ -59,13 +73,13 @@ class MappingRuleBody(_StrictModel):
 class _RawProjectionPayload(BaseModel):
     model_config = ConfigDict(strict=True, extra="allow")
 
-    data: dict[str, Any] | None = None
+    data: dict[str, Any] | None = Field(default=None)
 
 
 class _SkuCreatePayload(_StrictModel):
     model_config = ConfigDict(strict=True, extra="allow")
 
-    id: str | None = None
+    id: str | None = Field(default=None)
     store_id: str = Field(alias="storeId", min_length=1)
     platform_sku: str = Field(alias="platformSku", min_length=1)
     internal_sku: str = Field(alias="internalSku", min_length=1)
@@ -93,11 +107,47 @@ class _SkuCostCreatePayload(BaseModel):
     source: Literal["purchase", "landed", "manual"]
 
 
+class _SalesOrderLinePayload(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    id: StrictStr | None = Field(default=None)
+    line_no: StrictInt | None = Field(default=None, alias="lineNo", ge=1)
+    internal_sku: StrictStr = Field(alias="internalSku", min_length=1, max_length=128)
+    title: StrictStr = Field(default="", max_length=255)
+    qty: StrictInt
+    unit_price: _UnitCostPayload | None = Field(default=None, alias="unitPrice")
+
+
+class _SalesOrderProjectionPayload(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    id: StrictStr = Field(min_length=1)
+    store_id: StrictStr = Field(alias="storeId", min_length=1)
+    order_no: StrictStr = Field(alias="orderNo", min_length=1, max_length=128)
+    ordered_at: StrictStr | None = Field(default=None, alias="orderedAt")
+    status: StrictStr = Field(default="pending")
+    fulfillment: StrictStr = Field(default="Merchant", min_length=1, max_length=32)
+    warehouse_id: StrictStr | None = Field(default=None, alias="warehouseId")
+    tracking_no: StrictStr | None = Field(default=None, alias="trackingNo", max_length=128)
+    shipped_at: StrictStr | None = Field(default=None, alias="shippedAt")
+    refund: _UnitCostPayload | None = Field(default=None)
+    currency: StrictStr | None = Field(default=None, min_length=3, max_length=8)
+    customer_id: StrictStr | None = Field(default=None, alias="customerId")
+    opportunity_id: StrictStr | None = Field(default=None, alias="opportunityId")
+    shipment_id: StrictStr | None = Field(default=None, alias="shipmentId")
+    buyer_name: StrictStr | None = Field(default=None, alias="buyerName", max_length=255)
+    buyer_email: StrictStr | None = Field(default=None, alias="buyerEmail", max_length=255)
+    lines: list[_SalesOrderLinePayload] | None = Field(default=None)
+    expected_total_qty: StrictInt | None = Field(default=None, alias="expectedTotalQty")
+    qty_mismatch: StrictBool = Field(default=False, alias="qtyMismatch")
+    exception_codes: list[StrictStr] = Field(default_factory=list, alias="exceptionCodes")
+
+
 class _ProjectionResult(BaseModel):
     model_config = ConfigDict(strict=True, extra="allow")
 
-    posted: bool = False
-    undo: dict[str, Any] | None = None
+    posted: bool = Field(default=False)
+    undo: dict[str, Any] | None = Field(default=None)
 
 
 @dataclass(frozen=True)
@@ -105,28 +155,41 @@ class _ActionDefinition:
     permission: str
     risk_tier: RiskTier
     money: bool
+    dispatch_action: str
+    dispatch_permission: str
 
 
-_ACTION_DEFINITIONS: dict[tuple[str, str], _ActionDefinition] = {
-    ("Sku", "Sku.create"): _ActionDefinition("item:create", RiskTier.MEDIUM, False),
-    ("Sku", "Sku.update"): _ActionDefinition("item:write", RiskTier.MEDIUM, False),
-    ("SkuCost", "SkuCost.create"): _ActionDefinition("item:write", RiskTier.HIGH, True),
-    ("Settlement", "Settlement.split_draft_voucher"): _ActionDefinition(
-        "journal_entry:create", RiskTier.HIGH, True
-    ),
-    ("Voucher", "Voucher.submit"): _ActionDefinition("journal_entry:submit", RiskTier.HIGH, True),
-    ("Voucher", "Voucher.from_profit"): _ActionDefinition(
-        "journal_entry:create", RiskTier.HIGH, True
-    ),
-    ("Voucher", "Voucher.from_order"): _ActionDefinition(
-        "journal_entry:create", RiskTier.HIGH, True
-    ),
-    ("Voucher", "Voucher.reverse"): _ActionDefinition("journal_entry:write", RiskTier.HIGH, True),
-    ("Voucher", "Voucher.update"): _ActionDefinition("journal_entry:write", RiskTier.HIGH, True),
-    ("OpeningBatch", "OpeningBatch.activate"): _ActionDefinition(
-        "journal_entry:submit", RiskTier.CRITICAL, True
-    ),
-}
+def _build_action_definitions(catalog: OntologyCatalog) -> dict[tuple[str, str], _ActionDefinition]:
+    """从本体目录自动读取所有命令动作, 并追加 SalesOrder 导入投射动作定义."""
+    definitions: dict[tuple[str, str], _ActionDefinition] = {}
+    for action_def in catalog.actions:
+        if action_def.kind != "命令":
+            continue
+        permission = (
+            action_def.permission[0]
+            if type(action_def.permission) is tuple
+            else str(action_def.permission)
+        )
+        definitions[(action_def.entity, action_def.id)] = _ActionDefinition(
+            permission=permission,
+            risk_tier=RiskTier(action_def.risk_tier),
+            money=action_def.entity in _MONEY_ENTITIES,
+            dispatch_action=action_def.id,
+            dispatch_permission=permission,
+        )
+    sales_order_def = _ActionDefinition(
+        permission="sales_order:write",
+        risk_tier=RiskTier.MEDIUM,
+        money=False,
+        dispatch_action="IngestBatch.project",
+        dispatch_permission="integration:import",
+    )
+    definitions[("SalesOrder", "IngestBatch.project")] = sales_order_def
+    definitions[("SalesOrder", "SalesOrder.ingest")] = sales_order_def
+    return definitions
+
+
+_ACTION_DEFINITIONS: dict[tuple[str, str], _ActionDefinition] = _build_action_definitions(_CATALOG)
 _ACTION_PERMISSIONS = {
     action: definition.permission for (_entity, action), definition in _ACTION_DEFINITIONS.items()
 }
@@ -232,9 +295,9 @@ def project_batch(
             dict[str, Any],
             dispatcher.dispatch(
                 principal=principal,
-                permission=definition.permission,
+                permission=definition.dispatch_permission,
                 risk_tier=definition.risk_tier,
-                action=action,
+                action=definition.dispatch_action,
                 entity=entity,
                 entity_id=entity_id,
                 payload=data,
@@ -392,9 +455,85 @@ def _entity_has_store_dimension(entity: str) -> bool:
 
 
 def _entity_id(data: dict[str, Any]) -> str:
-    if "id" not in data or not isinstance(data["id"], str) or data["id"] == "":
+    if "id" not in data or type(data["id"]) is not str or data["id"] == "":
         raise APIError(ErrorCode.VALIDATION_ERROR, "投射缺少 id")
     return data["id"]
+
+
+def _assert_not_transit_warehouse(session: Session, warehouse_id: UUID) -> None:
+    if warehouse_id == TRANSIT_WAREHOUSE_ID:
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED,
+            "销售订单不得指定系统在途仓",
+            details={"rule": "KIND_TRANSIT_FORBIDDEN"},
+            status_code=422,
+        )
+    wh_row = session.get(Warehouse, warehouse_id)
+    if wh_row is not None and wh_row.kind == "transit":
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED,
+            "销售订单不得指定在途类型仓库",
+            details={"rule": "KIND_TRANSIT_FORBIDDEN"},
+            status_code=422,
+        )
+
+
+def _require_sales_order_scope(
+    session: Session,
+    permission_service: Any,
+    principal: Principal,
+    store_scope: AllStores | frozenset[UUID],
+    entity_id: str,
+    data: dict[str, Any],
+) -> None:
+    """SalesOrder 投射双维范围检验: 店铺必检; 始终校验仓库维度, 含 warehouseId 时禁 transit."""
+    wh_scope = permission_service.warehouse_scope(principal, "SalesOrder")
+    if "storeId" not in data or type(data["storeId"]) is not str or data["storeId"] == "":
+        raise APIError(ErrorCode.VALIDATION_ERROR, "SalesOrder 投射缺少 storeId")
+    try:
+        store_id = UUID(data["storeId"])
+    except ValueError as exc:
+        raise APIError(ErrorCode.VALIDATION_ERROR, "storeId 无效") from exc
+    if not store_contains(store_scope, store_id):
+        raise APIError(
+            ErrorCode.DATA_SCOPE_DENIED,
+            "超出店铺数据范围",
+            details={"entity": "SalesOrder", "storeId": str(store_id)},
+        )
+    if "warehouseId" in data and data["warehouseId"] is not None and data["warehouseId"] != "":
+        if type(data["warehouseId"]) is not str:
+            raise APIError(ErrorCode.VALIDATION_ERROR, "warehouseId 无效")
+        try:
+            warehouse_id = UUID(data["warehouseId"])
+        except ValueError as exc:
+            raise APIError(ErrorCode.VALIDATION_ERROR, "warehouseId 无效") from exc
+        _assert_not_transit_warehouse(session, warehouse_id)
+        if not warehouse_contains(wh_scope, warehouse_id):
+            raise APIError(
+                ErrorCode.DATA_SCOPE_DENIED,
+                "超出仓库数据范围",
+                details={"entity": "SalesOrder", "warehouseId": str(warehouse_id)},
+            )
+    try:
+        order_uuid = UUID(entity_id)
+    except ValueError as exc:
+        raise APIError(ErrorCode.VALIDATION_ERROR, "SalesOrder id 无效") from exc
+    existing_order = session.get(SalesOrder, order_uuid)
+    if existing_order is not None:
+        if not store_contains(store_scope, existing_order.store_id):
+            raise APIError(
+                ErrorCode.DATA_SCOPE_DENIED,
+                "超出店铺数据范围",
+                details={"entity": "SalesOrder", "storeId": str(existing_order.store_id)},
+            )
+        if existing_order.warehouse_id is not None and not warehouse_contains(
+            wh_scope, existing_order.warehouse_id
+        ):
+            raise APIError(
+                ErrorCode.DATA_SCOPE_DENIED,
+                "超出仓库数据范围",
+                details={"entity": "SalesOrder", "warehouseId": str(existing_order.warehouse_id)},
+            )
 
 
 def _require_projection_scope(
@@ -407,8 +546,11 @@ def _require_projection_scope(
     data: dict[str, Any],
 ) -> None:
     scope = permission_service.store_scope(principal, entity)
+    if entity == "SalesOrder":
+        _require_sales_order_scope(session, permission_service, principal, scope, entity_id, data)
+        return
     missing_store = (
-        "storeId" not in data or not isinstance(data["storeId"], str) or data["storeId"] == ""
+        "storeId" not in data or type(data["storeId"]) is not str or data["storeId"] == ""
     )
     if missing_store:
         if entity == "SkuCost":
@@ -449,6 +591,290 @@ def _require_projection_scope(
     )
 
 
+def _parse_optional_uuid(raw: str | None, field_name: str) -> UUID | None:
+    if raw is not None and raw != "":
+        try:
+            return UUID(raw)
+        except ValueError as exc:
+            raise APIError(ErrorCode.VALIDATION_ERROR, f"{field_name} 无效") from exc
+    return None
+
+
+def _parse_iso_datetime(raw: str, field_name: str) -> datetime:
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError as exc:
+        raise APIError(ErrorCode.VALIDATION_ERROR, f"{field_name} 时间格式无效") from exc
+    if dt.tzinfo is None or dt.tzinfo.utcoffset(dt) is None:
+        raise APIError(ErrorCode.VALIDATION_ERROR, f"{field_name} 必须带时区")
+    return dt.astimezone(UTC)
+
+
+def _sales_order_snapshot(order: SalesOrder) -> dict[str, Any]:
+    return {
+        "id": str(order.id),
+        "storeId": str(order.store_id),
+        "orderNo": order.order_no,
+        "orderedAt": order.ordered_at.astimezone(UTC).isoformat(),
+        "status": order.status,
+        "fulfillment": order.fulfillment,
+        "warehouseId": None if order.warehouse_id is None else str(order.warehouse_id),
+        "trackingNo": order.tracking_no,
+        "shippedAt": None
+        if order.shipped_at is None
+        else order.shipped_at.astimezone(UTC).isoformat(),
+        "refund": {
+            "amountMinor": to_amount_minor(order.refund_amount_minor),
+            "currency": order.currency,
+        },
+        "version": order.version,
+    }
+
+
+def _detect_sales_order_exceptions(
+    session: Session,
+    store_id: UUID,
+    payload: _SalesOrderProjectionPayload,
+) -> list[str]:
+    """检测 SalesOrder 投射闭集异常码: sku_unmapped / qty_mismatch / fulfillment_unknown."""
+    detected: list[str] = []
+    for code in payload.exception_codes:
+        if code not in _PROJECTION_EXCEPTION_KINDS:
+            raise APIError(ErrorCode.VALIDATION_ERROR, f"未知订单异常码: {code}")
+        if code not in detected:
+            detected.append(code)
+
+    if payload.fulfillment not in _KNOWN_FULFILLMENTS and "fulfillment_unknown" not in detected:
+        detected.append("fulfillment_unknown")
+
+    lines = payload.lines
+    if lines is not None:
+        has_bad_qty = any(line.qty <= 0 for line in lines)
+        total_qty = sum(line.qty for line in lines)
+        qty_mismatch = (
+            payload.qty_mismatch
+            or has_bad_qty
+            or (payload.expected_total_qty is not None and total_qty != payload.expected_total_qty)
+        )
+        if qty_mismatch and "qty_mismatch" not in detected:
+            detected.append("qty_mismatch")
+
+        for line in lines:
+            sku_hit = session.scalar(
+                select(Sku.id).where(
+                    Sku.internal_sku == line.internal_sku,
+                    Sku.active.is_(True),
+                    or_(Sku.store_id == store_id, Sku.store_id.is_(None)),
+                )
+            )
+            if sku_hit is not None:
+                continue
+            mapping_hit = session.scalar(
+                select(SkuMapping.id).where(
+                    SkuMapping.store_id == store_id,
+                    SkuMapping.internal_sku == line.internal_sku,
+                    SkuMapping.state == "confirmed",
+                )
+            )
+            if mapping_hit is None:
+                if "sku_unmapped" not in detected:
+                    detected.append("sku_unmapped")
+                break
+    elif payload.qty_mismatch and "qty_mismatch" not in detected:
+        detected.append("qty_mismatch")
+
+    return detected
+
+
+def _apply_sales_order_projection(
+    session: Session,
+    principal: Principal,
+    action: str,
+    entity_id: str,
+    data: dict[str, Any],
+) -> dict[str, Any]:
+    try:
+        payload = _SalesOrderProjectionPayload.model_validate(data)
+        entity_uuid = UUID(entity_id)
+        store_id = UUID(payload.store_id)
+    except (ValidationError, ValueError) as exc:
+        raise APIError(ErrorCode.VALIDATION_ERROR, "SalesOrder 投射数据无效") from exc
+
+    if payload.status not in _SALES_ORDER_STATUSES:
+        raise APIError(ErrorCode.VALIDATION_ERROR, f"SalesOrder 状态无效: {payload.status}")
+
+    warehouse_id = _parse_optional_uuid(payload.warehouse_id, "warehouseId")
+    if warehouse_id is not None:
+        _assert_not_transit_warehouse(session, warehouse_id)
+    customer_id = _parse_optional_uuid(payload.customer_id, "customerId")
+    opportunity_id = _parse_optional_uuid(payload.opportunity_id, "opportunityId")
+    shipment_id = _parse_optional_uuid(payload.shipment_id, "shipmentId")
+
+    now = datetime.now(UTC)
+    ordered_at = (
+        now if payload.ordered_at is None else _parse_iso_datetime(payload.ordered_at, "orderedAt")
+    )
+    shipped_at = (
+        None if payload.shipped_at is None else _parse_iso_datetime(payload.shipped_at, "shippedAt")
+    )
+    currency = "CNY" if payload.currency is None else payload.currency.upper()
+    refund_decimal = Decimal("0.0000")
+    if payload.refund is not None:
+        if payload.refund.currency != payload.refund.currency.upper():
+            raise APIError(ErrorCode.VALIDATION_ERROR, "currency 必须是大写 ISO 代码")
+        currency = payload.refund.currency
+        refund_decimal = Decimal(payload.refund.amount_minor).scaleb(-4)
+
+    order = session.get(SalesOrder, entity_uuid)
+    by_key = session.scalar(
+        select(SalesOrder).where(
+            SalesOrder.store_id == store_id,
+            SalesOrder.order_no == payload.order_no,
+        )
+    )
+    if order is None and by_key is not None:
+        raise APIError(
+            ErrorCode.CONFLICT_VERSION,
+            "同店铺订单号已存在且实体 ID 不一致",
+            details={"existingId": str(by_key.id), "orderNo": payload.order_no},
+        )
+
+    provenance = {
+        "actionId": action,
+        "actorType": "agent" if principal.is_agent else "human",
+        "actorId": str(principal.user_id) if principal.user_id else None,
+        "onBehalfOf": str(principal.on_behalf_of) if principal.on_behalf_of else None,
+    }
+
+    if order is None:
+        before: dict[str, Any] = {"storeId": str(store_id), "exists": False}
+        order = SalesOrder(
+            id=entity_uuid,
+            store_id=store_id,
+            order_no=payload.order_no,
+            ordered_at=ordered_at,
+            status=payload.status,
+            fulfillment=payload.fulfillment,
+            warehouse_id=warehouse_id,
+            tracking_no=payload.tracking_no,
+            shipped_at=shipped_at,
+            refund_amount_minor=refund_decimal,
+            currency=currency,
+            customer_id=customer_id,
+            opportunity_id=opportunity_id,
+            shipment_id=shipment_id,
+            buyer_name=payload.buyer_name,
+            buyer_email=payload.buyer_email,
+            provenance_json=provenance,
+            version=1,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(order)
+        session.flush()
+        result_status = "created"
+    else:
+        before = {**_sales_order_snapshot(order), "exists": True}
+        order.status = payload.status
+        order.fulfillment = payload.fulfillment
+        if payload.ordered_at is not None:
+            order.ordered_at = ordered_at
+        if payload.warehouse_id is not None:
+            order.warehouse_id = warehouse_id
+        if payload.tracking_no is not None:
+            order.tracking_no = payload.tracking_no
+        if payload.shipped_at is not None:
+            order.shipped_at = shipped_at
+        if payload.refund is not None:
+            order.refund_amount_minor = refund_decimal
+            order.currency = currency
+        elif payload.currency is not None:
+            order.currency = currency
+        if payload.customer_id is not None:
+            order.customer_id = customer_id
+        if payload.opportunity_id is not None:
+            order.opportunity_id = opportunity_id
+        if payload.shipment_id is not None:
+            order.shipment_id = shipment_id
+        if payload.buyer_name is not None:
+            order.buyer_name = payload.buyer_name
+        if payload.buyer_email is not None:
+            order.buyer_email = payload.buyer_email
+        order.provenance_json = provenance
+        order.version += 1
+        order.updated_at = now
+        session.flush()
+        result_status = "succeeded"
+
+    if payload.lines is not None:
+        session.execute(delete(SalesOrderLine).where(SalesOrderLine.order_id == order.id))
+        for index, line_item in enumerate(payload.lines, start=1):
+            line_id = (
+                uuid4()
+                if line_item.id is None
+                else cast(UUID, _parse_optional_uuid(line_item.id, "line.id"))
+            )
+            line_no = index if line_item.line_no is None else line_item.line_no
+            if line_item.unit_price is None:
+                unit_price_decimal = None
+                line_currency = currency
+            else:
+                if line_item.unit_price.currency != line_item.unit_price.currency.upper():
+                    raise APIError(ErrorCode.VALIDATION_ERROR, "currency 必须是大写 ISO 代码")
+                unit_price_decimal = Decimal(line_item.unit_price.amount_minor).scaleb(-4)
+                line_currency = line_item.unit_price.currency
+            session.add(
+                SalesOrderLine(
+                    id=line_id,
+                    order_id=order.id,
+                    line_no=line_no,
+                    internal_sku=line_item.internal_sku,
+                    title=line_item.title,
+                    qty=line_item.qty,
+                    unit_price_amount=unit_price_decimal,
+                    currency=line_currency,
+                )
+            )
+        session.flush()
+
+    exception_kinds = _detect_sales_order_exceptions(session, store_id, payload)
+    for kind in exception_kinds:
+        existing_exc = session.scalar(
+            select(OrderException).where(
+                OrderException.order_id == order.id,
+                OrderException.kind == kind,
+                OrderException.status == "open",
+            )
+        )
+        if existing_exc is None:
+            session.add(
+                OrderException(
+                    id=uuid4(),
+                    order_id=order.id,
+                    store_id=order.store_id,
+                    warehouse_id=order.warehouse_id,
+                    kind=kind,
+                    status="open",
+                    tags_json=[],
+                    resolution_note=None,
+                    version=1,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+    session.flush()
+
+    after = {**_sales_order_snapshot(order), "exceptions": exception_kinds}
+    return {
+        "id": str(order.id),
+        "status": result_status,
+        "orderStatus": order.status,
+        "version": order.version,
+        "exceptions": exception_kinds,
+        **action_audit(before=before, after=after),
+    }
+
+
 def _apply_projection(
     session: Session,
     principal: Principal,
@@ -459,6 +885,8 @@ def _apply_projection(
     data: dict[str, Any],
     money: bool,
 ) -> dict[str, Any]:
+    if entity == "SalesOrder" and action in {"IngestBatch.project", "SalesOrder.ingest"}:
+        return _apply_sales_order_projection(session, principal, action, entity_id, data)
     if entity == "SkuCost" and action == "SkuCost.create":
         try:
             cost_payload = _SkuCostCreatePayload.model_validate(data)
