@@ -1,9 +1,10 @@
+import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, currentActor, database, delay, readMock } from '@/api/mock-client'
 import { addSuggestionStep, listAgentTasks, listEvalCases, listEvalRuns, listKnowledgeDocuments, listPromptVersions, listRunSteps, listSecurityEvents, listUsageCalls, recordAgentRun } from '@/mocks/services/agent-module'
 import { FlowError } from '@/mocks/services/errors'
 import { useSessionStore } from '@/stores/session'
 import type { AgentRunStep, AgentTask, EvalCase, EvalRun, KnowledgeDocument, PromptVersion, SecurityEvent, UsageCall } from '@/types/agent-module'
-import type { AgentRun, CurrencyCode } from '@/types/domain'
+import type { AgentRun, CurrencyCode, Role } from '@/types/domain'
 import type { Actor, ApprovalEntity } from '@/types/entities'
 import { requireActorPermission } from '@/utils/service-permissions'
 
@@ -23,6 +24,69 @@ interface BoundInitiator {
   userId: string
   role: Actor['role']
   actor: Actor & { id: string }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function extractItems(payload: unknown): unknown[] {
+  if (Array.isArray(payload))
+    return payload
+
+  if (isRecord(payload) && Array.isArray(payload.items))
+    return payload.items
+
+  return []
+}
+
+const VALID_SECURITY_EVENTS: ReadonlyArray<SecurityEvent['event']> = [
+  'login_success',
+  'login_failure',
+  'lockout',
+  'token_created',
+  'role_changed',
+  'denied_access',
+]
+
+function normalizeSecurityEvent(rawEvent: string): SecurityEvent['event'] {
+  if (VALID_SECURITY_EVENTS.includes(rawEvent as SecurityEvent['event']))
+    return rawEvent as SecurityEvent['event']
+
+  const lower = rawEvent.toLowerCase()
+  if (lower.includes('fail'))
+    return 'login_failure'
+
+  if (lower.includes('lock'))
+    return 'lockout'
+
+  if (lower.includes('token'))
+    return 'token_created'
+
+  if (lower.includes('permission') || lower.includes('role'))
+    return 'role_changed'
+
+  if (lower.includes('denied') || lower.includes('forbid'))
+    return 'denied_access'
+
+  return 'login_success'
+}
+
+function mapSecurityEvent(raw: unknown): SecurityEvent {
+  const item = isRecord(raw) ? raw : {}
+  const detail = isRecord(item.detail) ? item.detail : {}
+  const eventRaw = String(item.event ?? 'login_success')
+  const detailKeys = Object.keys(detail)
+
+  return {
+    id: String(item.id ?? ''),
+    at: String(item.at ?? ''),
+    actor: String(detail.username ?? item.userId ?? 'system'),
+    actorRole: (typeof detail.role === 'string' && detail.role.length > 0 ? detail.role : 'admin') as Role,
+    event: normalizeSecurityEvent(eventRaw),
+    summary: String(detail.summary ?? detail.reason ?? (detailKeys.length > 0 ? JSON.stringify(detail) : eventRaw)),
+    ip: String(detail.ip ?? '—'),
+  }
 }
 
 function permissionDenied(permissionKey: string) {
@@ -131,8 +195,14 @@ export async function fetchUsageCalls(): Promise<UsageCall[]> {
   return readMock(listUsageCalls(database().db))
 }
 
-// 未来: GET /api/v1/security/events
+// 真实接口(#14): GET /api/v1/audit/security-events
 export async function fetchSecurityEvents(): Promise<SecurityEvent[]> {
+  if (isRealModule('audit')) {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/audit/security-events')
+
+    return extractItems(payload).map(mapSecurityEvent)
+  }
+
   await delay()
   assertPermission('audit_log:read')
 

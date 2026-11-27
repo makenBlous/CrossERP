@@ -1,10 +1,99 @@
+import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, database, delay } from '@/api/mock-client'
 import { projectApprovals } from '@/mocks/project'
-import { projectMyApprovals } from '@/mocks/services/home'
 import { type ApprovalWorkflowStep, approvalPayloadHash, auditWorkflowEdit } from '@/mocks/services/approvals'
+import { FlowError } from '@/mocks/services/errors'
+import { projectMyApprovals } from '@/mocks/services/home'
 import { useSessionStore } from '@/stores/session'
+import type { ApprovalItem, ApprovalLine, ApprovalStatus, CurrencyCode } from '@/types/domain'
 import { roleSubject } from '@/utils/permission-engine'
-import type { ApprovalStatus } from '@/types/domain'
+
+interface MappedApproval extends ApprovalItem {
+  rawStatus: string
+  onBehalfOf: string | null
+  origin: string
+  resolution: Record<string, unknown> | null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function extractItems(payload: unknown): unknown[] {
+  if (Array.isArray(payload))
+    return payload
+
+  if (isRecord(payload) && Array.isArray(payload.items))
+    return payload.items
+
+  return []
+}
+
+function mapUiStatus(rawStatus: string): ApprovalStatus {
+  if (rawStatus === 'approved' || rawStatus === 'initiator_confirmed' || rawStatus === 'auto_effective')
+    return 'approved'
+
+  if (rawStatus === 'rejected' || rawStatus === 'withdrawn')
+    return 'rejected'
+
+  return 'pending'
+}
+
+function mapLines(rawLines: unknown): ApprovalLine[] {
+  if (!Array.isArray(rawLines))
+    return []
+
+  return rawLines.filter(isRecord).map(line => ({
+    account: String(line.account ?? line.subject ?? ''),
+    debit: Number(line.debit ?? 0),
+    credit: Number(line.credit ?? 0),
+  }))
+}
+
+function mapApprovalItem(raw: unknown): MappedApproval {
+  const item = isRecord(raw) ? raw : {}
+  const resolution = isRecord(item.resolution) ? item.resolution : null
+  const effect = resolution && isRecord(resolution.effect) ? resolution.effect : {}
+  const rawStatus = String(item.status ?? 'pending')
+  const targetType = String(item.targetType ?? '')
+  const targetId = String(item.targetId ?? '')
+  const amountRaw = effect.amountMinor ?? effect.amount ?? item.amount ?? 0
+  const currencyRaw = effect.currency ?? item.currency ?? 'CNY'
+
+  return {
+    id: String(item.id ?? ''),
+    title: String(item.title ?? (targetType || item.id || '')),
+    type: String(item.type ?? 'default'),
+    submitter: String(item.submitter ?? ''),
+    submittedAt: String(item.submittedAt ?? item.initiatorConfirmedAt ?? ''),
+    amount: Number(amountRaw) || 0,
+    currency: String(currencyRaw) as CurrencyCode,
+    status: mapUiStatus(rawStatus),
+    summary: String(resolution?.note ?? item.summary ?? `${targetType} ${targetId}`.trim()),
+    lines: mapLines(effect.lines ?? item.lines),
+    comment: typeof item.comment === 'string' ? item.comment : undefined,
+    payloadHash: typeof item.payloadHash === 'string' ? item.payloadHash : undefined,
+    rawStatus,
+    onBehalfOf: item.onBehalfOf ? String(item.onBehalfOf) : null,
+    origin: String(item.origin ?? 'human'),
+    resolution,
+  }
+}
+
+function extractApproverIds(resolution: Record<string, unknown> | null): string[] {
+  if (!resolution || !Array.isArray(resolution.snapshot))
+    return []
+
+  const ids: string[] = []
+  for (const step of resolution.snapshot) {
+    if (isRecord(step) && Array.isArray(step.approvers)) {
+      for (const approver of step.approvers)
+        ids.push(String(approver))
+    }
+  }
+
+  return ids
+}
 
 async function withPayloadHashes(projected = projectApprovals(database().db)) {
   const db = database().db
@@ -15,8 +104,14 @@ async function withPayloadHashes(projected = projectApprovals(database().db)) {
   })))
 }
 
-// 未来: GET /api/v1/approvals
-export async function fetchApprovals() {
+// 真实接口: GET /api/v1/approvals
+export async function fetchApprovals(): Promise<ApprovalItem[]> {
+  if (isRealModule('approvals')) {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/approvals')
+
+    return extractItems(payload).map(mapApprovalItem)
+  }
+
   await delay()
   assertPermission('approval:read')
 
@@ -24,7 +119,29 @@ export async function fetchApprovals() {
 }
 
 /** 首页我的审批：服务层只返回本人发起或当前主体具备合法审批权限的待审批单据。 */
-export async function fetchMyApprovals() {
+export async function fetchMyApprovals(): Promise<ApprovalItem[]> {
+  if (isRealModule('approvals')) {
+    const session = useSessionStore()
+    const payload = await httpRequest<unknown>('GET', '/api/v1/approvals')
+    const mapped = extractItems(payload).map(mapApprovalItem)
+    const currentUserId = session.realUserId ?? session.userId
+
+    return mapped.filter(item => {
+      const isMine = item.submitter === currentUserId || item.onBehalfOf === currentUserId
+      if (isMine)
+        return true
+
+      if (item.status !== 'pending')
+        return false
+
+      const approverIds = extractApproverIds(item.resolution)
+      if (approverIds.length > 0)
+        return approverIds.includes(currentUserId)
+
+      return true
+    })
+  }
+
   await delay()
 
   const session = useSessionStore()
@@ -33,22 +150,92 @@ export async function fetchMyApprovals() {
   return withPayloadHashes(projected)
 }
 
-export async function fetchApproval(id: string) {
+// 真实接口: GET /api/v1/approvals/{id}
+export async function fetchApproval(id: string): Promise<ApprovalItem | null> {
+  if (isRealModule('approvals')) {
+    const payload = await httpRequest<unknown>('GET', `/api/v1/approvals/${encodeURIComponent(id)}`)
+
+    return mapApprovalItem(payload)
+  }
+
   await delay()
   assertPermission('approval:read')
 
   return (await withPayloadHashes()).find(item => item.id === id) ?? null
 }
 
-export async function fetchSubmittedApprovals() {
+// 真实接口: GET /api/v1/approvals
+export async function fetchSubmittedApprovals(): Promise<ApprovalItem[]> {
+  if (isRealModule('approvals')) {
+    const session = useSessionStore()
+    const payload = await httpRequest<unknown>('GET', '/api/v1/approvals')
+    const currentUserId = session.realUserId ?? session.userId
+
+    return extractItems(payload)
+      .map(mapApprovalItem)
+      .filter(item => item.submitter === currentUserId || item.onBehalfOf === currentUserId)
+  }
+
   await delay()
   assertPermission('approval:read')
 
   return (await withPayloadHashes()).filter(item => item.submitter === '林夏' || item.status !== 'pending')
 }
 
-// 未来: POST /api/v1/approvals/{id}/decide
-export async function decideApproval(id: string, status: Extract<ApprovalStatus, 'approved' | 'rejected'>, comment = '') {
+// 真实接口: POST /api/v1/approvals/{id}/decide | /initiator-confirm | /withdraw
+export async function decideApproval(
+  id: string,
+  status: Extract<ApprovalStatus, 'approved' | 'rejected'>,
+  comment = '',
+  payloadHash?: string,
+): Promise<ApprovalItem | null> {
+  if (isRealModule('approvals')) {
+    const currentRaw = await httpRequest<unknown>('GET', `/api/v1/approvals/${encodeURIComponent(id)}`)
+    const current = mapApprovalItem(currentRaw)
+    const resolvedHash = payloadHash ?? current.payloadHash
+
+    if (current.rawStatus === 'awaiting_initiator') {
+      if (status === 'approved') {
+        const confirmed = await httpRequest<Record<string, unknown>>(
+          'POST',
+          `/api/v1/approvals/${encodeURIComponent(id)}/initiator-confirm`,
+          {
+            body: {
+              comment,
+              payloadHash: resolvedHash,
+            },
+          },
+        )
+
+        return mapApprovalItem(confirmed.approval ?? confirmed)
+      }
+
+      const withdrawn = await httpRequest<Record<string, unknown>>(
+        'POST',
+        `/api/v1/approvals/${encodeURIComponent(id)}/withdraw`,
+        { body: {} },
+      )
+
+      return mapApprovalItem(withdrawn.approval ?? withdrawn)
+    }
+
+    const body: Record<string, unknown> = {
+      decision: status === 'approved' ? 'approve' : 'reject',
+      comment,
+    }
+
+    if (resolvedHash)
+      body.payloadHash = resolvedHash
+
+    const decided = await httpRequest<Record<string, unknown>>(
+      'POST',
+      `/api/v1/approvals/${encodeURIComponent(id)}/decide`,
+      { body },
+    )
+
+    return mapApprovalItem(decided.approval ?? decided)
+  }
+
   await delay()
 
   const actor = assertPermission('approval:approve')
@@ -58,7 +245,41 @@ export async function decideApproval(id: string, status: Extract<ApprovalStatus,
   return (await withPayloadHashes()).find(item => item.id === id) ?? null
 }
 
+// 真实接口: PUT /api/v1/workflow/rules/{id}
 export async function auditApprovalWorkflowEdit(documentType: string, step: ApprovalWorkflowStep) {
+  if (isRealModule('approvals')) {
+    const rulesPayload = await httpRequest<unknown>('GET', '/api/v1/workflow/rules')
+    const rules = extractItems(rulesPayload).filter(isRecord)
+    const targetRule = rules.find(rule => rule.approvalType === documentType || rule.id === documentType)
+
+    if (!targetRule || typeof targetRule.id !== 'string') {
+      throw new FlowError(`未找到单据类型 ${documentType} 的审批流规则`, {
+        code: 'NOT_FOUND',
+        status: 404,
+      })
+    }
+
+    const currentSteps = Array.isArray(targetRule.steps) ? targetRule.steps.filter(isRecord) : []
+    const nextStep = { kind: 'role', role: step.role, title: step.title, id: step.id }
+
+    const updatedSteps = currentSteps.some(item => item.id === step.id)
+      ? currentSteps.map(item => (item.id === step.id ? { ...item, ...nextStep } : item))
+      : [...currentSteps, nextStep]
+
+    await httpRequest<Record<string, unknown>>(
+      'PUT',
+      `/api/v1/workflow/rules/${encodeURIComponent(targetRule.id)}`,
+      {
+        body: {
+          steps: updatedSteps,
+          version: Number(targetRule.version ?? 0) + 1,
+        },
+      },
+    )
+
+    return
+  }
+
   const actor = assertPermission('approval:write')
 
   auditWorkflowEdit(database().db, actor, documentType, step)
