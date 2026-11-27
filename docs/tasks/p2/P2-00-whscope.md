@@ -1,6 +1,6 @@
 # 仓库数据范围（IAM 扩展）（P2-00-whscope）
 
-- **状态：** 已完成实施与隔离 SQLite 门禁验证（待合入 `main`；MySQL 8.4 按路径 B 挂账待专用服务器补验）
+- **状态：** 已合入 `main`（`ecb8e116`；Stage 3A 隔离 SQLite 与 21 角色矩阵验收通过；MySQL 8.4 按路径 B 挂账待专用服务器补验）
 - **功能包：** P2-00（见 [README](../README.md)）
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 - **依据：** 08 v4 第 5 节接口表、`08/openapi-draft.yaml`、`08/ontology-entities.yaml`；没有出处的一律标"设计缺口"，不自己编，也不从页面假数据推

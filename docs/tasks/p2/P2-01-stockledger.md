@@ -1,6 +1,6 @@
 # 库存余额与移动加权台账（含唯一记账入口）（P2-01-stockledger）
 
-- **状态：** 草稿，未开工
+- **状态：** 已完成实施与隔离 SQLite 验收（Stage 3B-1 / Task 10，`0045_inv_stockledger`；MySQL 8.4 按路径 B 挂账待专用服务器补验）
 - **功能包：** P2-01（见 [README](../README.md)）
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 - **依据：** 08 v4 第 5 节接口表、`08/openapi-draft.yaml`、`08/ontology-entities.yaml`；没有出处的一律标"设计缺口"，不自己编，也不从页面假数据推

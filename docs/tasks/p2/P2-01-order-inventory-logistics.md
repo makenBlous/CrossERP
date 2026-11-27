@@ -1,7 +1,7 @@
 # 订单、库存与物流（P2-01-order-inventory-logistics 功能包）
 
 - **旧任务卡：** [backend-phases.md P2-01](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 草案已导入，未开工（FIX-1～5 和 DOC-P2 完成后开工）
+- **状态：** 库存底座 5 块 23 接口（`warehouse`/`stockledger`/`invdoc`/`count`/`alert`）已在 Stage 3B-1 完成实施与隔离 SQLite 验收；订单与头程物流 8 块待 Stage 3B-2 推进（MySQL 8.4 按路径 B 挂账）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
