@@ -1,5 +1,5 @@
-import { assertPermission, database, delay } from '@/api/mock-client'
-import type { BundleDraft, CostDraft, ListingDraft, MappingDraft, NamedDraft, SkuDraft } from '@/mocks/services/catalog'
+import { httpRequest, isRealModule } from '@/api/http'
+import { assertPermission, database, delay, getRealPermissionSnapshot } from '@/api/mock-client'
 import {
   projectBrands,
   projectBundles,
@@ -12,203 +12,1343 @@ import {
   projectSkuDetail,
   projectSkuRows,
 } from '@/mocks/project-ops'
+import type { BundleDraft, CostDraft, ListingDraft, MappingDraft, NamedDraft, SkuDraft } from '@/mocks/services/catalog'
+import { FlowError } from '@/mocks/services/errors'
+import { useSessionStore } from '@/stores/session'
+import type {
+  BrandRow,
+  BundleRow,
+  CategoryRow,
+  CostListRow,
+  CurrencyCode,
+  ListingListRow,
+  LookupOption,
+  MappingRow,
+  SkuCostPoint,
+  SkuDetailView,
+  SkuListRow,
+} from '@/types/domain'
+import { minorFromDecimal, toDisplay } from '@/utils/money'
 
-// 未来: GET /api/v1/catalog/skus
-export async function fetchSkus() {
-  await delay()
-  assertPermission('item:read')
+const VALID_CURRENCIES: readonly CurrencyCode[] = ['USD', 'CNY', 'EUR', 'GBP', 'JPY']
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const PERIOD_PATTERN = /^(\d{4})-(0[1-9]|1[0-2])(?:-\d{2})?$/
+const MAX_PAGE_SIZE = 200
 
-  return projectSkuRows(database().db)
+interface BackendMoney {
+  amountMinor: number
+  currency: string
 }
 
-// 未来: GET /api/v1/catalog/skus/{id}
-export async function fetchSku(id: string) {
-  await delay()
-  assertPermission('item:read')
-
-  return projectSkuDetail(database().db, id)
+interface BackendPageResponse<T> {
+  items: T[]
+  page: number
+  pageSize: number
+  total: number
 }
 
-// 未来: POST /api/v1/catalog/skus
-export async function createSku(input: SkuDraft) {
-  await delay()
-
-  return database().saveSku(input, assertPermission('item:create'))
+interface BackendLookupItem {
+  kind: string
+  id: string
+  label: string
+  value: string
 }
 
-// 未来: PATCH /api/v1/catalog/skus/{id}
-export async function updateSku(id: string, input: SkuDraft) {
-  await delay()
-
-  return database().saveSku({ ...input, id }, assertPermission('item:write'))
+interface BackendSku {
+  id: string
+  internalSku: string
+  platformSku: string
+  title: string
+  titleEn?: string | null
+  storeId?: string | null
+  brandId?: string | null
+  categoryId?: string | null
+  active: boolean
+  version?: number
+  listingCount?: number
+  unitCost?: BackendMoney | null
+  freightPerUnit?: BackendMoney | null
 }
 
-// 未来: POST /api/v1/catalog/skus/status
-export async function changeSkuActive(ids: string[], active: boolean) {
-  await delay()
-  database().setSkuActive(ids, active, assertPermission('item:write'))
+interface BackendCost {
+  id: string
+  internalSku: string
+  period?: string | null
+  validFrom?: string | null
+  unitCost?: BackendMoney | null
+  freightPerUnit?: BackendMoney | null
+  source?: string
+  status?: string
+  version?: number
 }
 
-// 未来: GET /api/v1/catalog/costs
-export async function fetchCosts() {
-  await delay()
-  assertPermission('item:read')
-
-  return projectCosts(database().db)
+interface BackendListing {
+  id: string
+  storeId: string
+  platformSku: string
+  asin?: string | null
+  price?: BackendMoney | null
+  status: string
+  version: number
 }
 
-// 未来: POST /api/v1/catalog/costs
-export async function createCost(input: CostDraft) {
-  await delay()
-
-  return database().addSkuCost(input, assertPermission('item:write'))
+interface BackendCategory {
+  id: string
+  name: string
+  parentId?: string | null
+  active: boolean
+  version: number
+  sortNo?: number
 }
 
-// 未来: GET /api/v1/catalog/listings
-export async function fetchListings() {
-  await delay()
-  assertPermission('listing:read')
-
-  return projectListings(database().db)
+interface BackendBrand {
+  id: string
+  name: string
+  active: boolean
+  version: number
+  skuCount?: number
 }
 
-// 未来: GET /api/v1/catalog/listings/{id}
-export async function fetchListing(id: string) {
-  await delay()
-  assertPermission('listing:read')
-
-  return projectListing(database().db, id)
+interface BackendMapping {
+  id: string
+  storeId: string
+  platformSku: string
+  internalSku: string
+  source?: string | null
+  state?: string | null
+  version?: number
 }
 
-// 未来: POST /api/v1/catalog/listings
-export async function createListing(input: ListingDraft) {
-  await delay()
-
-  return database().saveListing(input, assertPermission('listing:create'))
+interface BackendBundleComponent {
+  internalSku: string
+  qty: number | string
 }
 
-// 未来: PATCH /api/v1/catalog/listings/{id}
-export async function updateListing(id: string, input: ListingDraft) {
-  await delay()
-
-  return database().saveListing({ ...input, id }, assertPermission('listing:write'))
+interface BackendBundle {
+  id: string
+  bundleSku: string
+  components: BackendBundleComponent[]
+  active: boolean
+  version: number
 }
 
-// 未来: POST /api/v1/catalog/listings/status
-export async function changeListingStatus(ids: string[], status: string) {
-  await delay()
-  database().setListingStatus(ids, status, assertPermission('listing:write'))
+export type RealSkuInput = SkuDraft & {
+  platformSku?: string
+  storeId?: string | null
+  active?: boolean
+  expectedVersion?: number
 }
 
-// 未来: GET /api/v1/catalog/categories
-export async function fetchCategories() {
-  await delay()
-  assertPermission('item_group:read')
-
-  return projectCategories(database().db)
+export type RealCostInput = CostDraft & {
+  period?: string
+  source?: 'purchase' | 'landed' | 'manual'
+  expectedVersion?: number
 }
 
-// 未来: POST /api/v1/catalog/categories
-export async function createCategory(input: NamedDraft) {
-  await delay()
-
-  return database().saveCategory(input, assertPermission('item_group:create'))
+export type RealListingInput = ListingDraft & {
+  asin?: string | null
+  expectedVersion?: number
 }
 
-// 未来: PATCH /api/v1/catalog/categories/{id}
-export async function updateCategory(id: string, input: NamedDraft) {
-  await delay()
-
-  return database().saveCategory({ ...input, id }, assertPermission('item_group:write'))
+export type RealNamedInput = NamedDraft & {
+  expectedVersion?: number
 }
 
-// 未来: POST /api/v1/catalog/categories/status
-export async function changeCategoryActive(ids: string[], active: boolean) {
-  await delay()
-  database().setCategoryActive(ids, active, assertPermission('item_group:write'))
+export type RealMappingInput = MappingDraft & {
+  confidence?: string
+  source?: 'rule' | 'ai' | 'human'
 }
 
-// 未来: GET /api/v1/catalog/brands
-export async function fetchBrands() {
-  await delay()
-  assertPermission('brand:read')
-
-  return projectBrands(database().db)
+export type RealBundleInput = BundleDraft & {
+  expectedVersion?: number
 }
 
-// 未来: POST /api/v1/catalog/brands
-export async function createBrand(input: NamedDraft) {
-  await delay()
+const skuVersions = new Map<string, number>()
+const listingVersions = new Map<string, number>()
+const categoryVersions = new Map<string, number>()
+const brandVersions = new Map<string, number>()
+const mappingVersions = new Map<string, number>()
+const bundleVersions = new Map<string, number>()
 
-  return database().saveBrand(input, assertPermission('brand:create'))
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
 }
 
-// 未来: PATCH /api/v1/catalog/brands/{id}
-export async function updateBrand(id: string, input: NamedDraft) {
-  await delay()
-
-  return database().saveBrand({ ...input, id }, assertPermission('brand:write'))
+function isUuid(value: string | null | undefined): value is string {
+  return typeof value === 'string' && UUID_PATTERN.test(value.trim())
 }
 
-// 未来: POST /api/v1/catalog/brands/status
-export async function changeBrandActive(ids: string[], active: boolean) {
-  await delay()
-  database().setBrandActive(ids, active, assertPermission('brand:write'))
+function canAttemptAuxRead(permissionKey: string): boolean {
+  const snapshot = getRealPermissionSnapshot()
+  if (snapshot === null)
+    return true
+
+  return snapshot.has(permissionKey)
 }
 
-// 未来: GET /api/v1/catalog/mappings
-export async function fetchMappings() {
-  await delay()
-  assertPermission('listing:read')
+function normalizeCurrency(raw: unknown): CurrencyCode {
+  if (typeof raw === 'string') {
+    const upper = raw.trim().toUpperCase()
+    if (VALID_CURRENCIES.includes(upper as CurrencyCode))
+      return upper as CurrencyCode
+  }
 
-  return projectMappings(database().db)
+  return 'CNY'
 }
 
-// 未来: POST /api/v1/catalog/mappings
-export async function createMapping(input: MappingDraft) {
-  await delay()
+function parseMoneyDisplay(raw: unknown): { amount: number; currency: CurrencyCode } {
+  if (!isRecord(raw))
+    return { amount: 0, currency: 'CNY' }
 
-  return database().saveMapping(input, assertPermission('item:write'))
+  const currency = normalizeCurrency(raw.currency)
+  const amountMinor = raw.amountMinor
+  if (typeof amountMinor !== 'number' || !Number.isFinite(amountMinor))
+    return { amount: 0, currency }
+
+  return {
+    amount: toDisplay(Math.trunc(amountMinor), currency),
+    currency,
+  }
 }
 
-// 未来: POST /api/v1/catalog/mappings/confirm
-export async function confirmMappingRows(ids: string[]) {
-  await delay()
-  database().confirmMappings(ids, assertPermission('item:write'))
+function parsePeriod(inputPeriod: string | undefined, validFrom: string): string {
+  const raw = (inputPeriod ?? validFrom).trim()
+  const matched = PERIOD_PATTERN.exec(raw)
+  if (!matched) {
+    throw new FlowError('成本期间格式应为 YYYY-MM 或 YYYY-MM-DD', {
+      code: 'VALIDATION_FAILED',
+      status: 422,
+    })
+  }
+
+  return `${matched[1]}-${matched[2]}`
 }
 
-// 未来: GET /api/v1/catalog/bundles
-export async function fetchBundles() {
-  await delay()
-  assertPermission('item:read')
-
-  return projectBundles(database().db)
+function normalizeListingStatus(status: string): 'active' | 'inactive' {
+  return status.trim() === 'active' ? 'active' : 'inactive'
 }
 
-// 未来: POST /api/v1/catalog/bundles
-export async function createBundle(input: BundleDraft) {
-  await delay()
-
-  return database().saveBundle(input, assertPermission('item:write'))
+function rememberVersion(cache: Map<string, number>, id: string, version: unknown): void {
+  if (typeof version === 'number' && Number.isInteger(version) && version >= 0)
+    cache.set(id, version)
 }
 
-// 未来: PATCH /api/v1/catalog/bundles/{id}
-export async function updateBundle(id: string, input: BundleDraft) {
-  await delay()
+function rememberResultVersion(cache: Map<string, number>, id: string, result: unknown): void {
+  if (!isRecord(result))
+    return
 
-  return database().saveBundle({ ...input, id }, assertPermission('item:write'))
+  if (typeof result.version === 'number') {
+    rememberVersion(cache, id, result.version)
+
+    return
+  }
+
+  if (isRecord(result.after) && typeof result.after.version === 'number')
+    rememberVersion(cache, id, result.after.version)
 }
 
-// 未来: DELETE /api/v1/catalog/bundles
-export async function deleteBundles(ids: string[]) {
-  await delay()
-  database().removeBundles(ids, assertPermission('item:delete'))
+async function fetchAllPages<T>(
+  path: string,
+  query: Record<string, string | number | boolean | undefined> = {},
+): Promise<T[]> {
+  const items: T[] = []
+  let page = 1
+
+  while (true) {
+    const response = await httpRequest<BackendPageResponse<T>>('GET', path, {
+      query: {
+        ...query,
+        page,
+        pageSize: MAX_PAGE_SIZE,
+      },
+    })
+
+    const batch = Array.isArray(response.items) ? response.items : []
+
+    items.push(...batch)
+
+    const total = typeof response.total === 'number' ? response.total : items.length
+    if (batch.length === 0 || items.length >= total || batch.length < MAX_PAGE_SIZE)
+      break
+
+    page += 1
+  }
+
+  return items
 }
 
-// 未来: GET /api/v1/catalog/lookups
-export async function fetchCatalogLookups() {
-  await delay()
-  assertPermission('item:read')
+function isNotFoundError(err: unknown): boolean {
+  return err instanceof FlowError && (err.status === 404 || err.code === 'NOT_FOUND')
+}
 
-  return projectLookups(database().db)
+function resolveDefaultScopedStoreId(lookups: BackendLookupItem[]): string | null {
+  const session = useSessionStore()
+  const stores = lookups.filter(item => item.kind === 'store' && isUuid(item.id))
+  if (stores.length === 0)
+    return null
+
+  const scopes = session.dataScopes
+  const hasAllStores = scopes.some(scope => scope.scopes.includes('all') || scope.scopes.includes('*'))
+  if (hasAllStores)
+    return null
+
+  for (const scope of scopes) {
+    const storeIds = scope.filters?.storeIds
+    if (Array.isArray(storeIds)) {
+      const firstValid = storeIds.find(item => typeof item === 'string' && isUuid(item))
+      if (typeof firstValid === 'string')
+        return firstValid
+    }
+  }
+
+  if (scopes.length > 0 || stores.length === 1)
+    return stores[0].id
+
+  return null
+}
+
+async function resolveListingVersion(id: string): Promise<number> {
+  const cached = listingVersions.get(id)
+  if (cached !== undefined && cached >= 1)
+    return cached
+
+  const detail = await httpRequest<BackendListing>('GET', `/api/v1/catalog/listings/${encodeURIComponent(id)}`)
+
+  rememberVersion(listingVersions, detail.id, detail.version)
+
+  return detail.version
+}
+
+async function resolveCategoryVersion(id: string): Promise<number> {
+  const cached = categoryVersions.get(id)
+  if (cached !== undefined && cached >= 1)
+    return cached
+
+  await fetchCategories()
+
+  const resolved = categoryVersions.get(id)
+  if (resolved !== undefined && resolved >= 1)
+    return resolved
+
+  return 1
+}
+
+async function resolveBundleVersion(id: string): Promise<number> {
+  const cached = bundleVersions.get(id)
+  if (cached !== undefined && cached >= 1)
+    return cached
+
+  await fetchBundles()
+
+  const resolved = bundleVersions.get(id)
+  if (resolved !== undefined && resolved >= 1)
+    return resolved
+
+  return 1
+}
+
+function groupIdsByVersion(entries: Array<{ id: string; version: number }>): Map<number, string[]> {
+  const groups = new Map<number, string[]>()
+
+  for (const entry of entries) {
+    const existing = groups.get(entry.version)
+    if (existing)
+      existing.push(entry.id)
+    else
+      groups.set(entry.version, [entry.id])
+  }
+
+  return groups
+}
+
+// 真实接口: GET /api/v1/catalog/skus
+export async function fetchSkus(): Promise<SkuListRow[]> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    assertPermission('item:read')
+
+    return projectSkuRows(database().db)
+  }
+
+  const [skus, lookups] = await Promise.all([
+    fetchAllPages<BackendSku>('/api/v1/catalog/skus'),
+    fetchAllPages<BackendLookupItem>('/api/v1/catalog/lookups'),
+  ])
+
+  const brandNames = new Map<string, string>()
+  const categoryNames = new Map<string, string>()
+
+  for (const item of lookups) {
+    if (item.kind === 'brand')
+      brandNames.set(item.id, item.label)
+    else if (item.kind === 'category')
+      categoryNames.set(item.id, item.label)
+  }
+
+  return skus.map(sku => {
+    rememberVersion(skuVersions, sku.id, sku.version)
+
+    const brandId = sku.brandId ?? ''
+    const categoryId = sku.categoryId ?? ''
+
+    return {
+      id: sku.id,
+      internalSku: sku.internalSku,
+      title: sku.title,
+      brandName: brandNames.get(brandId) ?? brandId,
+      categoryName: categoryNames.get(categoryId) ?? categoryId,
+      status: sku.active ? 'active' : 'disabled',
+      listingCount: typeof sku.listingCount === 'number' ? sku.listingCount : 0,
+    }
+  })
+}
+
+// 真实接口: GET /api/v1/catalog/skus/{id}
+export async function fetchSku(id: string): Promise<SkuDetailView | null> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    assertPermission('item:read')
+
+    return projectSkuDetail(database().db, id)
+  }
+
+  let sku: BackendSku
+
+  try {
+    sku = await httpRequest<BackendSku>('GET', `/api/v1/catalog/skus/${encodeURIComponent(id)}`)
+  }
+  catch (err: unknown) {
+    if (isNotFoundError(err))
+      return null
+
+    throw err
+  }
+
+  rememberVersion(skuVersions, sku.id, sku.version)
+
+  const [lookups, costRows, mappingRows] = await Promise.all([
+    fetchAllPages<BackendLookupItem>('/api/v1/catalog/lookups'),
+    fetchAllPages<BackendCost>('/api/v1/catalog/costs', { q: sku.internalSku }),
+    canAttemptAuxRead('listing:read')
+      ? fetchAllPages<BackendMapping>('/api/v1/catalog/mappings', { q: sku.internalSku })
+      : Promise.resolve<BackendMapping[]>([]),
+  ])
+
+  const brandNames = new Map<string, string>()
+  const categoryNames = new Map<string, string>()
+  const storeNames = new Map<string, string>()
+
+  for (const item of lookups) {
+    if (item.kind === 'brand')
+      brandNames.set(item.id, item.label)
+    else if (item.kind === 'category')
+      categoryNames.set(item.id, item.label)
+    else if (item.kind === 'store')
+      storeNames.set(item.id, item.label)
+  }
+
+  const brandId = sku.brandId ?? ''
+  const categoryId = sku.categoryId ?? ''
+
+  const costs: SkuCostPoint[] = costRows
+    .filter(row => row.internalSku === sku.internalSku)
+    .map(row => {
+      const unitMoney = parseMoneyDisplay(row.unitCost)
+      const freightMoney = parseMoneyDisplay(row.freightPerUnit)
+
+      return {
+        id: row.id,
+        validFrom: row.period ?? row.validFrom ?? '',
+        validTo: '',
+        unitCost: unitMoney.amount,
+        freight: freightMoney.amount,
+        currency: unitMoney.currency,
+      }
+    })
+
+  const mappings = mappingRows
+    .filter(row => row.internalSku === sku.internalSku)
+    .map(row => ({
+      id: row.id,
+      storeName: storeNames.get(row.storeId) ?? row.storeId,
+      platformSku: row.platformSku,
+      status: row.state === 'confirmed' ? 'confirmed' : 'suggested',
+    }))
+
+  return {
+    id: sku.id,
+    internalSku: sku.internalSku,
+    title: sku.title,
+    titleEn: sku.titleEn ?? '',
+    brandName: brandNames.get(brandId) ?? brandId,
+    brandId,
+    categoryName: categoryNames.get(categoryId) ?? categoryId,
+    categoryId,
+    status: sku.active ? 'active' : 'disabled',
+    costs,
+    profits: [],
+    orders: [],
+    mappings,
+  }
+}
+
+// 真实接口: POST /api/v1/catalog/skus
+export async function createSku(input: RealSkuInput) {
+  if (!isRealModule('catalog')) {
+    await delay()
+
+    return database().saveSku(input, assertPermission('item:create'))
+  }
+
+  const internalSku = input.internalSku.trim()
+  const platformSku = (input.platformSku ?? internalSku).trim()
+  let storeId = input.storeId ?? null
+
+  if (!isUuid(storeId)) {
+    const lookups = await fetchAllPages<BackendLookupItem>('/api/v1/catalog/lookups')
+
+    storeId = resolveDefaultScopedStoreId(lookups)
+  }
+
+  const body: Record<string, unknown> = {
+    internalSku,
+    title: input.title.trim(),
+    platformSku,
+    active: input.active ?? true,
+  }
+
+  if (isUuid(storeId))
+    body.storeId = storeId
+
+  if (input.titleEn.trim().length > 0)
+    body.titleEn = input.titleEn.trim()
+
+  if (isUuid(input.brandId))
+    body.brandId = input.brandId
+
+  if (isUuid(input.categoryId))
+    body.categoryId = input.categoryId
+
+  const result = await httpRequest<Record<string, unknown>>('POST', '/api/v1/catalog/skus', { body })
+
+  if (typeof result.id === 'string')
+    rememberResultVersion(skuVersions, result.id, result)
+
+  return result
+}
+
+// 真实接口: PATCH /api/v1/catalog/skus/{id}
+export async function updateSku(id: string, input: RealSkuInput) {
+  if (!isRealModule('catalog')) {
+    await delay()
+
+    return database().saveSku({ ...input, id }, assertPermission('item:write'))
+  }
+
+  const body: Record<string, unknown> = {}
+
+  if (input.internalSku.trim().length > 0)
+    body.internalSku = input.internalSku.trim()
+
+  if (input.title.trim().length > 0)
+    body.title = input.title.trim()
+
+  if (input.titleEn.trim().length > 0)
+    body.titleEn = input.titleEn.trim()
+
+  if (input.platformSku && input.platformSku.trim().length > 0)
+    body.platformSku = input.platformSku.trim()
+
+  if (input.storeId !== undefined)
+    body.storeId = isUuid(input.storeId) ? input.storeId : null
+
+  if (isUuid(input.brandId))
+    body.brandId = input.brandId
+
+  if (isUuid(input.categoryId))
+    body.categoryId = input.categoryId
+
+  if (input.active !== undefined)
+    body.active = input.active
+
+  const expectedVersion = input.expectedVersion ?? skuVersions.get(id)
+  if (expectedVersion !== undefined)
+    body.expectedVersion = expectedVersion
+
+  const result = await httpRequest<Record<string, unknown>>('PATCH', `/api/v1/catalog/skus/${encodeURIComponent(id)}`, { body })
+
+  rememberResultVersion(skuVersions, id, result)
+
+  return result
+}
+
+// 真实接口: POST /api/v1/catalog/skus/status
+export async function changeSkuActive(ids: string[], active: boolean): Promise<void> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    database().setSkuActive(ids, active, assertPermission('item:write'))
+
+    return
+  }
+
+  if (ids.length === 0)
+    return
+
+  const body: Record<string, unknown> = { ids, active }
+  if (ids.length === 1) {
+    const version = skuVersions.get(ids[0])
+    if (version !== undefined)
+      body.expectedVersion = version
+  }
+
+  await httpRequest<Record<string, unknown>>('POST', '/api/v1/catalog/skus/status', { body })
+}
+
+// 真实接口: GET /api/v1/catalog/costs
+export async function fetchCosts(): Promise<CostListRow[]> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    assertPermission('item:read')
+
+    return projectCosts(database().db)
+  }
+
+  const [costRows, skus] = await Promise.all([
+    fetchAllPages<BackendCost>('/api/v1/catalog/costs'),
+    fetchAllPages<BackendSku>('/api/v1/catalog/skus'),
+  ])
+
+  const skuTitles = new Map<string, string>()
+
+  for (const sku of skus)
+    skuTitles.set(sku.internalSku, sku.title)
+
+  return costRows.map(row => {
+    const unitMoney = parseMoneyDisplay(row.unitCost)
+    const freightMoney = parseMoneyDisplay(row.freightPerUnit)
+
+    return {
+      id: row.id,
+      internalSku: row.internalSku,
+      title: skuTitles.get(row.internalSku) ?? row.internalSku,
+      validFrom: row.period ?? row.validFrom ?? '',
+      validTo: '',
+      unitCost: unitMoney.amount,
+      freight: freightMoney.amount,
+      currency: unitMoney.currency,
+    }
+  })
+}
+
+// 真实接口: POST /api/v1/catalog/costs
+export async function createCost(input: RealCostInput) {
+  if (!isRealModule('catalog')) {
+    await delay()
+
+    return database().addSkuCost(input, assertPermission('item:write'))
+  }
+
+  const period = parsePeriod(input.period, input.validFrom)
+  const amountMinor = minorFromDecimal(input.unitCost)
+  const currency = input.currency.trim().toUpperCase()
+
+  const body: Record<string, unknown> = {
+    internalSku: input.internalSku.trim(),
+    period,
+    unitCost: {
+      amountMinor,
+      currency,
+    },
+    source: input.source ?? 'manual',
+  }
+
+  if (input.expectedVersion !== undefined)
+    body.expectedVersion = input.expectedVersion
+
+  return httpRequest<Record<string, unknown>>('POST', '/api/v1/catalog/costs', { body })
+}
+
+function mapListingRow(
+  raw: BackendListing,
+  storeNames: Map<string, string>,
+  skuByPlatform: Map<string, { skuId: string; internalSku: string }>,
+): ListingListRow {
+  rememberVersion(listingVersions, raw.id, raw.version)
+
+  const priceMoney = parseMoneyDisplay(raw.price)
+  const mappedSku = skuByPlatform.get(`${raw.storeId}:${raw.platformSku}`) ?? skuByPlatform.get(raw.platformSku)
+
+  return {
+    id: raw.id,
+    storeId: raw.storeId,
+    storeName: storeNames.get(raw.storeId) ?? raw.storeId,
+    platform: '',
+    marketplace: '',
+    title: raw.asin && raw.asin.length > 0 ? raw.asin : raw.platformSku,
+    platformListingId: raw.platformSku,
+    skuId: mappedSku?.skuId ?? '',
+    internalSku: mappedSku?.internalSku ?? raw.platformSku,
+    status: raw.status,
+    price: priceMoney.amount,
+    currency: priceMoney.currency,
+  }
+}
+
+async function loadListingAuxMaps(): Promise<{
+  storeNames: Map<string, string>
+  skuByPlatform: Map<string, { skuId: string; internalSku: string }>
+}> {
+  const storeNames = new Map<string, string>()
+  const skuByPlatform = new Map<string, { skuId: string; internalSku: string }>()
+
+  if (!canAttemptAuxRead('item:read'))
+    return { storeNames, skuByPlatform }
+
+  const [lookups, skus, mappings] = await Promise.all([
+    fetchAllPages<BackendLookupItem>('/api/v1/catalog/lookups'),
+    fetchAllPages<BackendSku>('/api/v1/catalog/skus'),
+    canAttemptAuxRead('listing:read')
+      ? fetchAllPages<BackendMapping>('/api/v1/catalog/mappings')
+      : Promise.resolve<BackendMapping[]>([]),
+  ])
+
+  for (const item of lookups) {
+    if (item.kind === 'store')
+      storeNames.set(item.id, item.label)
+  }
+
+  const skuByInternal = new Map<string, BackendSku>()
+
+  for (const sku of skus) {
+    skuByInternal.set(sku.internalSku, sku)
+    if (sku.storeId)
+      skuByPlatform.set(`${sku.storeId}:${sku.platformSku}`, { skuId: sku.id, internalSku: sku.internalSku })
+
+    skuByPlatform.set(sku.platformSku, { skuId: sku.id, internalSku: sku.internalSku })
+  }
+
+  for (const mapping of mappings) {
+    const matchedSku = skuByInternal.get(mapping.internalSku)
+
+    skuByPlatform.set(`${mapping.storeId}:${mapping.platformSku}`, {
+      skuId: matchedSku?.id ?? '',
+      internalSku: mapping.internalSku,
+    })
+  }
+
+  return { storeNames, skuByPlatform }
+}
+
+// 真实接口: GET /api/v1/catalog/listings
+export async function fetchListings(): Promise<ListingListRow[]> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    assertPermission('listing:read')
+
+    return projectListings(database().db)
+  }
+
+  const [rows, aux] = await Promise.all([
+    fetchAllPages<BackendListing>('/api/v1/catalog/listings'),
+    loadListingAuxMaps(),
+  ])
+
+  return rows.map(row => mapListingRow(row, aux.storeNames, aux.skuByPlatform))
+}
+
+// 真实接口: GET /api/v1/catalog/listings/{id}
+export async function fetchListing(id: string): Promise<ListingListRow | null> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    assertPermission('listing:read')
+
+    return projectListing(database().db, id)
+  }
+
+  let row: BackendListing
+
+  try {
+    row = await httpRequest<BackendListing>('GET', `/api/v1/catalog/listings/${encodeURIComponent(id)}`)
+  }
+  catch (err: unknown) {
+    if (isNotFoundError(err))
+      return null
+
+    throw err
+  }
+
+  const aux = await loadListingAuxMaps()
+
+  return mapListingRow(row, aux.storeNames, aux.skuByPlatform)
+}
+
+// 真实接口: POST /api/v1/catalog/listings
+export async function createListing(input: RealListingInput) {
+  if (!isRealModule('catalog')) {
+    await delay()
+
+    return database().saveListing(input, assertPermission('listing:create'))
+  }
+
+  const platformSku = input.platformListingId.trim()
+  const rawAsin = (input.asin ?? (input.title.trim() || platformSku)).trim()
+
+  const body: Record<string, unknown> = {
+    storeId: input.storeId.trim(),
+    platformSku,
+    asin: rawAsin.length > 0 ? rawAsin.slice(0, 64) : null,
+    price: {
+      amountMinor: minorFromDecimal(input.price),
+      currency: input.currency.trim().toUpperCase(),
+    },
+    status: normalizeListingStatus(input.status),
+  }
+
+  const result = await httpRequest<Record<string, unknown>>('POST', '/api/v1/catalog/listings', { body })
+
+  if (typeof result.id === 'string')
+    rememberResultVersion(listingVersions, result.id, result)
+
+  return result
+}
+
+// 真实接口: PATCH /api/v1/catalog/listings/{id}
+export async function updateListing(id: string, input: RealListingInput) {
+  if (!isRealModule('catalog')) {
+    await delay()
+
+    return database().saveListing({ ...input, id }, assertPermission('listing:write'))
+  }
+
+  const expectedVersion = input.expectedVersion ?? await resolveListingVersion(id)
+  const asinSource = input.asin !== undefined ? input.asin : (input.title.trim() || input.platformListingId.trim())
+
+  const body: Record<string, unknown> = {
+    status: normalizeListingStatus(input.status),
+    asin: asinSource === null ? null : asinSource.slice(0, 64),
+    price: {
+      amountMinor: minorFromDecimal(input.price),
+      currency: input.currency.trim().toUpperCase(),
+    },
+    expectedVersion,
+  }
+
+  const result = await httpRequest<Record<string, unknown>>('PATCH', `/api/v1/catalog/listings/${encodeURIComponent(id)}`, { body })
+
+  rememberResultVersion(listingVersions, id, result)
+
+  return result
+}
+
+// 真实接口: POST /api/v1/catalog/listings/status
+export async function changeListingStatus(ids: string[], status: string): Promise<void> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    database().setListingStatus(ids, status, assertPermission('listing:write'))
+
+    return
+  }
+
+  if (ids.length === 0)
+    return
+
+  const normalizedStatus = normalizeListingStatus(status)
+
+  const versionEntries = await Promise.all(
+    ids.map(async id => ({
+      id,
+      version: await resolveListingVersion(id),
+    })),
+  )
+
+  const grouped = groupIdsByVersion(versionEntries)
+
+  for (const [expectedVersion, groupIds] of grouped.entries()) {
+    const result = await httpRequest<Record<string, unknown>>('POST', '/api/v1/catalog/listings/status', {
+      body: {
+        ids: groupIds,
+        status: normalizedStatus,
+        expectedVersion,
+      },
+    })
+
+    if (Array.isArray(result.items)) {
+      for (const item of result.items) {
+        if (isRecord(item) && typeof item.id === 'string')
+          rememberVersion(listingVersions, item.id, item.version)
+      }
+    }
+  }
+}
+
+// 真实接口: GET /api/v1/catalog/categories
+export async function fetchCategories(): Promise<CategoryRow[]> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    assertPermission('item_group:read')
+
+    return projectCategories(database().db)
+  }
+
+  const rows = await fetchAllPages<BackendCategory>('/api/v1/catalog/categories')
+  const namesById = new Map<string, string>()
+
+  for (const row of rows) {
+    namesById.set(row.id, row.name)
+    rememberVersion(categoryVersions, row.id, row.version)
+  }
+
+  return rows.map((row, index) => ({
+    id: row.id,
+    name: row.name,
+    parentId: row.parentId ?? '',
+    parentName: row.parentId ? (namesById.get(row.parentId) ?? '') : '',
+    sortNo: typeof row.sortNo === 'number' ? row.sortNo : index + 1,
+    status: row.active ? 'active' : 'disabled',
+  }))
+}
+
+// 真实接口: POST /api/v1/catalog/categories
+export async function createCategory(input: RealNamedInput) {
+  if (!isRealModule('catalog')) {
+    await delay()
+
+    return database().saveCategory(input, assertPermission('item_group:create'))
+  }
+
+  const body: Record<string, unknown> = {
+    name: input.name.trim(),
+  }
+
+  if (input.parentId !== undefined)
+    body.parentId = isUuid(input.parentId) ? input.parentId : null
+
+  const result = await httpRequest<Record<string, unknown>>('POST', '/api/v1/catalog/categories', { body })
+
+  if (typeof result.id === 'string')
+    rememberResultVersion(categoryVersions, result.id, result)
+
+  return result
+}
+
+// 真实接口: PATCH /api/v1/catalog/categories/{id}
+export async function updateCategory(id: string, input: RealNamedInput) {
+  if (!isRealModule('catalog')) {
+    await delay()
+
+    return database().saveCategory({ ...input, id }, assertPermission('item_group:write'))
+  }
+
+  const expectedVersion = input.expectedVersion ?? await resolveCategoryVersion(id)
+
+  const body: Record<string, unknown> = {
+    name: input.name.trim(),
+    expectedVersion,
+  }
+
+  if (input.parentId !== undefined)
+    body.parentId = isUuid(input.parentId) ? input.parentId : null
+
+  const result = await httpRequest<Record<string, unknown>>('PATCH', `/api/v1/catalog/categories/${encodeURIComponent(id)}`, { body })
+
+  rememberResultVersion(categoryVersions, id, result)
+
+  return result
+}
+
+// 真实接口: POST /api/v1/catalog/categories/status
+export async function changeCategoryActive(ids: string[], active: boolean): Promise<void> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    database().setCategoryActive(ids, active, assertPermission('item_group:write'))
+
+    return
+  }
+
+  const status = active ? 'active' : 'inactive'
+
+  for (const id of ids) {
+    const expectedVersion = await resolveCategoryVersion(id)
+
+    const result = await httpRequest<Record<string, unknown>>('POST', '/api/v1/catalog/categories/status', {
+      body: {
+        id,
+        status,
+        expectedVersion,
+      },
+    })
+
+    rememberResultVersion(categoryVersions, id, result)
+  }
+}
+
+// 真实接口: GET /api/v1/catalog/brands
+export async function fetchBrands(): Promise<BrandRow[]> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    assertPermission('brand:read')
+
+    return projectBrands(database().db)
+  }
+
+  const rows = await fetchAllPages<BackendBrand>('/api/v1/catalog/brands')
+
+  return rows.map(row => {
+    rememberVersion(brandVersions, row.id, row.version)
+
+    return {
+      id: row.id,
+      name: row.name,
+      skuCount: typeof row.skuCount === 'number' ? row.skuCount : 0,
+      status: row.active ? 'active' : 'disabled',
+    }
+  })
+}
+
+// 真实接口: POST /api/v1/catalog/brands
+export async function createBrand(input: RealNamedInput) {
+  if (!isRealModule('catalog')) {
+    await delay()
+
+    return database().saveBrand(input, assertPermission('brand:create'))
+  }
+
+  const result = await httpRequest<Record<string, unknown>>('POST', '/api/v1/catalog/brands', {
+    body: {
+      name: input.name.trim(),
+    },
+  })
+
+  if (typeof result.id === 'string')
+    rememberResultVersion(brandVersions, result.id, result)
+
+  return result
+}
+
+// 真实接口: PATCH /api/v1/catalog/brands/{id}
+export async function updateBrand(id: string, input: RealNamedInput) {
+  if (!isRealModule('catalog')) {
+    await delay()
+
+    return database().saveBrand({ ...input, id }, assertPermission('brand:write'))
+  }
+
+  const body: Record<string, unknown> = {
+    name: input.name.trim(),
+  }
+
+  const expectedVersion = input.expectedVersion ?? brandVersions.get(id)
+  if (expectedVersion !== undefined)
+    body.expectedVersion = expectedVersion
+
+  const result = await httpRequest<Record<string, unknown>>('PATCH', `/api/v1/catalog/brands/${encodeURIComponent(id)}`, { body })
+
+  rememberResultVersion(brandVersions, id, result)
+
+  return result
+}
+
+// 真实接口: POST /api/v1/catalog/brands/status
+export async function changeBrandActive(ids: string[], active: boolean): Promise<void> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    database().setBrandActive(ids, active, assertPermission('brand:write'))
+
+    return
+  }
+
+  if (ids.length === 0)
+    return
+
+  const body: Record<string, unknown> = { ids, active }
+  if (ids.length === 1) {
+    const version = brandVersions.get(ids[0])
+    if (version !== undefined)
+      body.expectedVersion = version
+  }
+
+  const result = await httpRequest<Record<string, unknown>>('POST', '/api/v1/catalog/brands/status', { body })
+
+  if (ids.length === 1)
+    rememberResultVersion(brandVersions, ids[0], result)
+}
+
+// 真实接口: GET /api/v1/catalog/mappings
+export async function fetchMappings(): Promise<MappingRow[]> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    assertPermission('listing:read')
+
+    return projectMappings(database().db)
+  }
+
+  const [rows, lookups] = await Promise.all([
+    fetchAllPages<BackendMapping>('/api/v1/catalog/mappings'),
+    canAttemptAuxRead('item:read')
+      ? fetchAllPages<BackendLookupItem>('/api/v1/catalog/lookups')
+      : Promise.resolve<BackendLookupItem[]>([]),
+  ])
+
+  const storeNames = new Map<string, string>()
+
+  for (const item of lookups) {
+    if (item.kind === 'store')
+      storeNames.set(item.id, item.label)
+  }
+
+  return rows.map(row => {
+    rememberVersion(mappingVersions, row.id, row.version)
+
+    return {
+      id: row.id,
+      storeId: row.storeId,
+      storeName: storeNames.get(row.storeId) ?? row.storeId,
+      platform: row.source ?? '',
+      platformSku: row.platformSku,
+      internalSku: row.internalSku,
+      status: row.state === 'confirmed' ? 'confirmed' : 'suggested',
+    }
+  })
+}
+
+// 真实接口: POST /api/v1/catalog/mappings
+export async function createMapping(input: RealMappingInput) {
+  if (!isRealModule('catalog')) {
+    await delay()
+
+    return database().saveMapping(input, assertPermission('item:write'))
+  }
+
+  const body: Record<string, unknown> = {
+    storeId: input.storeId.trim(),
+    platformSku: input.platformSku.trim(),
+    internalSku: input.internalSku.trim(),
+    confidence: input.confidence ?? 'high',
+    source: input.source ?? 'human',
+    state: input.status,
+  }
+
+  const result = await httpRequest<Record<string, unknown>>('POST', '/api/v1/catalog/mappings', { body })
+
+  if (typeof result.id === 'string')
+    rememberResultVersion(mappingVersions, result.id, result)
+
+  return result
+}
+
+// 真实接口: POST /api/v1/catalog/mappings/confirm
+export async function confirmMappingRows(ids: string[]): Promise<void> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    database().confirmMappings(ids, assertPermission('item:write'))
+
+    return
+  }
+
+  for (const id of ids) {
+    const body: Record<string, unknown> = { id }
+    const expectedVersion = mappingVersions.get(id)
+    if (expectedVersion !== undefined)
+      body.expectedVersion = expectedVersion
+
+    const result = await httpRequest<Record<string, unknown>>('POST', '/api/v1/catalog/mappings/confirm', { body })
+
+    rememberResultVersion(mappingVersions, id, result)
+  }
+}
+
+// 真实接口: GET /api/v1/catalog/bundles
+export async function fetchBundles(): Promise<BundleRow[]> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    assertPermission('item:read')
+
+    return projectBundles(database().db)
+  }
+
+  const [bundles, skus] = await Promise.all([
+    fetchAllPages<BackendBundle>('/api/v1/catalog/bundles'),
+    fetchAllPages<BackendSku>('/api/v1/catalog/skus'),
+  ])
+
+  const skuTitles = new Map<string, string>()
+
+  for (const sku of skus)
+    skuTitles.set(sku.internalSku, sku.title)
+
+  const rows: BundleRow[] = []
+
+  for (const bundle of bundles) {
+    rememberVersion(bundleVersions, bundle.id, bundle.version)
+    if (!bundle.active)
+      continue
+
+    const components = Array.isArray(bundle.components) ? bundle.components : []
+    if (components.length === 0) {
+      rows.push({
+        id: bundle.id,
+        parentInternalSku: bundle.bundleSku,
+        parentTitle: skuTitles.get(bundle.bundleSku) ?? bundle.bundleSku,
+        childInternalSku: '',
+        childTitle: '',
+        qty: 0,
+      })
+      continue
+    }
+
+    for (const component of components) {
+      rows.push({
+        id: bundle.id,
+        parentInternalSku: bundle.bundleSku,
+        parentTitle: skuTitles.get(bundle.bundleSku) ?? bundle.bundleSku,
+        childInternalSku: component.internalSku,
+        childTitle: skuTitles.get(component.internalSku) ?? component.internalSku,
+        qty: Number(component.qty),
+      })
+    }
+  }
+
+  return rows
+}
+
+// 真实接口: POST /api/v1/catalog/bundles
+export async function createBundle(input: RealBundleInput) {
+  if (!isRealModule('catalog')) {
+    await delay()
+
+    return database().saveBundle(input, assertPermission('item:write'))
+  }
+
+  const result = await httpRequest<Record<string, unknown>>('POST', '/api/v1/catalog/bundles', {
+    body: {
+      bundleSku: input.parentInternalSku.trim(),
+      components: [
+        {
+          internalSku: input.childInternalSku.trim(),
+          qty: input.qty,
+        },
+      ],
+    },
+  })
+
+  if (typeof result.id === 'string')
+    rememberResultVersion(bundleVersions, result.id, result)
+
+  return result
+}
+
+// 真实接口: PATCH /api/v1/catalog/bundles/{id}
+export async function updateBundle(id: string, input: RealBundleInput) {
+  if (!isRealModule('catalog')) {
+    await delay()
+
+    return database().saveBundle({ ...input, id }, assertPermission('item:write'))
+  }
+
+  const expectedVersion = input.expectedVersion ?? await resolveBundleVersion(id)
+
+  const result = await httpRequest<Record<string, unknown>>('PATCH', `/api/v1/catalog/bundles/${encodeURIComponent(id)}`, {
+    body: {
+      expectedVersion,
+      bundleSku: input.parentInternalSku.trim(),
+      components: [
+        {
+          internalSku: input.childInternalSku.trim(),
+          qty: input.qty,
+        },
+      ],
+    },
+  })
+
+  rememberResultVersion(bundleVersions, id, result)
+
+  return result
+}
+
+// 真实接口: POST /api/v1/catalog/bundles/deactivate（#27 契约调整：作废替代物理删除）
+export async function deleteBundles(ids: string[]): Promise<void> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    database().removeBundles(ids, assertPermission('item:delete'))
+
+    return
+  }
+
+  const uniqueIds = [...new Set(ids)]
+  if (uniqueIds.length === 0)
+    return
+
+  const missingIds = uniqueIds.filter(id => !bundleVersions.has(id))
+  if (missingIds.length > 0)
+    await fetchBundles()
+
+  const entries = await Promise.all(
+    uniqueIds.map(async id => ({
+      id,
+      version: await resolveBundleVersion(id),
+    })),
+  )
+
+  const grouped = groupIdsByVersion(entries)
+
+  for (const [expectedVersion, groupIds] of grouped.entries()) {
+    const result = await httpRequest<Record<string, unknown>>('POST', '/api/v1/catalog/bundles/deactivate', {
+      body: {
+        ids: groupIds,
+        expectedVersion,
+      },
+    })
+
+    if (Array.isArray(result.items)) {
+      for (const item of result.items) {
+        if (isRecord(item) && typeof item.id === 'string')
+          rememberVersion(bundleVersions, item.id, item.version)
+      }
+    }
+    else if (groupIds.length === 1) {
+      rememberResultVersion(bundleVersions, groupIds[0], result)
+    }
+  }
+}
+
+// 真实接口: GET /api/v1/catalog/lookups
+export async function fetchCatalogLookups(): Promise<{
+  skus: LookupOption[]
+  brands: LookupOption[]
+  categories: LookupOption[]
+  stores: LookupOption[]
+  orders: LookupOption[]
+}> {
+  if (!isRealModule('catalog')) {
+    await delay()
+    assertPermission('item:read')
+
+    return projectLookups(database().db)
+  }
+
+  const [lookups, skus] = await Promise.all([
+    fetchAllPages<BackendLookupItem>('/api/v1/catalog/lookups'),
+    fetchAllPages<BackendSku>('/api/v1/catalog/skus'),
+  ])
+
+  const brands: LookupOption[] = []
+  const categories: LookupOption[] = []
+  const stores: LookupOption[] = []
+
+  for (const item of lookups) {
+    if (item.kind === 'brand')
+      brands.push({ id: item.id, label: item.label })
+    else if (item.kind === 'category')
+      categories.push({ id: item.id, label: item.label })
+    else if (item.kind === 'store')
+      stores.push({ id: item.id, label: item.label })
+  }
+
+  return {
+    skus: skus.map(item => ({ id: item.id, label: `${item.internalSku} ${item.title}` })),
+    brands,
+    categories,
+    stores,
+    orders: [],
+  }
 }

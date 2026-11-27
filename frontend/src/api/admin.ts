@@ -1,9 +1,229 @@
+import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, currentActor, database, delay } from '@/api/mock-client'
-import type { Role } from '@/types/domain'
+import { pageCatalog } from '@/config/pages'
+import { roleTemplates } from '@/config/permissions'
 import { writeAudit } from '@/mocks/services/audit'
+import type { AdminDictionary, AdminIntegration, AdminModule, AdminNotification, AdminSetting, RoleOverride } from '@/types/crm-admin'
+import type { Role } from '@/types/domain'
 
-// 未来: GET /api/v1/admin/users
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function extractItems(payload: unknown): unknown[] {
+  if (Array.isArray(payload))
+    return payload
+
+  if (isRecord(payload) && Array.isArray(payload.items))
+    return payload.items
+
+  return []
+}
+
+function normalizeRolePermissions(rawPermissions: unknown): Record<string, string> {
+  if (isRecord(rawPermissions)) {
+    const result: Record<string, string> = {}
+    for (const [key, value] of Object.entries(rawPermissions))
+      result[key] = String(value)
+
+    return result
+  }
+
+  if (Array.isArray(rawPermissions)) {
+    const result: Record<string, string> = {}
+    for (const item of rawPermissions) {
+      if (typeof item === 'string')
+        result[item] = 'allow'
+      else if (isRecord(item) && typeof item.permissionKey === 'string')
+        result[item.permissionKey] = String(item.effect ?? 'allow')
+    }
+
+    return result
+  }
+
+  return {}
+}
+
+function collectHiddenPermissionKeys(hiddenGroups: string[], hiddenPageIds: string[]): Set<string> {
+  const keys = new Set<string>()
+
+  for (const page of pageCatalog) {
+    const isHidden = (page.group !== null && hiddenGroups.includes(page.group)) || hiddenPageIds.includes(page.id)
+    if (!isHidden)
+      continue
+
+    for (const perm of page.requiredPermissions ?? [])
+      keys.add(perm)
+
+    for (const perm of page.requiredAnyPermissions ?? [])
+      keys.add(perm)
+  }
+
+  return keys
+}
+
+function defaultTemplatePermissions(role: Role): Record<string, string> {
+  const template = roleTemplates.find(item => item.id === role || item.legacyRole === role)
+  if (!template)
+    return {}
+
+  const result: Record<string, string> = {}
+  for (const item of template.permissions)
+    result[item.permissionKey] = item.effect
+
+  return result
+}
+
+function mapAdminUser(raw: unknown) {
+  const item = isRecord(raw) ? raw : {}
+  const roles = Array.isArray(item.roles) ? item.roles.map(String) : []
+  const username = String(item.username ?? '')
+  const displayName = String(item.displayName ?? item.name ?? username)
+  const isActive = item.isActive !== false
+
+  return {
+    id: String(item.id ?? ''),
+    name: displayName,
+    email: String(item.email ?? username),
+    role: roles[0] ?? String(item.role ?? 'user'),
+    status: isActive ? 'active' : 'paused',
+    stores: String(item.stores ?? '按数据范围策略'),
+    username,
+    displayName,
+    isActive,
+    permissionVersion: Number(item.permissionVersion ?? 0),
+  }
+}
+
+function mapAdminModule(raw: unknown): AdminModule {
+  const item = isRecord(raw) ? raw : {}
+  const config = isRecord(item.config) ? item.config : {}
+  const id = String(item.module ?? item.id ?? '')
+
+  return {
+    id,
+    name: String(item.name ?? config.name ?? id),
+    description: String(item.description ?? config.description ?? ''),
+    enabled: Boolean(item.enabled),
+  }
+}
+
+function mapRoleItem(raw: unknown) {
+  const item = isRecord(raw) ? raw : {}
+  const role = String(item.id ?? item.role ?? '')
+
+  return {
+    role,
+    label: String(item.name ?? item.label ?? role),
+  }
+}
+
+function mapPermissionItem(raw: unknown) {
+  const item = isRecord(raw) ? raw : {}
+  const code = String(item.key ?? item.code ?? '')
+
+  return {
+    id: String(item.id ?? code),
+    code,
+    name: String(item.labelZh ?? item.name ?? item.labelEn ?? code),
+  }
+}
+
+function mapDictionaries(rawItems: unknown[]): Array<AdminDictionary & Record<string, unknown>> {
+  const result: Array<AdminDictionary & Record<string, unknown>> = []
+
+  for (const raw of rawItems) {
+    const item = isRecord(raw) ? raw : {}
+    const group = String(item.key ?? item.group ?? '')
+    const values = Array.isArray(item.values) ? item.values : []
+
+    if (values.length === 0) {
+      if (group) {
+        result.push({
+          id: String(item.id ?? group),
+          group,
+          code: String(item.code ?? group),
+          label: String(item.label ?? group),
+          active: item.active !== false,
+        })
+      }
+
+      continue
+    }
+
+    values.forEach((entry, index) => {
+      if (isRecord(entry)) {
+        const code = String(entry.code ?? entry.value ?? `${group}-${index}`)
+
+        result.push({
+          id: String(entry.id ?? `${group}:${code}`),
+          group,
+          code,
+          label: String(entry.label ?? entry.name ?? code),
+          active: entry.active !== false,
+        })
+      }
+      else {
+        const code = String(entry)
+
+        result.push({
+          id: `${group}:${code}`,
+          group,
+          code,
+          label: code,
+          active: true,
+        })
+      }
+    })
+  }
+
+  return result
+}
+
+function mapSettings(rawItems: unknown[]): Array<AdminSetting & Record<string, unknown>> {
+  const result: Array<AdminSetting & Record<string, unknown>> = []
+
+  for (const raw of rawItems) {
+    const item = isRecord(raw) ? raw : {}
+    const key = String(item.key ?? '')
+    const rawValue = item.value
+
+    if (key === 'system' && isRecord(rawValue) && Object.keys(rawValue).length > 0) {
+      for (const [subKey, subVal] of Object.entries(rawValue)) {
+        result.push({
+          id: `system:${subKey}`,
+          key: subKey,
+          label: subKey,
+          value: typeof subVal === 'boolean' || typeof subVal === 'string' ? subVal : JSON.stringify(subVal),
+          description: '系统参数',
+        })
+      }
+
+      continue
+    }
+
+    if (key) {
+      result.push({
+        id: String(item.id ?? key),
+        key,
+        label: String(item.label ?? key),
+        value: typeof rawValue === 'boolean' || typeof rawValue === 'string' ? rawValue : JSON.stringify(rawValue ?? ''),
+        description: String(item.description ?? ''),
+      })
+    }
+  }
+
+  return result
+}
+
+// 真实接口: GET /api/v1/admin/users
 export async function fetchAdminUsers() {
+  if (isRealModule('iam')) {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/admin/users')
+
+    return extractItems(payload).map(mapAdminUser)
+  }
+
   await delay()
   assertPermission('user_admin:read')
 
@@ -20,64 +240,108 @@ export async function fetchAdminUsers() {
   }))
 }
 
-// 未来: GET /api/v1/admin/integrations
-export async function fetchIntegrations() {
+// 未来(P4): GET /api/v1/admin/integrations
+export async function fetchIntegrations(): Promise<Array<AdminIntegration & Record<string, unknown>>> {
+  if (isRealModule('integ')) {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/admin/integrations')
+
+    return extractItems(payload) as Array<AdminIntegration & Record<string, unknown>>
+  }
+
   await delay()
   assertPermission('integration:read')
 
-  return database().db.adminIntegrations ?? []
+  return (database().db.adminIntegrations ?? []) as Array<AdminIntegration & Record<string, unknown>>
 }
 
-// 未来: GET /api/v1/admin/modules
-export async function fetchModules() {
+// 真实接口: GET /api/v1/admin/modules
+export async function fetchModules(): Promise<Array<AdminModule & Record<string, unknown>>> {
+  if (isRealModule('iam')) {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/admin/modules')
+
+    return extractItems(payload).map(mapAdminModule) as Array<AdminModule & Record<string, unknown>>
+  }
+
   await delay()
   assertPermission('permission:read')
 
-  return database().db.adminModules ?? []
+  return (database().db.adminModules ?? []) as Array<AdminModule & Record<string, unknown>>
 }
 
-// 未来: GET /api/v1/admin/roles
+// 真实接口: GET /api/v1/admin/roles
 export async function fetchRoles() {
+  if (isRealModule('iam')) {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/admin/roles')
+
+    return extractItems(payload).map(mapRoleItem)
+  }
+
   await delay()
   assertPermission('permission:read')
 
   return ['admin', 'operator', 'finance', 'viewer', 'auditor'].map(role => ({ role, label: { admin: '管理员', operator: '运营', finance: '财务', viewer: '只读', auditor: '审计' }[role] }))
 }
 
-// 未来: GET /api/v1/admin/permissions
+// 真实接口: GET /api/v1/admin/permissions
 export async function fetchPermissions() {
+  if (isRealModule('iam')) {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/admin/permissions')
+
+    return extractItems(payload).map(mapPermissionItem)
+  }
+
   await delay()
   assertPermission('permission:read')
 
   return ['view', 'create', 'update', 'delete', 'approve', 'export', 'ship', 'receive', 'suggest'].map((code, index) => ({ id: `perm-${index + 1}`, code, name: { view: '查看', create: '新建', update: '修改', delete: '删除', approve: '审批', export: '导出', ship: '发货', receive: '收货', suggest: '提交建议' }[code] }))
 }
 
-// 未来: GET /api/v1/admin/dictionaries
-export async function fetchDictionaries() {
+// 真实接口: GET /api/v1/admin/dictionaries
+export async function fetchDictionaries(): Promise<Array<AdminDictionary & Record<string, unknown>>> {
+  if (isRealModule('iam')) {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/admin/dictionaries')
+
+    return mapDictionaries(extractItems(payload))
+  }
+
   await delay()
   assertPermission('permission:read')
 
-  return database().db.adminDicts ?? []
+  return (database().db.adminDicts ?? []) as Array<AdminDictionary & Record<string, unknown>>
 }
 
-// 未来: GET /api/v1/admin/notifications
-export async function fetchNotifications() {
+// 未来(P2): GET /api/v1/admin/notifications
+export async function fetchNotifications(): Promise<Array<AdminNotification & Record<string, unknown>>> {
+  if (isRealModule('notify')) {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/admin/notifications')
+
+    return extractItems(payload) as Array<AdminNotification & Record<string, unknown>>
+  }
+
   await delay()
   assertPermission('notification:read')
 
-  return database().db.adminNotifications ?? []
+  return (database().db.adminNotifications ?? []) as Array<AdminNotification & Record<string, unknown>>
 }
 
-// 未来: PATCH /api/v1/admin/notifications/{id}
-export async function updateNotification(id: string, enabled: boolean) {
+// 未来(P2): PATCH /api/v1/admin/notifications/{id}
+export async function updateNotification(id: string, enabled: boolean): Promise<AdminNotification> {
+  if (isRealModule('notify')) {
+    return httpRequest<AdminNotification>('PATCH', `/api/v1/admin/notifications/${encodeURIComponent(id)}`, {
+      body: { enabled },
+    })
+  }
+
   await delay()
 
   const actor = currentActor()
   if (actor.role !== 'admin')
     throw new Error('只有管理员可以修改通知规则')
+
   const item = (database().db.adminNotifications ?? []).find(row => row.id === id)
   if (!item)
     throw new Error('通知规则不存在')
+
   item.enabled = enabled
   writeAudit(database().db, actor, 'admin.notification.updated', 'notification_rule', id, `${item.event}：${enabled ? '启用' : '停用'}`)
   database().persist()
@@ -85,30 +349,87 @@ export async function updateNotification(id: string, enabled: boolean) {
   return item
 }
 
-// 未来: GET /api/v1/admin/settings
-export async function fetchSettings() {
+// 真实接口: GET /api/v1/admin/settings
+export async function fetchSettings(): Promise<Array<AdminSetting & Record<string, unknown>>> {
+  if (isRealModule('iam')) {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/admin/settings')
+
+    return mapSettings(extractItems(payload))
+  }
+
   await delay()
   assertPermission('permission:read')
 
-  return database().db.adminSettings ?? []
+  return (database().db.adminSettings ?? []) as Array<AdminSetting & Record<string, unknown>>
 }
 
-// 未来: GET /api/v1/admin/role-overrides
-export async function fetchRoleOverrides() {
+/**
+ * @deprecated 后端无独立 role-overrides 路由；真实模式下直接返回空列表，请改用角色权限点接口。
+ */
+export async function fetchRoleOverrides(): Promise<RoleOverride[]> {
+  if (isRealModule('iam'))
+    return []
+
   await delay()
   assertPermission('permission:read')
 
   return JSON.parse(JSON.stringify(database().db.roleOverrides ?? []))
 }
 
-// 未来: PUT /api/v1/admin/roles/{role}/visibility
+/**
+ * @deprecated 请改用角色权限管理接口；真实模式下通过 GET/PUT /api/v1/admin/roles/{role}/permissions 持久化更新。
+ */
 export async function saveRoleVisibility(role: Role, hiddenGroups: string[], hiddenPageIds: string[]) {
+  if (isRealModule('iam')) {
+    const rolePayload = await httpRequest<Record<string, unknown>>('GET', `/api/v1/admin/roles/${encodeURIComponent(role)}`)
+    const permissions = normalizeRolePermissions(rolePayload.permissions)
+    const deniedKeys = collectHiddenPermissionKeys(hiddenGroups, hiddenPageIds)
+
+    for (const key of deniedKeys)
+      permissions[key] = 'deny'
+
+    await httpRequest<Record<string, unknown>>(
+      'PUT',
+      `/api/v1/admin/roles/${encodeURIComponent(role)}/permissions`,
+      { body: { permissions } },
+    )
+
+    return
+  }
+
   await delay()
   database().saveRoleOverride(role, hiddenGroups, hiddenPageIds, assertPermission('permission:write'))
 }
 
-// 未来: DELETE /api/v1/admin/roles/{role}/visibility
+/**
+ * @deprecated 请改用角色权限管理接口；真实模式下通过 GET/PUT /api/v1/admin/roles/{role}/permissions 恢复默认权限。
+ */
 export async function resetRoleVisibility(role: Role) {
+  if (isRealModule('iam')) {
+    const rolePayload = await httpRequest<Record<string, unknown>>('GET', `/api/v1/admin/roles/${encodeURIComponent(role)}`)
+    const currentPermissions = normalizeRolePermissions(rolePayload.permissions)
+    const templatePermissions = defaultTemplatePermissions(role)
+    const nextPermissions: Record<string, string> = {}
+
+    if (Object.keys(templatePermissions).length > 0) {
+      Object.assign(nextPermissions, templatePermissions)
+    }
+    else {
+      for (const [key, effect] of Object.entries(currentPermissions)) {
+        if (effect !== 'deny')
+          nextPermissions[key] = effect
+      }
+    }
+
+    await httpRequest<Record<string, unknown>>(
+      'PUT',
+      `/api/v1/admin/roles/${encodeURIComponent(role)}/permissions`,
+      { body: { permissions: nextPermissions } },
+    )
+
+    return
+  }
+
   await delay()
   database().resetRoleOverride(role, assertPermission('permission:write'))
 }

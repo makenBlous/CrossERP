@@ -11,6 +11,18 @@ import MetaLayouts from 'vite-plugin-vue-meta-layouts'
 import vuetify from 'vite-plugin-vuetify'
 import svgLoader from 'vite-svg-loader'
 
+const apiProxyTarget = process.env.VITE_API_PROXY_TARGET
+const apiProxyConfig = apiProxyTarget
+  ? {
+      proxy: {
+        '/api': {
+          target: apiProxyTarget,
+          changeOrigin: true,
+        },
+      },
+    }
+  : {}
+
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
@@ -100,10 +112,15 @@ export default defineConfig({
     chunkSizeWarningLimit: 5000,
   },
   server: {
+    ...apiProxyConfig,
+
     // 启动后预先编译入口和常用页面，减少第一次打开时的等待
     warmup: {
       clientFiles: ['./src/main.ts', './src/App.vue', './src/layouts/*.vue', './src/pages/login.vue', './src/pages/dashboard/index.vue'],
     },
+  },
+  preview: {
+    ...apiProxyConfig,
   },
   optimizeDeps: {
     exclude: ['vuetify'],

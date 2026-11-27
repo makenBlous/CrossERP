@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-11-27（Asia/Shanghai） / Stage 1 收尾 / `P1-CLOSE (FIX-6)` SQLite 包级独立验收通过并合入 `main`（MySQL 8.4 挂账待专用服务器补验），准备进入 `Stage 2 (FE-P0P1)`。
+> **最后更新：** 2026-11-28（Asia/Shanghai） / Stage 2 收尾 / `FE-P0P1` 隔离端口 `mock/real` 双跑验收与全套门禁通过（首批 61 页 / 155 个 `/api/v1` 接口完成双轨对接；MySQL 8.4 继续按路径 B 挂账），准备进入 `Stage 3 (P2-BACKEND)`。
 
 ## 1. 项目定位
 
@@ -16,7 +16,7 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 
 - 后端：Python 3.12+、uv、FastAPI、SQLAlchemy 2、Alembic、Pydantic 2、Typer；包名 `src/crosserp`，CLI `crosserp`，环境变量 `CROSSERP_` 前缀。
 - 数据库：正式环境 MySQL 8.4；本机演示和默认测试用 SQLite（默认路径 `~/.crosserp/data.db`，测试不得使用）；PostgreSQL 仅在明确满足替换条件时采用。金额 `Money = {amountMinor: int, currency}`，万分位整数（SCALE = 10000），禁止浮点。
-- 前端：`frontend/` 为 Vue 3 + TypeScript + Vuetify 3 + Vite，复用本机 Vuexy 参考的静态原型；API 仍是 mock，不能称为已接后端。历史 Jinja 网页仍在 `src/crosserp/web`。
+- 前端：`frontend/` 为 Vue 3 + TypeScript + Vuetify 3 + Vite（复用 Vuexy 参考实现）；默认仍以 `VITE_API_MODE=mock` 运行保持静态演示零回归，已完成 `FE-P0P1` 双轨切换（`http.ts` + `scripts/export_openapi_ts.py` + `A04/A05` + P0/P1 首批 **61 页 / 155 个 `/api/v1` 接口**），`P2–P5` 模块仍按分期挂在 mock 下随后端交付滚动接入。历史 Jinja 网页仍在 `src/crosserp/web`。
 - 目标接口：Vue 前端所需 `/api/v1` JSON 以 08 v4、实体目录和 OpenAPI 草案为准，不要从页面 mock 反推。
 
 仓库根目录（`D:\make\write\work\CrossERP`）主要包含：`src/crosserp/`（后端，含 `api`、`platform`、`iam`、`catalog`、`connectors`、`recon`、`profit`、`ledger`、`approval`、`audit`、`agent` 等）、`tests/`、`frontend/`、`docs/`（`design/`、`tasks/`、`backend/`、`dev/`、`domains/`、`adr/`）、`scripts/`、`config/`、`deploy/`、`AGENTS.md`。功能工作树在仓库外的 `D:\make\write\work\CrossERP-wt\<树名>`，不是仓库内目录。
@@ -100,10 +100,12 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 
 核实时间：2026-11-27（Asia/Shanghai）。命令：`git log -n 10 --oneline`、`git worktree list`、`check_api_contract.py`。
 
-- **main 基线：** `5943f00` → 本次 `Stage 1 (P1-CLOSE / FIX-6)` `--no-ff` 合入提交。P0 与 P1（商品目录、数据进入、财务快赢共 **155 个 `/api/v1` 操作**，含 P1 的 67 个端点）**已通过 SQLite 包级独立验收并放行**（业务表 **74 张**、Alembic 迁移 **45 个**；`test_p1_role_ai_matrix.py` 6 passed，`test_p1_three_paths.py` 及相关套件 56 passed，`test_migrations.py` 6 passed，`check_merge_guard.py` 0 命中，独立只读验收结论 `通过`）。期间捕获并修复了 `SkuMapping.confirm` / `SkuCost.create` 在高风险审批截断前绕过店铺范围校验、`Sku.update` 投射与 `SkuCost.create` `auto_effective` 投射落库 3 项生产代码缺陷（`2b76261`）。
-- **当前待执行队列**：按 [MASTER_PLAN.md](tasks/MASTER_PLAN.md) 紧接启动 **`Stage 2 (FE-P0P1)`**（前端 `http.ts` 底座 + `A04/A05` + P0/P1 共 61 页切真实 `/api/v1` 并双跑验收），随后推进 `Stage 3 (P2-BACKEND)`。
-- **MySQL 8.4 挂账项**：按 2026-11-27 拍板（路径 B），`Stage 1` 期间专用服务器 MySQL 8.4 连接串尚未配置，MySQL 迁移往返与 `-m db` 实测记为「未验证（待专用服务器部署就绪后补验）」并持续在此挂账。
-- **工作树状态**：`stage1-p1-close` 合入后拆除，仅保留主工作区 `D:\make\write\work\CrossERP`。没有碰 `~/.crosserp`。
+- **main 基线：** `e074267`（Stage 1 `P1-CLOSE`）→ 本次 `Stage 2 (FE-P0P1)` `--no-ff` 合入提交。
+  - **Stage 1 (`P1-CLOSE / FIX-6`)**：P0+P1 共 **155 个 `/api/v1` 操作**（含 74 张表 / 45 个迁移）通过 SQLite 独立验收并修复 `2b76261`。
+  - **Stage 2 (`FE-P0P1`)**：完成零依赖 OpenAPI TS 生成器（`scripts/export_openapi_ts.py` -> `frontend/src/types/openapi.generated.ts`，535 操作 / 145 Schema 零 `any`）、统一 HTTP 底座（`frontend/src/api/http.ts`，CSRF/Cookie/`RF-4` 独立幂等键/全局 `AbortController`）、`A04/A05` 密码页、`RF-5` 真实会话/权限快照、`#11/#12/#14/#27` 契约调整及 6 个角色覆盖函数 `@deprecated` 替代，接通 P0+P1 **155 个 `/api/v1` 接口（前端累计切通首批 61 页）**；`scripts/verify_fe_real_p0p1.py` 在隔离端口 `18101/18102` `mock/real` 双跑全部通过，`vue-tsc`/`eslint`/`vite build`/`pytest`/`ruff`/`mypy src` 全绿，未改 `src/crosserp/`。
+- **当前待执行队列**：按 [MASTER_PLAN.md](tasks/MASTER_PLAN.md) 启动 **`Stage 3 (P2-BACKEND)`**（先制定精确子计划，按微批次推进 `P2-00 WarehouseScope` → `P2-01` → `P2-02` 共 115 接口）。
+- **MySQL 8.4 挂账项**：按 2026-11-27 拍板（路径 B），`Stage 1` 与 `Stage 2` 期间专用服务器 MySQL 8.4 连接串尚未配置，MySQL 迁移往返与 `-m db` 实测记为「未验证（待专用服务器部署就绪后补验）」并持续在此挂账。
+- **工作树状态**：`stage2-fe-p0p1` 合入并解除 `node_modules` 联接后拆除，仅保留主工作区 `D:\make\write\work\CrossERP`。没有碰 `~/.crosserp`。
 
 ## 7. 自主决策记录摘要
 
@@ -167,6 +169,8 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 56. Stage 1（2026-11-27）：P4 `PUT /agent/mode` 上线前，“AI 关”以真人 `ActorType.HUMAN` 走通及 `ActionDispatcher(ai_enabled=False/ai_mode="off")` 拦截非只读 Agent 动作（`AI_MODE_OFF`）作为口径验证。
 57. Stage 1（2026-11-27）：三路径测试按 `ingest_project._ACTION_DEFINITIONS` 校验 4 个已登记投射动作，其余 27 个 P1 写动作验证双路径一致性并在 `TWO_PATH_ONLY_REASONS` 登记原因。
 58. Stage 1（2026-11-27）：所有 Windows 隔离 `pytest` 命令强制显式追加 `--basetemp` 隔离目录，避免系统共享 `%TEMP%\pytest-of-cimi\pytest-current` 引发 `[WinError 5]` 权限锁。
+59. Stage 2（2026-11-28，`Ruling #59`）：因宿主 `pnpm@12.23.0` 在目录联接下运行 `pnpm exec` 会同步改坏主仓相对符号链接，授权用原生 `pnpm@10.6.1` 在断开联接后冻结离线恢复主仓 `frontend/node_modules`，此后所有工作树禁用 `pnpm`/`pnpm exec`/`npx`，一律改用纯 `node node_modules/...` 命令（联接树同步复制 gitignored 的 `icons.css`）。
+60. Stage 2（2026-11-28）：并行 `Workspace="share"` 工作副本开工必先 `git fetch` + `checkout --detach FETCH_HEAD` 对齐阶段最新基线；同时记入双跑暴露的 2 项现有后端观测（`catalog_category` 等部分历史路由未挂载 `_write_guard`、`ApproverResolver._candidates` 仅按 `admin`/`finance` 筛选审批人），留待后续阶段按设计统筹补齐，本阶段不擅动 `src/crosserp/`。
 
 ## 8. 更新规则
 

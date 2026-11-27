@@ -5,10 +5,38 @@
 import { toRaw } from 'vue'
 import { FlowError } from '@/mocks/services/errors'
 import { useMockDbStore } from '@/stores/mockdb'
+import { usePermissionStore } from '@/stores/permissions'
 import { useSessionStore } from '@/stores/session'
 import type { Actor } from '@/types/entities'
 import { type AppAction, can } from '@/utils/permission'
 import { effectivePermission, roleSubject } from '@/utils/permission-engine'
+
+interface PermissionStoreSnapshotLike {
+  realPermissions?: readonly string[] | null
+}
+
+let realPermissionSnapshot: ReadonlySet<string> | null = null
+
+/** 绑定或清空真实模式下的有效权限快照；传 null 时回退到演示角色引擎。 */
+export function setRealPermissionSnapshot(permissions: readonly string[] | null): void {
+  realPermissionSnapshot = permissions === null ? null : new Set(permissions)
+}
+
+/** 读取当前已绑定的真实权限快照。 */
+export function getRealPermissionSnapshot(): ReadonlySet<string> | null {
+  return realPermissionSnapshot
+}
+
+function resolveRealPermissionSet(): ReadonlySet<string> | null {
+  if (realPermissionSnapshot !== null)
+    return realPermissionSnapshot
+
+  const permissionStore = usePermissionStore() as unknown as PermissionStoreSnapshotLike
+  if (Array.isArray(permissionStore.realPermissions))
+    return new Set(permissionStore.realPermissions)
+
+  return null
+}
 
 export function delay(ms = 160) {
   return new Promise<void>(resolve => {
@@ -53,6 +81,14 @@ export function assertCan(action: AppAction) {
 
 /** 服务层统一权限入口：显式拒绝优先，不能依赖页面上的视觉隐藏。 */
 export function assertPermission(permissionKey: string) {
+  const realPermissions = resolveRealPermissionSet()
+  if (realPermissions !== null) {
+    if (!realPermissions.has(permissionKey))
+      throw new FlowError(`当前用户没有权限：${permissionKey}`, { code: 'PERMISSION_DENIED', status: 403 })
+
+    return currentActor()
+  }
+
   const session = useSessionStore()
   const result = effectivePermission(roleSubject(session.role, session.userId), permissionKey)
   if (!result.allowed)
@@ -62,6 +98,10 @@ export function assertPermission(permissionKey: string) {
 }
 
 export function canPermission(permissionKey: string) {
+  const realPermissions = resolveRealPermissionSet()
+  if (realPermissions !== null)
+    return realPermissions.has(permissionKey)
+
   const session = useSessionStore()
 
   return effectivePermission(roleSubject(session.role, session.userId), permissionKey).allowed

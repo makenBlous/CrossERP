@@ -171,16 +171,16 @@ Run: `uv run python scripts/check_merge_guard.py --base <stage1_base_sha> --head
 - Produces (`scripts/export_openapi_ts.py`): `generate_ts_from_spec(spec_path: Path) -> str`（零新 npm 依赖，解析 `Money`、`ErrorCode` 与具名 `components.schemas`）。
 - Produces (`frontend/src/api/http.ts`): `export type RealModuleKey = 'auth' | 'platform' | 'iam' | 'audit' | 'approvals' | 'catalog' | 'ingest' | 'finance'`, `export function isRealModule(moduleKey: RealModuleKey): boolean`, `export async function httpRequest<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, options?: { body?: unknown; query?: Record<string, string | number | boolean | undefined>; idempotencyKey?: string; signal?: AbortSignal }): Promise<T>`, `export function abortAllPendingRequests(): void`.
 
-- [ ] **Step 1: 编写 `test_export_openapi_ts.py` 失败测试（先红）**
+- [x] **Step 1: 编写 `test_export_openapi_ts.py` 失败测试（先红）**
 
 断言 `generate_ts_from_spec(Path("docs/design/08/openapi-draft.yaml"))` 产出包含 `export interface Money`（`amountMinor: number; currency: string`）、`export type ErrorCode` 及至少一个具名业务 schema，且无 `any`。
 
-- [ ] **Step 2: 运行测试验证失败**
+- [x] **Step 2: 运行测试验证失败**
 
 Run: `uv run pytest -q tests/unit/test_export_openapi_ts.py`
 Expected: FAIL (`ModuleNotFoundError` / `FileNotFoundError`).
 
-- [ ] **Step 3: 实现 `scripts/export_openapi_ts.py` 并生成 `frontend/src/types/openapi.generated.ts`；编写 `frontend/src/api/http.ts`（`Model="inherit"`）**
+- [x] **Step 3: 实现 `scripts/export_openapi_ts.py` 并生成 `frontend/src/types/openapi.generated.ts`；编写 `frontend/src/api/http.ts`（`Model="inherit"`）**
 
 `http.ts` 要求：
 1. 默认 `VITE_API_MODE !== 'real'` 时 `isRealModule()` 恒为 `false`；
@@ -189,12 +189,12 @@ Expected: FAIL (`ModuleNotFoundError` / `FileNotFoundError`).
 4. 使用全局 `AbortController` 集合追踪在途请求，供 `abortAllPendingRequests()` 一键中断；
 5. 解析后端 `{code, message, details, requestId}` 抛出 `FlowError`，遇 `401` 中断在途请求并跳转 `loginPageHref()`。
 
-- [ ] **Step 4: 验证生成器单测与前端 `vue-tsc` 通过**
+- [x] **Step 4: 验证生成器单测与前端 `vue-tsc` 通过**
 
-Run: `uv run pytest -q tests/unit/test_export_openapi_ts.py; Push-Location frontend; pnpm exec vue-tsc --noEmit; Pop-Location`
+Run: `uv run pytest -q tests/unit/test_export_openapi_ts.py; Push-Location frontend; node node_modules/vue-tsc/bin/vue-tsc.js --noEmit; Pop-Location`
 Expected: PASS（exit code 0）。
 
-- [ ] **Step 5: 提交并独立只读验收**
+- [x] **Step 5: 提交并独立只读验收**
 
 ---
 
@@ -208,36 +208,36 @@ Expected: PASS（exit code 0）。
 - Consumes: `httpRequest`, `isRealModule`, `abortAllPendingRequests`（来自 Task 4）。
 - Produces: `fetchCurrentMe()`, `resolveWorkflowRule(entity: string, action: string)`、A04/A05 页面及真实登录/登出/切换账号状态机。
 
-- [ ] **Step 1: 在真实模式下为 `session.ts` / `permissions.ts` 对接 `GET /api/v1/auth/me` 与登出中断逻辑**
+- [x] **Step 1: 在真实模式下为 `session.ts` / `permissions.ts` 对接 `GET /api/v1/auth/me` 与登出中断逻辑**
 
 登出或账号切换时立即调用 `abortAllPendingRequests()` 并清空 `permissions` 有效权限集（覆盖 **RF-5**）；`mock` 模式完全保持原有行为不变。
 
-- [ ] **Step 2: 新建 `forgot-password.vue` (A04) 与 `reset-password.vue` (A05) 并接入 `POST /api/v1/auth/forgot-password` / `reset-password`**
+- [x] **Step 2: 新建 `forgot-password.vue` (A04) 与 `reset-password.vue` (A05) 并接入 `POST /api/v1/auth/forgot-password` / `reset-password`**
 
 复用现有 Vuetify/Vuexy 登录页卡片结构，不新增第三方依赖。
 
-- [ ] **Step 3: 跑 `vue-tsc`、`eslint` 与 `vite build` 并还原自动生成的 `.d.ts` 文件**
+- [x] **Step 3: 跑 `vue-tsc`、`eslint` 与 `vite build` 并还原自动生成的 `.d.ts` 文件**
 
-Run: `Push-Location frontend; pnpm exec vue-tsc --noEmit; pnpm exec eslint src/pages/forgot-password.vue src/pages/reset-password.vue src/api/foundation.ts src/stores/session.ts src/stores/permissions.ts; pnpm exec vite build; Pop-Location; git checkout -- frontend/auto-imports.d.ts frontend/components.d.ts frontend/typed-router.d.ts`
+Run: `Push-Location frontend; node node_modules/vue-tsc/bin/vue-tsc.js --noEmit; node node_modules/eslint/bin/eslint.js src/pages/forgot-password.vue src/pages/reset-password.vue src/api/foundation.ts src/stores/session.ts src/stores/permissions.ts -c .eslintrc.cjs --ext .ts,.js,.cjs,.vue,.tsx,.jsx; node node_modules/vite/bin/vite.js build; Pop-Location; git checkout -- frontend/auto-imports.d.ts frontend/components.d.ts frontend/typed-router.d.ts`
 Expected: PASS（exit code 0）。
 
-- [ ] **Step 4: 提交并独立只读验收**
+- [x] **Step 4: 提交并独立只读验收**
 
 ---
 
 ### Task 6: 并行切换 P0 治理、P1 商品导入与 P1 财务快赢 Service 层
 
-> **受控并行（3 路 `Workspace="share"`）**：Task 4 & 5 合入阶段树后并行派发 6A / 6B / 6C；每路均在各自独立目录内 `mklink /J` 联接 `node_modules`，提交前还原 `.d.ts`，结束前先 `rmdir` 解除联接再返回。
+> **受控并行（3 路 `Workspace="share"`）**：Task 4 & 5 合入阶段树后并行派发 6A / 6B / 6C；每路均在各自独立目录内 `mklink /J` 联接 `node_modules` 并使用纯 `node` 命令（严禁在联接工作树运行 `pnpm exec`），提交前还原 `.d.ts`，结束前先 `rmdir` 解除联接再返回。
 
 **Files（三路正交写入集）:**
 - **6A (`Model="inherit"`)**: `frontend/src/api/{account.ts,admin.ts,audit-module.ts,approvals.ts,gap-c.ts}`（含契约调整 `#11–#14` 审计统一查询、废弃 6 个角色覆盖函数改走 `PUT /api/v1/admin/roles/{id}/permissions`、`approvals/{id}/decide` 与 `initiator-confirm`）。
 - **6B (`Model="inherit"`)**: `frontend/src/api/catalog.ts` 及导入溯源调用点（28 个目录接口 + 12 个导入 + 3 个溯源；含契约调整 `#27` 组合装改为 `POST /api/v1/catalog/bundles/deactivate`）。
 - **6C (`Model="inherit"`)**: `frontend/src/api/finance.ts`（结算、对账、异常、利润、科目、汇率、费用映射、导出 24 个接口）。
 
-- [ ] **Step 1: 为三路导出 Function Signatures 与 OpenAPI `openapi.generated.ts` 兼容类型断言**
-- [ ] **Step 2: 在各文件内部按 `isRealModule(...)` 双轨适配 HTTP 请求与参数/响应结构映射（保留全部导出签名与页面零修改）**
-- [ ] **Step 3: 各路独立跑 `vue-tsc`、`eslint`、`vite build`，还原 `.d.ts`，解除联接并提交**
-- [ ] **Step 4: 主控对 6A/6B/6C 依次执行 `check_merge_guard.py` + 独立只读验收并合回 `stage2-fe-p0p1`**
+- [x] **Step 1: 为三路导出 Function Signatures 与 OpenAPI `openapi.generated.ts` 兼容类型断言**
+- [x] **Step 2: 在各文件内部按 `isRealModule(...)` 双轨适配 HTTP 请求与参数/响应结构映射（保留全部导出签名与页面零修改）**
+- [x] **Step 3: 各路独立跑 `vue-tsc`、`eslint`、`vite build`，还原 `.d.ts`，解除联接并提交**
+- [x] **Step 4: 主控对 6A/6B/6C 依次执行 `check_merge_guard.py` + 独立只读验收并合回 `stage2-fe-p0p1`**
 
 ---
 
@@ -247,9 +247,9 @@ Expected: PASS（exit code 0）。
 - Create: `scripts/verify_fe_real_p0p1.py`（或等价双跑端到端脚本，校验 P0/P1 核心流在隔离后端真实接口与 mock 模式下行为一致）
 - Modify: `docs/tasks/README.md`, `docs/PROJECT_MEMORY.md`
 
-- [ ] **Step 1: 在隔离端口（如后端 `18101`、前端预览 `18102`）启动指向隔离 SQLite 测试库的 FastAPI 与真实模式前端构建产物**
-- [ ] **Step 2: 跑通 `mock` 与 `real` 双跑验证（登录 → `auth/me` → 权限拦截 404/403 → SKU/组合装/导入 → 财务对账/审批决定/审计查询 → 401/登出取消在途请求）并确认万分位金额一致**
-- [ ] **Step 3: 关闭测试服务，跑全量前端检查（`vue-tsc`、`eslint`、`vite build`、还原 `.d.ts`）与 `check_merge_guard.py` 并通过独立只读验收**
+- [x] **Step 1: 在隔离端口（如后端 `18101`、前端预览 `18102`）启动指向隔离 SQLite 测试库的 FastAPI 与真实模式前端构建产物**
+- [x] **Step 2: 跑通 `mock` 与 `real` 双跑验证（登录 → `auth/me` → 权限拦截 404/403 → SKU/组合装/导入 → 财务对账/审批决定/审计查询 → 401/登出取消在途请求）并确认万分位金额一致**
+- [x] **Step 3: 关闭测试服务，跑全量前端检查（`vue-tsc`、`eslint`、`vite build`、还原 `.d.ts`）与 `check_merge_guard.py` 并通过独立只读验收**
 - [ ] **Step 4: `--no-ff` 合回 `main`，更新 `PROJECT_MEMORY.md`（累计前端接入 61 页），解除联接并拆除工作树**
 
 ---

@@ -9,7 +9,9 @@ import authV2MaskLight from '@images/pages/misc-mask-light.png'
 import NavBarI18n from '@core/components/I18n.vue'
 import { VNodeRenderer } from '@layouts/components/VNodeRenderer'
 import { themeConfig } from '@themeConfig'
+import { isRealModule } from '@/api/http'
 import NavbarThemeSwitcher from '@/layouts/components/NavbarThemeSwitcher.vue'
+import { FlowError } from '@/mocks/services/errors'
 import { useSessionStore } from '@/stores/session'
 
 definePage({
@@ -32,6 +34,8 @@ const form = ref({
 
 const isPasswordVisible = ref(false)
 const password = ref('')
+const errorMessage = ref('')
+const submitting = ref(false)
 
 const authThemeImg = useGenerateImageVariant(
   authV2LoginIllustrationLight,
@@ -43,13 +47,39 @@ const authThemeImg = useGenerateImageVariant(
 
 const authThemeMask = useGenerateImageVariant(authV2MaskLight, authV2MaskDark)
 
-function submit() {
-  session.login(form.value.username)
-  password.value = ''
+async function submit() {
+  errorMessage.value = ''
 
   const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/dashboard'
 
-  router.push(redirect)
+  if (!isRealModule('auth')) {
+    session.login(form.value.username)
+    password.value = ''
+    router.push(redirect)
+
+    return
+  }
+
+  if (!form.value.username.trim() || !password.value) {
+    errorMessage.value = '请输入用户名和密码'
+
+    return
+  }
+
+  submitting.value = true
+  try {
+    await session.loginWithCredentials(form.value.username, password.value)
+    password.value = ''
+    await router.push(redirect)
+  }
+  catch (error: unknown) {
+    errorMessage.value = error instanceof FlowError || error instanceof Error
+      ? error.message
+      : '登录失败，请检查账号和密码'
+  }
+  finally {
+    submitting.value = false
+  }
 }
 </script>
 
@@ -120,11 +150,20 @@ function submit() {
         </VCardText>
         <VCardText>
           <VAlert
+            v-if="!isRealModule('auth')"
             type="info"
             variant="tonal"
             class="mb-4"
           >
             {{ t('login.hint') }}
+          </VAlert>
+          <VAlert
+            v-if="errorMessage"
+            type="error"
+            variant="tonal"
+            class="mb-4"
+          >
+            {{ errorMessage }}
           </VAlert>
           <VForm @submit.prevent="submit">
             <VRow>
@@ -161,6 +200,8 @@ function submit() {
                 <VBtn
                   block
                   type="submit"
+                  :loading="submitting"
+                  :disabled="submitting"
                 >
                   {{ t('login.submit') }}
                 </VBtn>

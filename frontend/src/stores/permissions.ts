@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
-import { computeEffectivePermissions, narrowAiPermissions } from '@/utils/permission-engine'
+import { isRealModule } from '@/api/http'
+import { setRealPermissionSnapshot } from '@/api/mock-client'
 import type { EffectivePermission, PermissionSubject, TemporaryGrant, UserPermissionOverride } from '@/types/foundation'
+import { computeEffectivePermissions, narrowAiPermissions } from '@/utils/permission-engine'
 
 const OVERRIDE_KEY = 'crosserp-permission-overrides'
 
@@ -20,15 +22,65 @@ export const usePermissionStore = defineStore('permissions', {
     overrides: readOverrides<UserPermissionOverride>(OVERRIDE_KEY),
     temporaryGrants: [] as TemporaryGrant[],
     aiNarrowing: {} as Record<string, string[]>,
+    realPermissions: null as string[] | null,
   }),
   getters: {
-    effective: state => (subject: PermissionSubject): EffectivePermission[] => computeEffectivePermissions({
-      ...subject,
-      overrides: state.overrides,
-      temporaryGrants: state.temporaryGrants,
-    }),
+    effective: state => (subject: PermissionSubject): EffectivePermission[] => {
+      const base = computeEffectivePermissions({
+        ...subject,
+        overrides: state.overrides,
+        temporaryGrants: state.temporaryGrants,
+      })
+
+      if (state.realPermissions === null) {
+        if (isRealModule('auth')) {
+          return base.map(item => ({
+            ...item,
+            allowed: false,
+            sources: [],
+            deniedBy: ['服务端权限未就绪'],
+          }))
+        }
+
+        return base
+      }
+
+      const allowedSet = new Set(state.realPermissions)
+
+      const mapped = base.map(item => ({
+        ...item,
+        allowed: allowedSet.has(item.permissionKey),
+        sources: allowedSet.has(item.permissionKey) ? ['服务端真实权限'] : [],
+        deniedBy: allowedSet.has(item.permissionKey) ? [] : ['服务端未授予'],
+      }))
+
+      const existingKeys = new Set(mapped.map(item => item.permissionKey))
+      for (const permissionKey of allowedSet) {
+        if (!existingKeys.has(permissionKey)) {
+          mapped.push({
+            permissionKey,
+            allowed: true,
+            sources: ['服务端真实权限'],
+            deniedBy: [],
+            dataScopes: [],
+          })
+        }
+      }
+
+      return mapped
+    },
   },
   actions: {
+    setServerPermissions(keys: string[] | null) {
+      this.realPermissions = keys === null ? null : [...keys]
+      setRealPermissionSnapshot(this.realPermissions)
+    },
+    resetRealSession() {
+      this.realPermissions = null
+      this.temporaryGrants = []
+      this.aiNarrowing = {}
+      setRealPermissionSnapshot(null)
+    },
     saveOverride(override: UserPermissionOverride) {
       this.overrides = [...this.overrides.filter(item => item.id !== override.id), override]
       if (typeof sessionStorage !== 'undefined')
