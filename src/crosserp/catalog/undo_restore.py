@@ -20,6 +20,7 @@ from crosserp.db.schema import (
     CleansingIssue,
     DedupCandidate,
     ImportBatch,
+    InventoryAlert,
     InventoryDoc,
     Issue,
     Listing,
@@ -203,6 +204,17 @@ def _bundle(row: Bundle, before: dict[str, Any]) -> None:
 def _inventory_doc(row: InventoryDoc, before: dict[str, Any]) -> None:
     if "status" in before:
         row.status = str(before["status"])
+
+
+def _inventory_alert(row: InventoryAlert, before: dict[str, Any]) -> None:
+    if "status" in before:
+        row.status = str(before["status"])
+    if "ackedBy" in before:
+        raw_acked_by = before["ackedBy"]
+        row.acked_by = None if raw_acked_by is None else UUID(str(raw_acked_by))
+    if "ackedAt" in before:
+        raw_acked_at = before["ackedAt"]
+        row.acked_at = None if raw_acked_at is None else datetime.fromisoformat(str(raw_acked_at))
 
 
 def _snake(name: str) -> str:
@@ -524,6 +536,7 @@ _MODEL = {
     "Store": Store,
     "Warehouse": Warehouse,
     "InventoryDoc": InventoryDoc,
+    "InventoryAlert": InventoryAlert,
     "IngestBatch": ImportBatch,
     "DedupCandidate": DedupCandidate,
     "CleansingIssue": CleansingIssue,
@@ -532,6 +545,7 @@ _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "Store": _store,
     "Warehouse": _warehouse,
     "InventoryDoc": _inventory_doc,
+    "InventoryAlert": _inventory_alert,
     "Brand": _brand,
     "Category": _category,
     "Listing": _listing,
@@ -546,6 +560,7 @@ _RESTORABLE = {
     "Store": frozenset({"name", "platform", "marketplace", "currency", "legalEntity"}),
     "Warehouse": frozenset({"name", "kind", "country", "owner", "status", "version"}),
     "InventoryDoc": frozenset({"status"}),
+    "InventoryAlert": frozenset({"status", "ackedBy", "ackedAt"}),
     "Brand": frozenset({"name", "active"}),
     "Category": frozenset({"name", "active"}),
     "Listing": frozenset({"status", "asin"}),

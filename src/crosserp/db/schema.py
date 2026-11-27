@@ -474,6 +474,48 @@ class StockCountLine(Base):
     count_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
+class InventoryAlert(Base):
+    """库存预警记录 (低于安全库存、积压与 30 天临期)."""
+
+    __tablename__ = "inventory_alert"
+    __table_args__ = (
+        UniqueConstraint(
+            "warehouse_id",
+            "internal_sku",
+            "batch_key",
+            "kind",
+            name="uq_inv_alert_wh_sku_batch_kind",
+        ),
+        Index("ix_inventory_alert_warehouse_id", "warehouse_id"),
+        Index("ix_inventory_alert_internal_sku", "internal_sku"),
+        Index("ix_inventory_alert_batch_id", "batch_id"),
+        Index("ix_inventory_alert_kind", "kind"),
+        Index("ix_inventory_alert_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=False
+    )
+    internal_sku: Mapped[str] = mapped_column(String(128), nullable=False)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("batch.id"), nullable=True
+    )
+    batch_key: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
+    current_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    threshold_qty: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expires_at: Mapped[date | None] = mapped_column(Date(), nullable=True)
+    acked_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=True
+    )
+    acked_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
 class Category(Base):
     """商品类目树。版本由实体动作版本链同步维护。"""
 
