@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-11-28（Asia/Shanghai） / Stage 5B & P3 包级关账收口 / 完成迁移 `0062_p3_tax_exp_twin`（全库 **146 张业务表**）及 `tax`/`claims-policies`/`loans-trips-budgets`/`twin-state-drifts`/`twin-scenarios` 共 **45 接口**，累计交付 P3 全部 **86 接口**（后端总计 **356 个 `/api/v1` 接口** = P0+P1 155 + P2 115 + P3 86），通过全套门禁、P3 `21 角色×AI` 矩阵与三路径/唯一写账出口/推演零正式库写入闭环及独立终审（MySQL 8.4 按 D4 路径 B 挂账），下一步进入 `Stage 6 (FE-P3)`（前端财务总账与数字孪生切换，累计 109 → 152 页）。
+> **最后更新：** 2026-11-28（Asia/Shanghai） / Stage 6 (FE-P3) 前端切换与双跑验收收口 / 完成 `STAGE6_REAL_MODULES`（19 模块）与统一审批决议底座 `_p3-approval.ts`，切换 `finance`/`fin-gl`/`fin-cost`/`gap-a`/`scoped-reads`/`twin`（15 接口）+ `dashboard`，落地契约 `#1–#2`/`#5–#6`；经 `scripts/verify_fe_real_p3.py` 隔离端口 `18121/18122` 双跑端到端全绿验收，前端累计真实接入 **152 页 / 356 个 `/api/v1` 接口**（默认 `VITE_API_MODE=mock` 零回归；MySQL 8.4 按 D4 路径 B 挂账），下一步进入 `Stage 7 (P4-00-SPIKE)` 抛弃型技术探针。
 
 ## 1. 项目定位
 
@@ -16,7 +16,7 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 
 - 后端：Python 3.12+、uv、FastAPI、SQLAlchemy 2、Alembic、Pydantic 2、Typer；包名 `src/crosserp`，CLI `crosserp`，环境变量 `CROSSERP_` 前缀。
 - 数据库：正式环境 MySQL 8.4；本机演示和默认测试用 SQLite（默认路径 `~/.crosserp/data.db`，测试不得使用）；PostgreSQL 仅在明确满足替换条件时采用。金额 `Money = {amountMinor: int, currency}`，万分位整数（SCALE = 10000），禁止浮点。
-- 前端：`frontend/` 为 Vue 3 + TypeScript + Vuetify 3 + Vite（复用 Vuexy 参考实现）；默认仍以 `VITE_API_MODE=mock` 运行保持静态演示零回归，已完成 `FE-P0P1`（61 页 / 155 接口）与 `FE-P2`（Task 37–44，切换 `STAGE4_REAL_MODULES` 共 15 模块，累计真实接入 **109 页 / 270 个 `/api/v1` 接口**），`P3–P5` 模块（`INT01–INT05`、`W08`、`SYS19–SYS20` 等）仍按分期挂在 mock 下随后端交付滚动接入。历史 Jinja 网页仍在 `src/crosserp/web`。
+- 前端：`frontend/` 为 Vue 3 + TypeScript + Vuetify 3 + Vite（复用 Vuexy 参考实现）；默认仍以 `VITE_API_MODE=mock` 运行保持静态演示零回归，已完成 `FE-P0P1`（61 页 / 155 接口）、`FE-P2`（109 页 / 270 接口）与 `FE-P3`（`STAGE6_REAL_MODULES` 共 19 模块，累计真实接入 **152 页 / 356 个 `/api/v1` 接口**），`P4–P5` 模块（`INT01–INT05`、`W08`、`SYS19–SYS20`、HR/Office/CRM/Ads、Agent/KB 等）仍按分期挂在 mock 下随后端交付滚动接入。历史 Jinja 网页仍在 `src/crosserp/web`。
 - 目标接口：Vue 前端所需 `/api/v1` JSON 以 08 v4、实体目录和 OpenAPI 草案为准，不要从页面 mock 反推。
 
 仓库根目录（`D:\make\write\work\CrossERP`）主要包含：`src/crosserp/`（后端，含 `api`、`platform`、`iam`、`catalog`、`connectors`、`recon`、`profit`、`ledger`、`approval`、`audit`、`agent` 等）、`tests/`、`frontend/`、`docs/`（`design/`、`tasks/`、`backend/`、`dev/`、`domains/`、`adr/`）、`scripts/`、`config/`、`deploy/`、`AGENTS.md`。功能工作树在仓库外的 `D:\make\write\work\CrossERP-wt\<树名>`，不是仓库内目录。
@@ -101,14 +101,15 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 
 核实时间：2026-11-28（Asia/Shanghai）。命令：`git log -n 12 --oneline`、`pytest`、`check_doc_links.py`、`check_api_contract.py`、`check_grants_cover_all_tables.py`、`check_merge_guard.py`。
 
-- **main 基线 + Stage 5 (P3-BACKEND) 收口：** `4ec354a`（`Stage 5A`）→ `Stage 5B (P3-TAX-EXP-TWIN)` 与 P3 包级关账完成（全库 **146 张业务表**、单链头 `0062_p3_tax_exp_twin`、后端累计 **356 个 `/api/v1` 接口** = P0+P1 155 + P2 115 + P3 86；前端累计真实接入 **109 页**）。
+- **main 基线 + Stage 6 (`FE-P3`) 收口：** `596e15c`（`Stage 5B & P3` 后端收口）→ `Stage 6 (FE-P3)` 完成（全库 **146 张业务表**、单链头 `0062_p3_tax_exp_twin`、后端累计 **356 个 `/api/v1` 接口**；前端累计真实接入 **152 页 / 356 接口**，默认保持 `mock` 零回归）。
   - **Stage 1 (`P1-CLOSE / FIX-6`)** & **Stage 2 (`FE-P0P1`)**：P0+P1 后端 **155 接口**（74 表 / 45 迁移）及前端首批 **61 页**双跑验收已合入。
   - **Stage 3A (`P2-00`) & Stage 3B (`P2-01`) & Stage 3C (`P2-02`)**：P2 全部 27 块 **115 接口**（迁移 `0043`–`0060`，全库 120 表，累计 270 接口）已通过隔离 SQLite 包级关账。
-  - **Stage 4 (`FE-P2`)**：完成 `sales` / `inv` / `proc` / `logi` / `notify` / `dash` + `reports` 服务切换、契约 `#3–#4`/`#15–#18`/`#22`、`gap-b` 12 键拆解与 `uuid_text_match`/`procurement.ts` 修复，经 `verify_fe_real_p2.py` 双跑全绿合入 `main @ 5a7d0e8`（累计 **109 页 / 270 接口**，默认保持 `mock` 零回归）。
-  - **Stage 5A (`P3-GL-FIN`) & Stage 5B (`P3-TAX-EXP-TWIN`)**：先后完成迁移 `0061_p3_gl_fin_core`（+14 表）与 `0062_p3_tax_exp_twin`（+12 表，全库 **146 表**），经 4 窗口滑动并发池交付 P3 全 10 块 **86 接口**（`Stage 5A` 41 + `Stage 5B` 45，累计 **356 接口**），叠加 P3 全 86 接口 `21 角色×AI` 矩阵、三路径一致性、唯一 `ledger/write_service.py` 写账出口、借贷逐分平衡、5 个中风险 24h 撤销与 `TwinScenario.simulate` 正式表零写入闭环。
-- **当前待执行队列**：进入 **`Stage 6: FE-P3`**（前端财务总账、成本报销、税务与数字孪生切换，累计 **109 → 152 页**）。
-- **MySQL 8.4 挂账项**：按 2026-11-27 拍板（D4 路径 B），本机 SQLite 放行推进，`Stage 1`–`Stage 5` MySQL 8.4 迁移往返与 `-m db` 实测继续记为「未验证（待专用服务器部署就绪后补验）」并在此挂账。
-- **工作树状态**：`stage5b-p3-close` 完成终审收口并合入 `main`；不触碰 `~/.crosserp/`。
+  - **Stage 4 (`FE-P2`)**：完成 `sales` / `inv` / `proc` / `logi` / `notify` / `dash` + `reports` 服务切换、契约 `#3–#4`/`#15–#18`/`#22`、`gap-b` 12 键拆解，经 `verify_fe_real_p2.py` 双跑全绿合入 `main @ 5a7d0e8`（累计 **109 页 / 270 接口**）。
+  - **Stage 5A (`P3-GL-FIN`) & Stage 5B (`P3-TAX-EXP-TWIN`)**：先后完成迁移 `0061_p3_gl_fin_core`（+14 表）与 `0062_p3_tax_exp_twin`（+12 表，全库 **146 表**），交付 P3 全 10 块 **86 接口**（累计 **356 接口**）及 P3 包级隔离 SQLite 关账合入 `main @ 596e15c`。
+  - **Stage 6 (`FE-P3`)**：完成 `STAGE6_REAL_MODULES`（19 模块）与 `_p3-approval.ts` 统一审批底座，切换 `finance`/`fin-gl`/`fin-cost`/`gap-a`/`scoped-reads`/`twin`（15 接口）+ `dashboard`，落地契约 `#1–#2`/`#5–#6`，经 `verify_fe_real_p3.py` 在隔离端口 `18121/18122` 双跑端到端全绿验收（累计 **152 页 / 356 接口**）。
+- **当前待执行队列**：进入 **`Stage 7: P4-00-SPIKE`**（DeerFlow SDK 独立 Worker 抛弃型技术探针）。
+- **MySQL 8.4 挂账项**：按 2026-11-27 拍板（D4 路径 B），本机 SQLite 放行推进，`Stage 1`–`Stage 6` MySQL 8.4 迁移往返与 `-m db` 实测继续记为「未验证（待专用服务器部署就绪后补验）」并在此挂账。
+- **工作树状态**：`stage6-fe-p3` 准备终审收口合入 `main`；不触碰 `~/.crosserp/`。
 
 ## 7. 自主决策记录摘要
 
@@ -183,6 +184,7 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 67. Stage 4（2026-11-28，`FE-P2` 收口）：启用 `STAGE4_REAL_MODULES`（15 模块）并切换 P2 6 大域（`sales`/`inv`/`proc`/`logi`/`notify`/`dash` + `reports`），落地契约 `#3–#4`/`#15–#18`/`#22` 与 `gap-b` 12 个 P2 键（`S09–S13`/`I12–I15`/`D05`/`SYS25–SYS26`），前端累计真实接入 **109 页 / 270 个 `/api/v1` 接口**（默认保持 `mock` 零回归）；双跑期间修复三库通用 `uuid_text_match`（`8564816`/`245e8ec`，解决 SQLite 下带连字符 UUID 列表 `q` 搜索空集）与 `procurement.ts:303` 空别名保护（`a9f91b6`）；经 `scripts/verify_fe_real_p2.py` 隔离端口 `mock / real` 双跑全绿收口（D4 路径 B 本地 SQLite 放行，MySQL 8.4 待专用服务器补验挂账），下一步进入 `Stage 5: P3-BACKEND`。
 68. Stage 5A（2026-11-28，P3 核心总账与资金成本 41 接口）：完成 P3 全 10 卡入库与单链迁移 `0061_p3_gl_fin_core`（新增 14 表并扩展 `voucher`/`settlement`/`issue`，全库 134 表，后端累计 `270 + 41 = 311` 个 `/api/v1` 接口）；所有凭证起草/修改/红字冲销/过账统一收敛至唯一出口 `src/crosserp/ledger/write_service.py`（07 A-5.2 到岸分摊尾差规则、方案 A 结算清分、07 B-5.3 结账 7 项清单及反结账申请人/原结账人双重职责分离）；经 4 窗口滑动并发池与独立只读验收闭环，MySQL 8.4 继续按路径 B 挂账待专用服务器补验。
 69. Stage 5B（2026-11-28，P3 税务、费用预算与数字孪生 45 接口 + P3 包级关账）：完成单链迁移 `0062_p3_tax_exp_twin`（新增 12 表，全库 **146 张业务表**，后端累计 `311 + 45 = 356` 个 `/api/v1` 接口），基于 `data_scope_filter` 落地 `src/crosserp/exp/scope.py`（全/部门/本人/出纳范围失败关闭，零修改 `iam/scope.py`），在 `undo_restore.py` 注册 Stage 5B 全部 5 个 `medium` 动作 24h 撤销；经 4 窗口滑动并发池交付 `tax`/`claims-policies`/`loans-trips-budgets`/`twin-state-drifts`/`twin-scenarios`，确保 `TwinDrift.resolve` 遵循 `open -> resolving`、钱账偏差不直接改账/禁 AI 接受、`TwinScenario.simulate` 正式表零写入、`promote` 逐条重验仅建草稿；完成 P3 全 86 接口 `21 角色×AI` 矩阵与三路径包级隔离 SQLite 关账，MySQL 8.4 按 D4 路径 B 挂账待专用服务器补验，下一步进入 `Stage 6 (FE-P3)`。
+70. Stage 6（2026-11-28，`FE-P3` 收口）：启用 `STAGE6_REAL_MODULES`（19 模块：`STAGE4_REAL_MODULES` + `gl`/`tax`/`exp`/`twin`）与统一审批决议底座 `_p3-approval.ts`，经 4 窗口滑动并发池完成 `finance.ts`（去 `assertGlMockOnly` 阻断）、`fin-gl.ts`/`fin-cost.ts`（契约 `#5` 到岸成本凭证与契约 `#6` 反结账经 `/approvals/{id}/decide`、`fallbackMatcher` 兼容 `resolution.effect.payload.reopenRequestId`）、`gap-a.ts`/`scoped-reads.ts`（契约 `#1` 报销与契约 `#2` 凭证审批统一入口、出口退税双向 `docType` 映射、`toSafeMinorInt` 万分位整数加固、`fetchScopedExpenses` 员工隔离）及 `twin.ts`（15 接口，模拟零写正式库、`CamelModel` 无浮点校验与严格裁剪）+ `dashboard.ts` 切换，前端累计真实接入 **152 页 / 356 个 `/api/v1` 接口**（默认 `mock` 零回归）；经 `scripts/verify_fe_real_p3.py` 隔离端口 `18121/18122` 下 `mock / real` 双跑端到端全绿验收，MySQL 8.4 继续按 D4 路径 B 挂账待专用服务器补验，下一步进入 `Stage 7 (P4-00-SPIKE)`。
 
 ## 8. 更新规则
 

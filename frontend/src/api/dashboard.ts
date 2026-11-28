@@ -1,5 +1,6 @@
 import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, canPermission, currentActor, database, delay, getRealPermissionSnapshot } from '@/api/mock-client'
+import { TWIN_ROUTE_REGISTRY, type TwinOverview, fetchTwinOverview } from '@/api/twin'
 import { projectCalendar, projectPeriods, projectTodos } from '@/mocks/project-ops'
 import { projectDashboard, projectStores } from '@/mocks/project'
 import { projectMyDashboard, projectMyTodos } from '@/mocks/services/home'
@@ -87,6 +88,7 @@ function buildDashboardPayload(
   storeRows: Store[],
   storeId: string,
   fallbackPeriod: string,
+  twinRaw?: TwinOverview | null,
 ): DashboardPayload {
   const summaryObj = isRecord(summaryRaw) ? summaryRaw : {}
   const homeObj = isRecord(homeRaw) ? homeRaw : {}
@@ -94,6 +96,12 @@ function buildDashboardPayload(
   const inventoryValue = parseInventoryValue(summaryObj.inventoryValue ?? homeObj.inventoryValue)
   const todoCount = Number(homeObj.todoCount ?? 0) || 0
   const alertCount = Number(homeObj.alertCount ?? 0) || 0
+
+  const twinOpenDrifts = twinRaw && typeof twinRaw.openDrifts === 'number' && Number.isFinite(twinRaw.openDrifts)
+    ? Math.max(0, Math.trunc(twinRaw.openDrifts))
+    : 0
+
+  const effectiveOpenIssues = alertCount > 0 ? alertCount : twinOpenDrifts
 
   const scopedStores = storeId !== 'all'
     ? storeRows.filter(item => item.id === storeId)
@@ -123,7 +131,7 @@ function buildDashboardPayload(
       grossMargin: 0,
       refundRate: 0,
       matchRate: 0,
-      openIssues: alertCount,
+      openIssues: effectiveOpenIssues,
       pendingApprovals: todoCount,
       currency: 'USD',
     },
@@ -237,6 +245,12 @@ export async function fetchStores(): Promise<Store[]> {
   return projectStores(database().db)
 }
 
+function resolveTwinOverviewLoader(): (() => Promise<TwinOverview>) {
+  const entry = TWIN_ROUTE_REGISTRY.find(item => item.key === 'overview')
+
+  return entry ? (entry.handler as () => Promise<TwinOverview>) : fetchTwinOverview
+}
+
 // 真实接口(#22): GET /api/v1/dashboard/summary
 export async function fetchDashboard(storeId = 'all', period = '2026-10'): Promise<DashboardPayload> {
   if (isRealModule('dash')) {
@@ -246,22 +260,29 @@ export async function fetchDashboard(storeId = 'all', period = '2026-10'): Promi
     if (storeId && storeId !== 'all')
       query.storeId = storeId
 
-    const [summaryResult, homeResult, storesResult] = await Promise.allSettled([
+    const canReadTwin = isRealModule('twin')
+      && (getRealPermissionSnapshot() === null || canPermission('report:read'))
+
+    const twinLoader = canReadTwin ? resolveTwinOverviewLoader() : null
+
+    const [summaryResult, homeResult, storesResult, twinResult] = await Promise.allSettled([
       httpRequest<unknown>('GET', '/api/v1/dashboard/summary', { query }),
       httpRequest<unknown>('GET', '/api/v1/dashboard/home'),
       httpRequest<unknown>('GET', '/api/v1/stores', { query: { pageSize: 200 } }),
+      twinLoader ? twinLoader() : Promise.resolve(null),
     ])
 
     if (summaryResult.status === 'rejected')
       throw summaryResult.reason
 
     const homeData = homeResult.status === 'fulfilled' ? homeResult.value : null
+    const twinData = twinResult.status === 'fulfilled' ? twinResult.value : null
 
     const storeRows = storesResult.status === 'fulfilled'
       ? extractItems(storesResult.value).map(mapStore)
       : []
 
-    return buildDashboardPayload(summaryResult.value, homeData, storeRows, storeId, normalizedPeriod)
+    return buildDashboardPayload(summaryResult.value, homeData, storeRows, storeId, normalizedPeriod, twinData)
   }
 
   await delay()

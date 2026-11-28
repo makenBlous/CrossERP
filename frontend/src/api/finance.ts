@@ -5,6 +5,8 @@ import { projectIssues, projectProfit, projectProfitSku, projectRecon, projectVo
 import { GAP_A_VOUCHER_TARGET, submitSuggestion } from '@/mocks/services/approvals'
 import { FlowError } from '@/mocks/services/errors'
 import {
+  type AgingSummary,
+  type ClearingRow,
   type ColumnMapRow,
   type ExportRow,
   type FeeMapRow,
@@ -20,6 +22,7 @@ import {
   columnMapDetail,
   columnMapRows,
   confirmFeeMap,
+  createExportArtifact,
   createVoucherFromIssue,
   createVoucherFromProfit,
   exportRows,
@@ -52,14 +55,15 @@ import type {
   StoreProfit,
   VoucherStatus,
 } from '@/types/domain'
-import type { FxRate, Platform, VoucherEntity } from '@/types/entities'
+import type { ApprovalEntity, FxRate, Platform, VoucherEntity } from '@/types/entities'
 import { formatMoney } from '@/utils/format'
 import { type Minor, addMinor, minorToDecimal, toDisplay } from '@/utils/money'
 
 const MAX_PAGES = 50
 const DEFAULT_PAGE_SIZE = 200
-const P3_UNAVAILABLE_MESSAGE = '总账与资金模块（P3）后端接口尚未接入'
 const CURRENCY_CODES: readonly CurrencyCode[] = ['USD', 'CNY', 'EUR', 'GBP', 'JPY']
+const VOUCHER_STATUSES: readonly VoucherStatus[] = ['draft', 'pending', 'approved', 'posted', 'rejected']
+const AGING_BUCKET_KEYS = ['0-30', '31-60', '61-90', '90+'] as const
 
 interface PagedResponse {
   items?: unknown[]
@@ -90,11 +94,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNotFoundError(error: unknown): boolean {
   return error instanceof FlowError && error.status === 404
-}
-
-function assertGlMockOnly(): void {
-  if (isRealModule('gl'))
-    throw new FlowError(P3_UNAVAILABLE_MESSAGE, { code: 'NOT_IMPLEMENTED', status: 501 })
 }
 
 function asCurrencyCode(raw: unknown, fallback: CurrencyCode = 'USD'): CurrencyCode {
@@ -573,12 +572,321 @@ function mapExportRow(raw: unknown): ExportRow {
   }
 }
 
+export interface VoucherDetailLine {
+  seq: number
+  account: string
+  summary: string
+  debit: Minor
+  credit: Minor
+  accountKey?: string
+  accountCode?: string
+  accountName?: string
+  sourceRef?: string | null
+}
+
+export interface VoucherDetail extends VoucherEntity {
+  lines: VoucherDetailLine[]
+  debit: Minor
+  credit: Minor
+  balanced: boolean
+  difference: Minor
+  approvalId: string | undefined
+  approvalIds: string[]
+  timeline: Array<{ at: string; title: string; detail: string; actor: string }>
+  version?: number
+}
+
+export interface ArItemRow {
+  id: string
+  storeId: string
+  amount: Minor
+  currency: CurrencyCode
+  status: string
+  dueAt: string
+  storeName: string
+  amountDisplay: number
+  bucket: string
+}
+
+export interface ApItemRow {
+  id: string
+  supplierId: string
+  purchaseOrderId?: string
+  amount: Minor
+  currency: CurrencyCode
+  status: string
+  dueAt: string
+  supplier: string
+  amountDisplay: number
+  bucket: string
+}
+
+export interface ClearingItemRow extends ClearingRow {
+  clearingId?: string | null
+  settlementId?: string | null
+  cashTxnIds?: string[]
+  kind?: string
+  queueStatus?: string
+  ruleId?: string | null
+  version?: number
+}
+
+export interface CashItemRow {
+  id: string
+  date: string
+  account: string
+  direction: string
+  amount: Minor
+  currency: CurrencyCode
+  source: string
+  status: string
+}
+
+function asVoucherStatus(raw: unknown, fallback: VoucherStatus = 'draft'): VoucherStatus {
+  const value = typeof raw === 'string' ? raw.trim() : ''
+  if (VOUCHER_STATUSES.includes(value as VoucherStatus))
+    return value as VoucherStatus
+
+  return fallback
+}
+
+function mapVoucherLines(rawLines: unknown): VoucherDetailLine[] {
+  if (!Array.isArray(rawLines))
+    return []
+
+  return rawLines.filter(isRecord).map((line, index) => {
+    const accountKey = typeof line.accountKey === 'string' ? line.accountKey : undefined
+    const accountCode = typeof line.accountCode === 'string' ? line.accountCode : undefined
+    const accountName = typeof line.accountName === 'string' ? line.accountName : undefined
+    const account = String(accountName ?? accountCode ?? accountKey ?? line.account ?? '')
+
+    return {
+      seq: typeof line.lineNo === 'number' ? line.lineNo : (typeof line.seq === 'number' ? line.seq : index + 1),
+      account,
+      summary: String(line.summary ?? line.memo ?? ''),
+      debit: moneyMinor(line.debit),
+      credit: moneyMinor(line.credit),
+      accountKey,
+      accountCode,
+      accountName,
+      sourceRef: typeof line.sourceRef === 'string' ? line.sourceRef : null,
+    }
+  })
+}
+
+function mapVoucherEntity(raw: unknown): VoucherEntity {
+  const item = isRecord(raw) ? raw : {}
+  const lines = mapVoucherLines(item.lines)
+  const lineDebit = lines.reduce((sum, line) => sum + line.debit, 0)
+  const lineCredit = lines.reduce((sum, line) => sum + line.credit, 0)
+  const firstSummary = lines.find(line => line.summary.trim().length > 0)?.summary ?? ''
+  const period = String(item.period ?? '')
+  const sourceType = String(item.sourceType ?? '凭证')
+
+  const summary = typeof item.summary === 'string' && item.summary.trim().length > 0
+    ? item.summary
+    : (firstSummary || `${period} ${sourceType}`.trim())
+
+  const debit = item.totalDebit !== undefined
+    ? moneyMinor(item.totalDebit)
+    : (item.debit !== undefined ? moneyMinor(item.debit) : lineDebit)
+
+  const credit = item.totalCredit !== undefined
+    ? moneyMinor(item.totalCredit)
+    : (item.credit !== undefined ? moneyMinor(item.credit) : lineCredit)
+
+  return {
+    id: String(item.id ?? ''),
+    no: String(item.no ?? item.id ?? ''),
+    period,
+    status: asVoucherStatus(item.status),
+    debit,
+    credit,
+    currency: 'CNY',
+    summary,
+    submitter: String(item.createdBy ?? item.submitter ?? ''),
+    ...(typeof item.reversesVoucherId === 'string' ? { reversesVoucherId: item.reversesVoucherId } : {}),
+    ...(typeof item.reversedByVoucherId === 'string' ? { reversedByVoucherId: item.reversedByVoucherId } : {}),
+    ...(typeof item.replacesVoucherId === 'string' ? { replacesVoucherId: item.replacesVoucherId } : {}),
+    ...(typeof item.adjustsVoucherId === 'string' ? { adjustsVoucherId: item.adjustsVoucherId } : {}),
+  }
+}
+
+function mapVoucherDetailRecord(raw: unknown, approvalIds: string[] = []): VoucherDetail {
+  const item = isRecord(raw) ? raw : {}
+  const base = mapVoucherEntity(item)
+  const lines = mapVoucherLines(item.lines)
+  const lineDebit = lines.reduce((sum, line) => sum + line.debit, 0)
+  const lineCredit = lines.reduce((sum, line) => sum + line.credit, 0)
+  const debit = item.totalDebit !== undefined ? moneyMinor(item.totalDebit) : (base.debit || lineDebit)
+  const credit = item.totalCredit !== undefined ? moneyMinor(item.totalCredit) : (base.credit || lineCredit)
+  const difference = debit - credit
+
+  const rawApprovalIds = Array.isArray(item.approvalIds)
+    ? item.approvalIds.map(entry => String(entry)).filter(entry => entry.length > 0)
+    : approvalIds
+
+  const approvalId = typeof item.approvalId === 'string' && item.approvalId.length > 0
+    ? item.approvalId
+    : rawApprovalIds.at(-1)
+
+  const timeline: Array<{ at: string; title: string; detail: string; actor: string }> = []
+
+  if (Array.isArray(item.timeline)) {
+    for (const event of item.timeline) {
+      if (!isRecord(event))
+        continue
+
+      timeline.push({
+        at: formatDateTimeText(event.at ?? event.createdAt),
+        title: String(event.title ?? event.action ?? ''),
+        detail: String(event.detail ?? event.summary ?? ''),
+        actor: String(event.actor ?? ''),
+      })
+    }
+  }
+  else if (typeof item.createdAt === 'string' && item.createdAt.length > 0) {
+    timeline.push({
+      at: formatDateTimeText(item.createdAt),
+      title: '创建凭证',
+      detail: `来源：${String(item.sourceType ?? 'gl')} · 状态：${base.status}`,
+      actor: base.submitter,
+    })
+  }
+
+  return {
+    ...base,
+    lines,
+    debit,
+    credit,
+    balanced: difference === 0,
+    difference,
+    approvalId,
+    approvalIds: rawApprovalIds,
+    timeline,
+    ...(typeof item.version === 'number' ? { version: item.version } : {}),
+  }
+}
+
+function mapArRow(raw: unknown): ArItemRow {
+  const item = isRecord(raw) ? raw : {}
+  const currency = asCurrencyCode(item.currency ?? moneyCurrency(item.amount))
+  const amount = moneyMinor(item.amount)
+  const storeId = String(item.storeId ?? '')
+
+  return {
+    id: String(item.id ?? ''),
+    storeId,
+    amount,
+    currency,
+    status: String(item.status ?? 'open'),
+    dueAt: formatDateOnly(item.dueAt ?? item.periodEnd),
+    storeName: String(item.storeName ?? storeId),
+    amountDisplay: toDisplay(amount, currency),
+    bucket: String(item.bucket ?? '0-30'),
+  }
+}
+
+function mapApRow(raw: unknown): ApItemRow {
+  const item = isRecord(raw) ? raw : {}
+  const currency = asCurrencyCode(item.currency ?? moneyCurrency(item.amount), 'CNY')
+  const amount = moneyMinor(item.amount)
+  const supplierId = String(item.supplierId ?? '')
+
+  return {
+    id: String(item.id ?? ''),
+    supplierId,
+    ...(typeof item.purchaseOrderId === 'string' ? { purchaseOrderId: item.purchaseOrderId } : {}),
+    amount,
+    currency,
+    status: String(item.status ?? 'confirmed'),
+    dueAt: formatDateOnly(item.dueAt ?? item.docDate),
+    supplier: String(item.supplierName ?? item.supplier ?? supplierId),
+    amountDisplay: toDisplay(amount, currency),
+    bucket: String(item.bucket ?? '0-30'),
+  }
+}
+
+function mapAgingBuckets(items: unknown[]): AgingSummary[] {
+  const byKey = new Map<string, AgingSummary>()
+
+  for (const raw of items) {
+    if (!isRecord(raw))
+      continue
+
+    const key = String(raw.key ?? raw.bucket ?? '')
+    if (!key)
+      continue
+
+    const count = typeof raw.count === 'number' && Number.isFinite(raw.count) ? raw.count : 0
+    const rawAmounts = Array.isArray(raw.amounts) ? raw.amounts : []
+
+    const amounts = rawAmounts
+      .filter(isRecord)
+      .map(entry => ({
+        currency: asCurrencyCode(entry.currency ?? moneyCurrency(entry.amount)),
+        amount: moneyMinor(entry.amount),
+      }))
+
+    byKey.set(key, { key, count, amounts })
+  }
+
+  return AGING_BUCKET_KEYS.map(key => byKey.get(key) ?? { key, count: 0, amounts: [] })
+}
+
+function mapClearingRow(raw: unknown): ClearingItemRow {
+  const item = isRecord(raw) ? raw : {}
+  const currency = asCurrencyCode(item.currency ?? moneyCurrency(item.amount))
+
+  const cashTxnIds = Array.isArray(item.cashTxnIds)
+    ? item.cashTxnIds.map(entry => String(entry)).filter(entry => entry.length > 0)
+    : []
+
+  const externalId = typeof item.externalId === 'string' ? item.externalId : ''
+  const settlementId = typeof item.settlementId === 'string' ? item.settlementId : null
+  const clearingId = typeof item.clearingId === 'string' ? item.clearingId : null
+  const payoutLabel = externalId || (cashTxnIds.length > 0 ? cashTxnIds.join(', ') : String(item.ruleId ?? item.id ?? ''))
+  const arLabel = externalId || settlementId || String(item.id ?? '')
+
+  return {
+    id: String(item.id ?? ''),
+    payout: payoutLabel,
+    ar: arLabel,
+    currency,
+    payoutAmount: moneyMinor(item.payoutTotal ?? item.amount),
+    arAmount: moneyMinor(item.arAmount ?? item.amount),
+    difference: moneyMinor(item.difference),
+    status: String(item.status ?? 'candidate'),
+    clearingId,
+    settlementId,
+    cashTxnIds,
+    kind: typeof item.kind === 'string' ? item.kind : undefined,
+    queueStatus: typeof item.queueStatus === 'string' ? item.queueStatus : undefined,
+    ruleId: typeof item.ruleId === 'string' ? item.ruleId : null,
+    version: typeof item.version === 'number' ? item.version : undefined,
+  }
+}
+
+function mapCashRow(raw: unknown): CashItemRow {
+  const item = isRecord(raw) ? raw : {}
+  const amount = moneyMinor(item.amount)
+
+  return {
+    id: String(item.id ?? item.txnId ?? ''),
+    date: formatDateOnly(item.valueDate ?? item.createdAt),
+    account: String(item.accountId ?? ''),
+    direction: amount < 0 ? 'out' : 'in',
+    amount,
+    currency: asCurrencyCode(item.currency ?? moneyCurrency(item.amount)),
+    source: String(item.counterparty ?? item.referenceNo ?? 'bank'),
+    status: String(item.status ?? 'unmatched'),
+  }
+}
+
 function mapIssueVoucherDraft(raw: unknown): VoucherEntity {
   const item = isRecord(raw) ? raw : {}
   const amount = moneyMinor(item.amount)
-  const statusRaw = String(item.status ?? 'draft')
-  const validStatuses: VoucherStatus[] = ['draft', 'pending', 'approved', 'posted', 'rejected']
-  const status: VoucherStatus = validStatuses.includes(statusRaw as VoucherStatus) ? (statusRaw as VoucherStatus) : 'draft'
+  const status = asVoucherStatus(item.status)
 
   return {
     id: String(item.id ?? item.approvalId ?? ''),
@@ -716,9 +1024,14 @@ export async function fetchIssues() {
   return projectIssues(database().db)
 }
 
-/** 凭证列表（P3 未上线接口，挂 `isRealModule('gl')` 保持 mock）。 */
-export async function fetchVouchers() {
-  assertGlMockOnly()
+/** 凭证列表（P3 真实接口：`GET /api/v1/finance/vouchers`）。 */
+export async function fetchVouchers(): Promise<VoucherEntity[]> {
+  if (isRealModule('gl')) {
+    const items = await fetchAllPages('/api/v1/finance/vouchers')
+
+    return items.map(mapVoucherEntity)
+  }
+
   await delay()
   assertPermission('journal_entry:read')
 
@@ -883,9 +1196,23 @@ export async function fetchIssueDetail(id: string) {
   return readMock(issueDetail(database().db, id))
 }
 
-/** 凭证详情（P3 未上线接口，挂 `isRealModule('gl')` 保持 mock）。 */
-export async function fetchVoucherDetail(id: string) {
-  assertGlMockOnly()
+/** 凭证详情（P3 真实接口：`GET /api/v1/finance/vouchers/{id}`）。 */
+export async function fetchVoucherDetail(id: string): Promise<VoucherDetail | null> {
+  if (isRealModule('gl')) {
+    const payload = await getDetailOrNull<Record<string, unknown>>(
+      `/api/v1/finance/vouchers/${encodeURIComponent(id)}`,
+    )
+
+    if (!payload)
+      return null
+
+    const approvalIds = isRealModule('approvals')
+      ? await fetchVoucherApprovalIds(id, 'finance').catch(() => [])
+      : []
+
+    return mapVoucherDetailRecord(payload, approvalIds)
+  }
+
   await delay()
   assertPermission('journal_entry:read')
 
@@ -1040,45 +1367,70 @@ export async function saveColumnMapEntry(id: string, mappings: Array<{ source: s
   return readMock(row)
 }
 
-/** 应收列表（P3 未上线接口，挂 `isRealModule('gl')` 保持 mock）。 */
-export async function fetchAr() {
-  assertGlMockOnly()
+/** 应收列表（P3 真实接口：`GET /api/v1/finance/ar`）。 */
+export async function fetchAr(): Promise<ArItemRow[]> {
+  if (isRealModule('gl')) {
+    const items = await fetchAllPages('/api/v1/finance/ar')
+
+    return items.map(mapArRow)
+  }
+
   await delay()
   assertPermission('report:read')
 
   return readMock(arRows(database().db))
 }
 
-/** 应付列表（P3 未上线接口，挂 `isRealModule('gl')` 保持 mock）。 */
-export async function fetchAp() {
-  assertGlMockOnly()
+/** 应付列表（P3 真实接口：`GET /api/v1/finance/ap`）。 */
+export async function fetchAp(): Promise<ApItemRow[]> {
+  if (isRealModule('gl')) {
+    const items = await fetchAllPages('/api/v1/finance/ap')
+
+    return items.map(mapApRow)
+  }
+
   await delay()
   assertPermission(accountsPayablePermissionKey)
 
   return readMock(apRows(database().db))
 }
 
-/** 应收账龄（P3 未上线接口，挂 `isRealModule('gl')` 保持 mock）。 */
-export async function fetchArAging() {
-  assertGlMockOnly()
+/** 应收账龄（P3 真实接口：`GET /api/v1/finance/ar/aging`）。 */
+export async function fetchArAging(): Promise<AgingSummary[]> {
+  if (isRealModule('gl')) {
+    const items = await fetchAllPages('/api/v1/finance/ar/aging')
+
+    return mapAgingBuckets(items)
+  }
+
   await delay()
   assertPermission('report:read')
 
   return readMock(arAging(database().db))
 }
 
-/** 应付账龄（P3 未上线接口，挂 `isRealModule('gl')` 保持 mock）。 */
-export async function fetchApAging() {
-  assertGlMockOnly()
+/** 应付账龄（P3 真实接口：`GET /api/v1/finance/ap/aging`）。 */
+export async function fetchApAging(): Promise<AgingSummary[]> {
+  if (isRealModule('gl')) {
+    const items = await fetchAllPages('/api/v1/finance/ap/aging')
+
+    return mapAgingBuckets(items)
+  }
+
   await delay()
   assertPermission(accountsPayablePermissionKey)
 
   return readMock(apAging(database().db))
 }
 
-/** 核销候选列表（P3 未上线接口，挂 `isRealModule('gl')` 保持 mock）。 */
-export async function fetchClearing() {
-  assertGlMockOnly()
+/** 核销候选列表（P3 真实接口：`GET /api/v1/finance/clearing`）。 */
+export async function fetchClearing(): Promise<ClearingItemRow[]> {
+  if (isRealModule('gl')) {
+    const items = await fetchAllPages('/api/v1/finance/clearing')
+
+    return items.map(mapClearingRow)
+  }
+
   await delay()
   assertPermission('payment_entry:read')
 
@@ -1099,9 +1451,14 @@ export async function fetchExports() {
   return readMock(exportRows(database().db))
 }
 
-/** 资金流水列表（P3 未上线接口，挂 `isRealModule('gl')` 保持 mock）。 */
-export async function fetchCash() {
-  assertGlMockOnly()
+/** 资金流水列表（P3 真实接口：`GET /api/v1/finance/cash`）。 */
+export async function fetchCash(): Promise<CashItemRow[]> {
+  if (isRealModule('gl')) {
+    const items = await fetchAllPages('/api/v1/finance/cash')
+
+    return items.map(mapCashRow)
+  }
+
   await delay()
   assertPermission('payment_entry:read')
 
@@ -1177,9 +1534,49 @@ export async function draftVoucherFromIssue(id: string) {
   return row
 }
 
-/** 从利润生成凭证草稿（P3 未上线接口，挂 `isRealModule('gl')` 保持 mock）。 */
-export async function draftVoucherFromProfit() {
-  assertGlMockOnly()
+/** 从利润生成凭证草稿（P3 真实接口：`GET /api/v1/finance/profit` + `POST /api/v1/finance/vouchers/from-profit`）。 */
+export async function draftVoucherFromProfit(): Promise<VoucherEntity> {
+  if (isRealModule('gl')) {
+    const rawItems = await fetchAllPages('/api/v1/finance/profit')
+
+    const candidates = rawItems
+      .filter(isRecord)
+      .map(item => ({
+        storeId: typeof item.storeId === 'string' ? item.storeId.trim() : '',
+        period: typeof item.period === 'string' ? item.period.trim() : '',
+      }))
+      .filter(item => item.storeId.length > 0 && /^\d{4}-(?:0[1-9]|1[0-2])$/.test(item.period))
+      .sort((a, b) => a.period.localeCompare(b.period))
+
+    const latest = candidates.at(-1)
+    if (!latest)
+      throw new FlowError('暂无可用的利润快照期间，无法生成凭证草稿', { code: 'NOT_FOUND', status: 404 })
+
+    const created = await httpRequest<unknown>('POST', '/api/v1/finance/vouchers/from-profit', {
+      body: {
+        storeId: latest.storeId,
+        period: latest.period,
+        allowPlaceholder: true,
+      },
+    })
+
+    if (isRecord(created) && (created.period !== undefined || created.totalDebit !== undefined))
+      return mapVoucherEntity(created)
+
+    const approvalId = isRecord(created) ? String(created.approvalId ?? '') : ''
+
+    return {
+      id: approvalId,
+      no: approvalId,
+      period: latest.period,
+      status: 'pending',
+      debit: 0,
+      credit: 0,
+      currency: 'CNY',
+      summary: `${latest.period} 利润结转草稿`,
+      submitter: '',
+    }
+  }
 
   const actor = assertPermission('journal_entry:create')
   const row = createVoucherFromProfit(database().db, actor)
@@ -1189,9 +1586,75 @@ export async function draftVoucherFromProfit() {
   return row
 }
 
-/** 提交核销审批（P3 未上线接口，挂 `isRealModule('gl')` 保持 mock）。 */
-export async function submitClearingApproval(ids: string[] = []) {
-  assertGlMockOnly()
+/** 提交核销审批（P3 真实接口：`POST /api/v1/finance/clearing/submit`）。 */
+export async function submitClearingApproval(ids: string[] = []): Promise<ApprovalEntity | null> {
+  if (isRealModule('gl')) {
+    const clearingList = (await fetchAllPages('/api/v1/finance/clearing')).map(mapClearingRow)
+    let matched: ClearingItemRow | undefined
+
+    if (ids.length > 0) {
+      matched = clearingList.find(
+        item => ids.includes(item.id)
+          || (item.clearingId && ids.includes(item.clearingId))
+          || (item.settlementId && ids.includes(item.settlementId)),
+      )
+    }
+    else {
+      matched = clearingList.find(item => item.status === 'candidate' && (item.cashTxnIds?.length ?? 0) > 0)
+        ?? clearingList.find(item => item.status === 'draft')
+        ?? clearingList.find(item => item.status === 'candidate')
+    }
+
+    if (!matched && ids.length === 0)
+      return null
+
+    const body: Record<string, unknown> = {}
+    if (matched) {
+      if (matched.kind === 'clearing' && matched.clearingId) {
+        body.clearingId = matched.clearingId
+        if (typeof matched.version === 'number' && matched.version > 0)
+          body.expectedVersion = matched.version
+      }
+      else if (matched.settlementId) {
+        body.settlementId = matched.settlementId
+      }
+      else if (matched.clearingId) {
+        body.clearingId = matched.clearingId
+      }
+
+      if (matched.cashTxnIds && matched.cashTxnIds.length > 0)
+        body.cashTxnIds = matched.cashTxnIds
+    }
+    else {
+      const rawId = ids[0]
+      if (rawId.startsWith('cand:'))
+        body.settlementId = rawId.slice('cand:'.length)
+      else
+        body.clearingId = rawId
+    }
+
+    const res = await httpRequest<Record<string, unknown>>('POST', '/api/v1/finance/clearing/submit', { body })
+    const applied = res.applied === true || res.status === 'posted' || res.status === 'auto_effective'
+    const targetId = String(res.clearingId ?? res.id ?? matched?.clearingId ?? matched?.settlementId ?? ids[0] ?? '')
+    const currency = asCurrencyCode(moneyCurrency(res.amount, matched?.currency ?? 'USD'))
+    const amount = moneyMinor(res.amount) || (matched?.payoutAmount ?? 0)
+
+    return {
+      id: String(res.approvalId ?? res.id ?? res.clearingId ?? targetId),
+      targetType: 'Clearing',
+      targetId,
+      title: `核销 ${String(res.voucherNo ?? matched?.payout ?? targetId)}`,
+      type: 'clearing',
+      submitter: '',
+      submittedAt: new Date().toISOString(),
+      amount,
+      currency,
+      status: applied ? 'approved' : 'pending',
+      summary: applied ? '核销已校验并过账生效。' : '核销申请已提交审批。',
+      storeId: null,
+      lines: [],
+    }
+  }
 
   const actor = assertPermission('approval:create')
   const selected = ids.length ? ids : database().db.finance2?.clearing.slice(0, 1).map(item => item.id) ?? []
@@ -1202,9 +1665,38 @@ export async function submitClearingApproval(ids: string[] = []) {
   return row
 }
 
-/** 提交凭证审批（P3 未上线接口，挂 `isRealModule('gl')` 保持 mock）。 */
-export async function submitVoucherApproval(id: string) {
-  assertGlMockOnly()
+/** 提交凭证审批（P3 真实接口：`GET` 版本 + `POST /api/v1/finance/vouchers/{id}/submit`）。 */
+export async function submitVoucherApproval(id: string): Promise<VoucherEntity | ApprovalEntity | null> {
+  if (isRealModule('gl')) {
+    const current = await httpRequest<Record<string, unknown>>('GET', `/api/v1/finance/vouchers/${encodeURIComponent(id)}`)
+    const body: Record<string, unknown> = {}
+
+    if (typeof current.version === 'number')
+      body.expectedVersion = current.version
+    if (typeof current.payloadHash === 'string' && current.payloadHash.length > 0)
+      body.payloadHash = current.payloadHash
+
+    const submitted = await httpRequest<Record<string, unknown>>(
+      'POST',
+      `/api/v1/finance/vouchers/${encodeURIComponent(id)}/submit`,
+      { body },
+    )
+
+    if (submitted.period !== undefined || submitted.totalDebit !== undefined)
+      return mapVoucherEntity(submitted)
+
+    const refreshed = await getDetailOrNull<Record<string, unknown>>(
+      `/api/v1/finance/vouchers/${encodeURIComponent(id)}`,
+    )
+
+    if (refreshed)
+      return mapVoucherEntity(refreshed)
+
+    return mapVoucherEntity({
+      ...current,
+      status: submitted.applied === true ? 'posted' : 'pending',
+    })
+  }
 
   const actor = assertPermission('journal_entry:submit')
   const row = submitVoucher(database().db, id, actor)
@@ -1248,7 +1740,7 @@ export async function fetchPendingVoucherApprovalId(voucherId: string, source: '
     const matched = items.find(
       entry => isRecord(entry)
         && String(entry.targetId ?? '') === voucherId
-        && entry.status === 'pending',
+        && (entry.status === 'pending' || entry.status === 'awaiting_initiator'),
     )
 
     return isRecord(matched) ? String(matched.id ?? '') : ''
@@ -1262,9 +1754,49 @@ export async function fetchPendingVoucherApprovalId(voucherId: string, source: '
   return database().db.approvals.filter(item => item.targetType === targetType && item.targetId === voucherId && item.status === 'pending').at(-1)?.id ?? ''
 }
 
-/** 权限和草稿/平衡检查全部通过后，才把 gap-a 凭证改为待审批并挂到统一审批（P3 未上线接口，挂 `isRealModule('gl')`）。 */
-export async function submitBoundGapAVoucher(id: string) {
-  assertGlMockOnly()
+/** 权限和草稿/平衡检查全部通过后，才把 gap-a 凭证改为待审批并挂到统一审批（P3 真实接口：`POST /api/v1/finance/vouchers/{id}/submit`）。 */
+export async function submitBoundGapAVoucher(id: string): Promise<ApprovalEntity> {
+  if (isRealModule('gl')) {
+    const current = await httpRequest<Record<string, unknown>>('GET', `/api/v1/finance/vouchers/${encodeURIComponent(id)}`)
+    const body: Record<string, unknown> = {}
+
+    if (typeof current.version === 'number')
+      body.expectedVersion = current.version
+    if (typeof current.payloadHash === 'string' && current.payloadHash.length > 0)
+      body.payloadHash = current.payloadHash
+
+    const submitted = await httpRequest<Record<string, unknown>>(
+      'POST',
+      `/api/v1/finance/vouchers/${encodeURIComponent(id)}/submit`,
+      { body },
+    )
+
+    const applied = submitted.applied === true || submitted.status === 'posted' || submitted.status === 'auto_effective'
+
+    const lines = mapVoucherLines(current.lines).map(line => ({
+      account: line.account,
+      debit: line.debit,
+      credit: line.credit,
+    }))
+
+    return {
+      id: String(submitted.approvalId ?? submitted.id ?? id),
+      targetType: 'Voucher',
+      targetId: String(current.id ?? id),
+      title: String(current.no ?? `${String(current.period ?? '')} 凭证审批`.trim()),
+      type: 'voucher',
+      submitter: String(current.createdBy ?? ''),
+      submittedAt: String(current.createdAt ?? new Date().toISOString()),
+      amount: moneyMinor(current.totalDebit ?? submitted.totalDebit),
+      currency: asCurrencyCode(current.currency ?? moneyCurrency(current.totalDebit, 'CNY'), 'CNY'),
+      status: applied ? 'approved' : 'pending',
+      summary: applied ? '凭证已校验并过账生效。' : '凭证已提交审批。',
+      storeId: typeof current.storeId === 'string' ? current.storeId : null,
+      lines,
+      ...(typeof current.payloadHash === 'string' ? { payloadHash: current.payloadHash } : {}),
+    }
+  }
+
   if (!canPermission('system:create') && !canPermission('approval:approve'))
     assertPermission('system:create')
   const actor = assertPermission('agent_suggestion:create')
@@ -1308,4 +1840,158 @@ export async function submitBoundGapAVoucher(id: string) {
   database().persist()
 
   return approval
+}
+
+/** 对账异常打标签（P3 真实接口：`POST /api/v1/finance/issues/{id}/tag`）。 */
+export async function tagFinanceIssue(id: string, tag: string, note?: string) {
+  if (isRealModule('gl')) {
+    const current = await getDetailOrNull<{ version?: unknown }>(`/api/v1/finance/issues/${encodeURIComponent(id)}`)
+    const body: Record<string, unknown> = { tag }
+
+    if (note && note.trim().length > 0) {
+      body.comment = note.trim()
+      body.reason = note.trim()
+    }
+    if (current && typeof current.version === 'number')
+      body.expectedVersion = current.version
+
+    const result = await httpRequest<Record<string, unknown>>(
+      'POST',
+      `/api/v1/finance/issues/${encodeURIComponent(id)}/tag`,
+      { body },
+    )
+
+    return {
+      id: String(result.id ?? id),
+      status: String(result.status ?? 'tagged'),
+      tags: Array.isArray(result.tags) ? result.tags.map(entry => String(entry)) : [tag],
+      resolutionNote: typeof result.resolutionNote === 'string' ? result.resolutionNote : (note ?? null),
+    }
+  }
+
+  assertPermission('integration:write')
+
+  const issue = database().db.issues.find(item => item.id === id)
+  if (!issue)
+    throw new FlowError('异常不存在', { code: 'NOT_FOUND', status: 404 })
+
+  issue.status = 'tagged'
+  if (note && note.trim().length > 0)
+    issue.summary = note.trim()
+  database().persist()
+
+  return {
+    id: issue.id,
+    status: issue.status,
+    tags: [tag],
+    resolutionNote: note ?? null,
+  }
+}
+
+/** 修改草稿/被驳回凭证（P3 真实接口：`PATCH /api/v1/finance/vouchers/{id}`）。 */
+export async function updateDraftVoucher(
+  id: string,
+  input: {
+    summary?: string
+    period?: string
+    lines?: Array<{ accountKey: string; debitMinor?: number; creditMinor?: number; summary?: string }>
+    expectedVersion?: number
+  },
+): Promise<VoucherDetail> {
+  if (isRealModule('gl')) {
+    const current = await httpRequest<Record<string, unknown>>('GET', `/api/v1/finance/vouchers/${encodeURIComponent(id)}`)
+    const currency = asCurrencyCode(current.currency, 'CNY')
+    const expectedVersion = input.expectedVersion ?? (typeof current.version === 'number' ? current.version : undefined)
+    const body: Record<string, unknown> = {}
+
+    if (input.period !== undefined)
+      body.period = input.period
+    if (expectedVersion !== undefined)
+      body.expectedVersion = expectedVersion
+    if (input.summary !== undefined && input.summary.trim().length > 0)
+      body.reason = input.summary.trim()
+
+    if (input.lines && input.lines.length > 0) {
+      body.lines = input.lines.map(line => ({
+        accountKey: line.accountKey,
+        debit: { amountMinor: Math.trunc(line.debitMinor ?? 0), currency },
+        credit: { amountMinor: Math.trunc(line.creditMinor ?? 0), currency },
+        ...(line.summary ?? input.summary ? { summary: line.summary ?? input.summary } : {}),
+      }))
+    }
+    else if (input.period === undefined && input.summary !== undefined) {
+      const existingLines = mapVoucherLines(current.lines)
+      if (existingLines.length > 0) {
+        body.lines = existingLines.map(line => ({
+          accountKey: line.accountKey ?? line.accountCode ?? line.account,
+          ...(line.accountCode ? { accountCode: line.accountCode } : {}),
+          ...(line.accountName ? { accountName: line.accountName } : {}),
+          debit: { amountMinor: line.debit, currency },
+          credit: { amountMinor: line.credit, currency },
+          summary: input.summary || line.summary,
+          ...(line.sourceRef ? { sourceRef: line.sourceRef } : {}),
+        }))
+      }
+    }
+
+    const updated = await httpRequest<Record<string, unknown>>(
+      'PATCH',
+      `/api/v1/finance/vouchers/${encodeURIComponent(id)}`,
+      { body },
+    )
+
+    return mapVoucherDetailRecord(updated)
+  }
+
+  assertPermission('journal_entry:write')
+
+  const voucher = database().db.vouchers.find(item => item.id === id)
+  if (!voucher)
+    throw new FlowError('凭证不存在', { code: 'NOT_FOUND', status: 404 })
+
+  if (input.period !== undefined)
+    voucher.period = input.period
+  if (input.summary !== undefined)
+    voucher.summary = input.summary
+  if (input.lines && input.lines.length > 0) {
+    voucher.debit = input.lines.reduce((sum, line) => sum + Math.trunc(line.debitMinor ?? 0), 0)
+    voucher.credit = input.lines.reduce((sum, line) => sum + Math.trunc(line.creditMinor ?? 0), 0)
+  }
+
+  database().persist()
+
+  const detail = voucherDetail(database().db, id)
+  if (!detail)
+    throw new FlowError('凭证不存在', { code: 'NOT_FOUND', status: 404 })
+
+  return detail
+}
+
+/** 导出已过账凭证（P3 真实接口：`POST /api/v1/finance/vouchers/{id}/exports`）。 */
+export async function exportPostedVoucher(id: string, target?: string): Promise<ExportRow> {
+  if (isRealModule('gl')) {
+    const result = await httpRequest<Record<string, unknown>>(
+      'POST',
+      `/api/v1/finance/vouchers/${encodeURIComponent(id)}/exports`,
+      {
+        body: {
+          targetId: target?.trim() || 'kingdee_xlsx',
+        },
+      },
+    )
+
+    const pkg = isRecord(result.exportPackage) ? result.exportPackage : result
+
+    return mapExportRow(pkg)
+  }
+
+  const actor = assertPermission('journal_entry:export')
+  const artifact = createExportArtifact(database().db, `apr-${id}`, id, actor.at)
+
+  if (target?.trim())
+    artifact.target = target.trim()
+
+  database().persist()
+
+  return readMock(artifact)
 }

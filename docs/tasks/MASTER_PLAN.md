@@ -278,8 +278,8 @@ Expected: PASS（exit code 0）。
   - [x] **微批次 Stage 5A（总账与资金成本 5 块 41 接口，`0061_p3_gl_fin_core`）**：完成 P3 全 10 卡入库、单链迁移 `0061`（全库 134 表）、`ledger/write_service.py` 唯一写账出口底座，并经 4 窗口滑动并发池交付 `vouchers`(10) / `funds`(10) / `cost`(8) / `statements-fx`(5) / `period-opening`(8) 共 41 接口（后端累计 311 接口，隔离 SQLite 全套门禁与独立验收通过；MySQL 8.4 按 D4 路径 B 挂账）。
   - [x] **微批次 Stage 5B（税务、报销预算与数字孪生 5 块 45 接口，`0062_p3_tax_exp_twin` + P3 包级关账）**：完成单链迁移 `0062`（全库 146 表）、`exp/scope.py` 数据范围助手、`undo_restore.py` 5 个中风险 24h 撤销注册，并经 4 窗口滑动并发池交付 `tax`(6) / `claims-policies`(9) / `loans-trips-budgets`(15) / `twin-state-drifts`(8) / `twin-scenarios`(7) 共 45 接口及 P3 全 86 接口 `21 角色×AI` 矩阵（356 接口）与三路径/唯一写账出口/推演零正式库写入闭环（MySQL 8.4 按 D4 路径 B 挂账）。
 
-- [ ] **Task 13: Stage 6 — `FE-P3` 前端财务总账与数字孪生切换（累计 152 页）**
-  - 切换财务深水区与孪生前端 service；落地契约调整 `#1–#2`、`#5–#6`（统一审批入口）；完成隔离端口 `mock / real` 双跑验收并合入 `main`。
+- [x] **Task 13: Stage 6 — `FE-P3` 前端财务总账与数字孪生切换（累计 152 页 / 356 接口，详见 [FE-P3-PLAN.md](p3/FE-P3-PLAN.md)）**
+  - 完成 `STAGE6_REAL_MODULES`（19 模块）与统一审批决议底座 `_p3-approval.ts`，切换 `finance` / `fin-gl` / `fin-cost` / `gap-a` / `scoped-reads` / `twin`（15 接口）+ `dashboard`；落地契约调整 `#1–#2`、`#5–#6`（统一审批入口）；经 [verify_fe_real_p3.py](../../scripts/verify_fe_real_p3.py) 隔离端口 `18121/18122` 下 `mock / real` 双跑全绿验收（默认保持 `mock` 零回归；MySQL 8.4 按 D4 路径 B 挂账），下一步进入 `Task 14: Stage 7 (P4-00-SPIKE)`。
 
 - [ ] **Task 14: Stage 7 — `P4-00-SPIKE` DeerFlow SDK 独立 Worker 抛弃型技术探针**
   - 在独立工作树实测：GitHub 连通性或本地 wheel 镜像安装 `deerflow-harness`、独立 Python venv 与主进程共享 `crosserp` 领域包方案、彻底移除 bash/文件沙箱、子智能体 `authz_attributes` 透传、守卫中间件中断工具调用、本地确定性 Fake OpenAI SSE 服务桩以及 `langgraph-checkpoint-mysql` 兼容性；将实测选型报告写回 `docs/design/` 与 `PROJECT_MEMORY.md`（探针代码不合入 `main`）。
