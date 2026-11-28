@@ -108,6 +108,7 @@ ESLINT_TARGETS: tuple[str, ...] = (
     "src/api/fin-cost.ts",
     "src/api/gap-a.ts",
     "src/api/scoped-reads.ts",
+    "src/api/home.ts",
     "src/api/twin.ts",
     "src/api/dashboard.ts",
 )
@@ -2102,11 +2103,30 @@ def run_stage_b(verify_dir: Path, base_env: dict[str, str]) -> dict[str, Any]:
                 "mockBaseline": "MOCK_E2E_OK",
             }
         finally:
-            _terminate_process(frontend_proc, "vite-preview")
-            _terminate_process(backend_proc, "uvicorn-backend")
-            _assert_port_free(BACKEND_PORT)
-            _assert_port_free(FRONTEND_PORT)
-            _build_frontend_mock(base_env, step="Stage B cleanup - restore mock build")
+            cleanup_errors: list[Exception] = []
+            for proc, label in (
+                (frontend_proc, "vite-preview"),
+                (backend_proc, "uvicorn-backend"),
+            ):
+                try:
+                    _terminate_process(proc, label)
+                except Exception as exc:
+                    cleanup_errors.append(exc)
+            try:
+                _assert_port_free(BACKEND_PORT)
+            except Exception as exc:
+                cleanup_errors.append(exc)
+            try:
+                _assert_port_free(FRONTEND_PORT)
+            except Exception as exc:
+                cleanup_errors.append(exc)
+            try:
+                _build_frontend_mock(base_env, step="Stage B cleanup - restore mock build")
+            except Exception as exc:
+                cleanup_errors.append(exc)
+            if cleanup_errors:
+                details = "; ".join(str(err) for err in cleanup_errors)
+                raise RuntimeError(f"Stage B 清理失败: {details}") from cleanup_errors[0]
 
 
 def main() -> int:
@@ -2119,17 +2139,21 @@ def main() -> int:
     verify_dir.mkdir(parents=True, exist_ok=True)
 
     base_env = dict(os.environ)
-    stage_a_summary = run_stage_a(verify_dir, base_env)
-    stage_b_summary = run_stage_b(verify_dir, base_env)
+    try:
+        stage_a_summary = run_stage_a(verify_dir, base_env)
+        stage_b_summary = run_stage_b(verify_dir, base_env)
 
-    print("=== Stage 6 (FE-P3) mock / real 双跑验收通过 ===")
-    print(f"[Stage A - mock] {stage_a_summary}")
-    print(f"[Stage B - real] db={stage_b_summary['dbUrl']}")
-    print(f"[Stage B - real] bundleAssets={stage_b_summary['realBundleAssetCount']}")
-    for key, value in stage_b_summary["e2e"].items():
-        print(f"  - {key}: {value}")
-    print(f"  - mockBaseline: {stage_b_summary['mockBaseline']}")
-    return 0
+        print("=== Stage 6 (FE-P3) mock / real 双跑验收通过 ===")
+        print(f"[Stage A - mock] {stage_a_summary}")
+        print(f"[Stage B - real] db={stage_b_summary['dbUrl']}")
+        print(f"[Stage B - real] bundleAssets={stage_b_summary['realBundleAssetCount']}")
+        for key, value in stage_b_summary["e2e"].items():
+            print(f"  - {key}: {value}")
+        print(f"  - mockBaseline: {stage_b_summary['mockBaseline']}")
+        return 0
+    finally:
+        if verify_dir.exists():
+            shutil.rmtree(verify_dir, ignore_errors=False)
 
 
 if __name__ == "__main__":
