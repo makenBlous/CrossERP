@@ -1,8 +1,15 @@
-import { assertPermission, delay } from '@/api/mock-client'
+import { httpRequest, isRealModule } from '@/api/http'
+import { assertPermission, canPermission, delay, getRealPermissionSnapshot } from '@/api/mock-client'
+import { FlowError } from '@/mocks/services/errors'
 import { dataScopesFor, shopsForSubject } from '@/mocks/services/gap-c'
-import { listScopedEmployees, listScopedExpenses, listScopedOrders } from '@/mocks/services/scoped-reads'
+import { type ScopedOrder, listScopedEmployees, listScopedExpenses, listScopedOrders } from '@/mocks/services/scoped-reads'
+import { type MeDataScope, type MePayload, useSessionStore } from '@/stores/session'
+import type { CurrencyCode } from '@/types/domain'
+import { type Minor, addMinor, minorFromDecimal, mulQty, toDisplay } from '@/utils/money'
 import { effectivePermission, roleSubject } from '@/utils/permission-engine'
-import { useSessionStore } from '@/stores/session'
+
+const MAX_PAGE_SIZE = 200
+const VALID_CURRENCIES: readonly CurrencyCode[] = ['USD', 'CNY', 'EUR', 'GBP', 'JPY']
 
 export interface ScopedContext {
   userId: string
@@ -14,17 +21,219 @@ export interface ScopedContext {
   shopsForSubject: string[]
 }
 
+interface BackendPageResponse<T> {
+  items: T[]
+  page: number
+  pageSize: number
+  total: number
+}
+
+interface BackendMoney {
+  amountMinor: number | string
+  currency?: string
+}
+
+interface BackendSalesOrderLine {
+  qty: number
+  unitPrice?: BackendMoney | number | string | null
+  currency?: string | null
+}
+
+interface BackendSalesOrder {
+  id: string
+  orderNo: string
+  storeId: string
+  customerId?: string | null
+  refund?: BackendMoney | null
+  lines?: BackendSalesOrderLine[]
+}
+
+interface BackendStoreItem {
+  id: string
+  name: string
+}
+
+interface BackendChannelItem {
+  id: string
+  storeId: string
+  name: string
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function isAccessFallbackError(err: unknown): boolean {
+  return err instanceof FlowError && (err.status === 403 || err.status === 404 || err.code === 'FORBIDDEN' || err.code === 'DATA_SCOPE_DENIED')
+}
+
+function normalizeCurrency(raw: unknown, fallback: CurrencyCode = 'CNY'): CurrencyCode {
+  if (typeof raw === 'string') {
+    const upper = raw.trim().toUpperCase()
+    if (VALID_CURRENCIES.includes(upper as CurrencyCode))
+      return upper as CurrencyCode
+  }
+
+  return fallback
+}
+
+function parseLineUnitPriceMinor(raw: unknown): Minor {
+  if (isRecord(raw)) {
+    const amountMinor = raw.amountMinor
+    if (typeof amountMinor === 'number' && Number.isFinite(amountMinor))
+      return Math.trunc(amountMinor)
+
+    if (typeof amountMinor === 'string') {
+      const trimmed = amountMinor.trim()
+      if (/^-?\d+$/.test(trimmed))
+        return Math.trunc(Number(trimmed))
+
+      try {
+        return minorFromDecimal(trimmed)
+      }
+      catch {
+        return 0
+      }
+    }
+
+    return 0
+  }
+
+  if (typeof raw === 'number' && Number.isFinite(raw))
+    return Math.trunc(raw)
+
+  if (typeof raw === 'string') {
+    try {
+      return minorFromDecimal(raw)
+    }
+    catch {
+      return 0
+    }
+  }
+
+  return 0
+}
+
+async function fetchAllPages<T>(path: string): Promise<T[]> {
+  const items: T[] = []
+  let page = 1
+
+  while (true) {
+    const response = await httpRequest<BackendPageResponse<T>>('GET', path, {
+      query: {
+        page,
+        pageSize: MAX_PAGE_SIZE,
+      },
+    })
+
+    const batch = Array.isArray(response.items) ? response.items : []
+
+    items.push(...batch)
+
+    const total = typeof response.total === 'number' ? response.total : items.length
+    if (batch.length === 0 || items.length >= total || batch.length < MAX_PAGE_SIZE)
+      break
+
+    page += 1
+  }
+
+  return items
+}
+
+function extractScopeStrings(dataScopes: MeDataScope[], preferredEntities: readonly string[], allowFallbackFirst: boolean): string[] {
+  for (const entity of preferredEntities) {
+    const matched = dataScopes.find(item => item.entity === entity)
+    if (matched && Array.isArray(matched.scopes))
+      return matched.scopes.filter((scope): scope is string => typeof scope === 'string')
+  }
+
+  if (allowFallbackFirst && dataScopes.length > 0 && Array.isArray(dataScopes[0].scopes))
+    return dataScopes[0].scopes.filter((scope): scope is string => typeof scope === 'string')
+
+  return []
+}
+
+function extractFilterStoreIds(dataScopes: MeDataScope[]): string[] {
+  const storeIds = new Set<string>()
+
+  for (const scope of dataScopes) {
+    const rawIds = scope.filters?.storeIds
+    if (Array.isArray(rawIds)) {
+      for (const item of rawIds) {
+        if (typeof item === 'string' && item.trim().length > 0)
+          storeIds.add(item.trim())
+      }
+    }
+  }
+
+  return [...storeIds]
+}
+
+async function loadRealShopIds(me: MePayload): Promise<string[]> {
+  try {
+    const stores = await fetchAllPages<BackendStoreItem>('/api/v1/stores')
+
+    return stores.map(store => store.id)
+  }
+  catch (err: unknown) {
+    if (!isAccessFallbackError(err))
+      throw err
+  }
+
+  if (isRealModule('sales')) {
+    try {
+      const channels = await fetchAllPages<BackendChannelItem>('/api/v1/sales/channels')
+
+      return channels.map(channel => channel.storeId || channel.id)
+    }
+    catch (err: unknown) {
+      if (!isAccessFallbackError(err))
+        throw err
+    }
+  }
+
+  return extractFilterStoreIds(Array.isArray(me.dataScopes) ? me.dataScopes : [])
+}
+
 function subject() {
   const session = useSessionStore()
 
   return roleSubject(session.role, session.userId)
 }
 
+// 真实接口: GET /api/v1/sales/orders
 export async function fetchScopedOrders() {
-  await delay()
-  assertPermission('sales_order:read')
+  if (!isRealModule('sales')) {
+    await delay()
+    assertPermission('sales_order:read')
 
-  return listScopedOrders(subject())
+    return listScopedOrders(subject())
+  }
+
+  const orders = await fetchAllPages<BackendSalesOrder>('/api/v1/sales/orders')
+
+  return orders.map((order): ScopedOrder => {
+    const lines = Array.isArray(order.lines) ? order.lines : []
+    const currency = normalizeCurrency(order.refund?.currency ?? lines[0]?.currency)
+    let totalMinor: Minor = 0
+
+    for (const line of lines) {
+      const qty = typeof line.qty === 'number' && Number.isFinite(line.qty) ? line.qty : 0
+      const unitMinor = parseLineUnitPriceMinor(line.unitPrice)
+
+      totalMinor = addMinor(totalMinor, mulQty(unitMinor, qty))
+    }
+
+    return {
+      id: order.id,
+      orderNo: order.orderNo,
+      ownerId: order.customerId ?? '',
+      department: '',
+      shopId: order.storeId,
+      total: toDisplay(totalMinor, currency),
+      currency: currency as 'CNY',
+    }
+  })
 }
 
 export async function fetchScopedExpenses() {
@@ -37,6 +246,13 @@ export async function fetchScopedExpenses() {
 export async function fetchScopedEmployees() {
   await delay()
 
+  if (getRealPermissionSnapshot() !== null) {
+    if (!canPermission('employee_record:read') && !canPermission('employee_record:read_own'))
+      assertPermission('employee_record:read')
+
+    return listScopedEmployees(subject())
+  }
+
   const current = subject()
   const readAll = effectivePermission(current, 'employee_record:read')
 
@@ -46,18 +262,35 @@ export async function fetchScopedEmployees() {
   return listScopedEmployees(current)
 }
 
+// 真实接口: GET /api/v1/auth/me + GET /api/v1/stores
 export async function fetchScopedContext(): Promise<ScopedContext> {
-  await delay()
+  if (!isRealModule('sales') && !isRealModule('auth')) {
+    await delay()
 
-  const current = subject()
+    const current = subject()
+
+    return {
+      userId: current.userId,
+      dataScopes: {
+        orders: dataScopesFor(current, 'sales_order:read'),
+        expenses: dataScopesFor(current, 'expense_claim:read'),
+        employees: dataScopesFor(current, 'employee_record:read'),
+      },
+      shopsForSubject: shopsForSubject(current),
+    }
+  }
+
+  const me = await httpRequest<MePayload>('GET', '/api/v1/auth/me')
+  const scopesList = Array.isArray(me.dataScopes) ? me.dataScopes : []
+  const shopIds = await loadRealShopIds(me)
 
   return {
-    userId: current.userId,
+    userId: me.userId,
     dataScopes: {
-      orders: dataScopesFor(current, 'sales_order:read'),
-      expenses: dataScopesFor(current, 'expense_claim:read'),
-      employees: dataScopesFor(current, 'employee_record:read'),
+      orders: extractScopeStrings(scopesList, ['SalesOrder', 'UserAccount'], true),
+      expenses: extractScopeStrings(scopesList, ['ExpenseClaim'], false),
+      employees: extractScopeStrings(scopesList, ['EmployeeRecord'], false),
     },
-    shopsForSubject: shopsForSubject(current),
+    shopsForSubject: shopIds,
   }
 }
