@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-11-28（Asia/Shanghai） / Stage 3B-2a 收尾 / `P2-01` 订单与售后 4 块（`order`、`orderexc`、`ship`、`return`，共 **12 个 `/api/v1` 接口**，迁移 `0049`–`0050`，全库 90 张业务表，后端累计已实现 **190 个 `/api/v1` 接口**）全部通过逐块独立验收与隔离 SQLite 关账门禁并合入 `main`（MySQL 8.4 探测未配置，继续按路径 B 挂账），下一步推进 `Stage 3B-2b`（头程物流与运费核对 4 块 17 接口）。
+> **最后更新：** 2026-11-28（Asia/Shanghai） / Stage 3B-2 收尾 / `P2-01` 全包 13 块（含 `Stage 3B-2b` 头程物流与运费核对 4 块：`carrier`、`shipment`、`tracking`、`freight` **17 接口**，迁移 `0051`–`0052`，全库 **97 张业务表**，`P2-01` 共 **52 接口**，后端累计已实现 **207 个 `/api/v1` 接口**）全部通过逐块独立验收与隔离 SQLite 全包关账门禁并合入 `main`（MySQL 8.4 探测未配置，继续按路径 B 挂账），下一步由规划制定 `Stage 3C`（`P2-02` 补货采购通知工作台 14 块 63 接口）。
 
 ## 1. 项目定位
 
@@ -174,6 +174,7 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 61. Stage 3A（2026-11-28）：P2-00 迁移 `0043_iam_warehouse_scope` 接在单链头 `0028_role_template_scopes` 之后；因 `warehouse` 表由 `P2-01-warehouse` (`0044`) 创建，`0043` 暂不加跨表外键、`IAMService.warehouse_scope` 暂以 `assigned_warehouse_ids | agent_warehouse_ids` 作为 `universe_warehouse_ids` 并在 `0044` 补齐 `Warehouse.id` 全集查询；MySQL 8.4 继续按路径 B 挂账。
 62. Stage 3B-1（2026-11-28）：交付 `P2-01` 库存底座 5 块 23 接口（迁移 `0044`–`0048`，全仓 85 表，后端累计 `155 + 23 = 178` 个 `/api/v1` 接口）：统一通过 `crosserp.inv.posting.post_stock_movement`（07 A-5.1 移动加权与只追加 `stock_movement`）记账；零修改 `dispatcher.py`/`approval_effect.py`/`permissions.py`/`principal.py`，通过 `register_effect` 与未决 `Approval` 投影实现 `InventoryDoc.post`/`reverse` 与 `StockCount.submit` 待审/驳回流；预警复用 07 C-5.2 口径且 30 天临期基于北京时间日历日独立生效；经隔离探针确认 `CROSSERP_MYSQL_TEST_URL` 与 `%TEMP%\cx-pw\backend\mysql84\test-url.txt` 均未配置，MySQL 8.4 实库回归按路径 B 继续挂账待专用服务器补验。
 63. Stage 3B-2a（2026-11-28）：交付 `P2-01` 订单与售后 4 块 12 接口（迁移 `0049`–`0050`，全仓 90 表，后端累计 `178 + 12 = 190` 个 `/api/v1` 接口）：`0049` 建 `sales_order`/`sales_order_line`/`order_exception` 并聚合回填 `order_line`（回填后 `order_line` 只读保留）、`ingest_project` 改由 `_CATALOG` 自动构建并投射至 `SalesOrder`；全写接口严格将存在性(404)与店铺/仓库双维范围(403)前置在 `find_action_replay` 之前并按需在 `replay is None` 后补齐基线 `EntityVersion`；`0050` 建 `sales_return`/`sales_return_line`，`restock` 按原 `sales_order_ship` 流水比例整数舍入追溯入库成本（缺原流水 `422 ORIGINAL_ISSUE_MISSING`），支持 `SalesReturn.cancel` 24h 撤销与 `SalesReturn.dispose` 高风险审批；MySQL 8.4 继续按路径 B 挂账待专用服务器补验。
+64. Stage 3B-2b（2026-11-28）：交付 `P2-01` 头程物流 4 块 17 接口（迁移 `0051`–`0052`，全仓 97 表，后端累计 `190 + 17 = 207` 个 `/api/v1` 接口，`P2-01` 全包 13 块 52 接口闭环）：`0051` 建 `carrier`/`rate_card`（5 个 medium 动作 24h 撤销）；`0052` 一次性建齐 `shipment`/`shipment_line`/`shipment_charge`/`tracking_event`/`freight_check` 五表，实现双仓(`originWarehouseId` ∩ `destinationWarehouseId`)范围前置、禁 `transit` 仓、两段 `TRANSIT_WAREHOUSE_ID` 在途库存等额结转、外币 `FX_RATE_REQUIRED` 与匹配 `RateCard` 自动生成 `FreightCheck`；`TrackingEvent.classify` 归类 `delay`/`lost`/`returned` 自动对关联 `SalesOrder` 幂等生成 `OrderException`；`ingest_project` 接入 `TrackingEvent` 与 `FreightCheck.billed` 投射，外部账单遇未知 `shipmentId` 于内层 `dispatch` 前写 `CleansingIssue(kind="unmatched_shipment")` 并跳过不新建运单；同步修订 `PLAN.md` 与 `MASTER_PLAN.md` 微批次接口账目为 `23 + 29 + 63 = 115`；MySQL 8.4 继续按路径 B 挂账待专用服务器补验。
 
 ## 8. 更新规则
 

@@ -1,7 +1,7 @@
 # 订单、库存与物流（P2-01-order-inventory-logistics 功能包）
 
 - **旧任务卡：** [backend-phases.md P2-01](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 库存底座 5 块 23 接口（Stage 3B-1）与订单售后 4 块 12 接口（Stage 3B-2a，`order`/`orderexc`/`ship`/`return`，迁移 `0049`–`0050`）已完成实施与隔离 SQLite 验收；头程物流 4 块 17 接口待 Stage 3B-2b 推进（MySQL 8.4 按路径 B 挂账）
+- **状态：** 已完成全包 13 块 52 接口实施与隔离 SQLite 包级验收（Stage 3B-1 库存底座 5 块 23 接口 + Stage 3B-2a 订单售后 4 块 12 接口 + Stage 3B-2b 头程物流 4 块 17 接口，迁移 `0044`–`0052`；MySQL 8.4 按路径 B 挂账待专用服务器补验）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
@@ -58,7 +58,7 @@ P1-01、P1-02、P0-03。
 
 ## 进度
 
-库存底座 5 块（Stage 3B-1）与订单售后 4 块（Stage 3B-2a）已完成隔离 SQLite 验收；头程物流 4 块待 Stage 3B-2b 推进。
+`P2-01` 全包 13 块 52 接口已全部完成实施与隔离 SQLite 包级验收（迁移 `0044`–`0052`，全库 97 表；MySQL 8.4 按路径 B 挂账）。
 
 ## 待定 / 需拍板
 

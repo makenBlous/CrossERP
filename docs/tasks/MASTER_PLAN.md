@@ -262,11 +262,11 @@ Expected: PASS（exit code 0）。
   - 依据：[P2-00-whscope.md](p2/P2-00-whscope.md)、[08 §15.2](../design/08-后端模块与API设计.md)；
   - 交付：`crosserp.iam.scope` 新增 `WarehouseScope`、`PermissionService.warehouse_scope`、`apply_warehouse_scope`、`warehouse_contains`；实现店铺×仓库双维交集与未实现维度（`purchaseOrder` 等）`SCOPE_DIMENSION_UNIMPLEMENTED` 拒绝；迁移角色模板/用户仓库范围并扩充 `tests/guard/test_iam_matrix.py` 至 21 角色仓库维度；单块过检后合入 `main`。
 
-- [ ] **Task 9: Stage 3B — `P2-01` 订单、库存与物流（13 块，61 接口）**（串行，拆 2 个微批次合入）
-  - [x] **微批次 3B-1（库存底座 5 块 23 接口，`0044`–`0048`）**：`P2-01-warehouse` → `P2-01-stockledger`（唯一 `post_stock_movement` 移动加权计算与负库存 `NEGATIVE_STOCK_DENIED`）→ `P2-01-invdoc`（入/出库与虚拟在途仓两段式调拨、全额红字冲销）→ `P2-01-count`（盘点 6 接口闭环）→ `P2-01-alert`（效期/安全库存预警）；已完成全部单块验收与阶段闭环，待合入 `main`。
-  - [ ] **微批次 3B-2（订单与头程物流 8 块 38 接口）**：`P2-01-order`（迁移旧 `order_line` 至 `sales_order` 并改写 `ingest_project.py` 读本体目录不再手写 `_ACTION_DEFINITIONS`）→ `P2-01-ship`（整批事务发货 + FBA 仓强扣）→ `P2-01-return`（退货处置与原出库成本回溯）→ `P2-01-orderexc` → `P2-01-carrier` → `P2-01-shipment`（运单在途流转与费用）→ `P2-01-tracking` → `P2-01-freight`；过检合入 `main`。
+- [x] **Task 9: Stage 3B — `P2-01` 订单、库存与物流（13 块，52 接口）**（串行，拆 2 个微批次合入）
+  - [x] **微批次 3B-1（库存底座 5 块 23 接口，`0044`–`0048`）**：`P2-01-warehouse` → `P2-01-stockledger`（唯一 `post_stock_movement` 移动加权计算与负库存 `NEGATIVE_STOCK_DENIED`）→ `P2-01-invdoc`（入/出库与虚拟在途仓两段式调拨、全额红字冲销）→ `P2-01-count`（盘点 6 接口闭环）→ `P2-01-alert`（效期/安全库存预警）；已合入 `main @ 82d21b12`。
+  - [x] **微批次 3B-2（订单与头程物流 8 块 29 接口，`0049`–`0052`）**：`3B-2a`（`order`/`orderexc`/`ship`/`return`，12 接口，迁移 `0049`–`0050`，已合入 `main @ d8fd20f9`）→ `3B-2b`（`carrier`/`shipment`/`tracking`/`freight`，17 接口，迁移 `0051`–`0052`）；全部通过独立验收待合入 `main`。
 
-- [ ] **Task 10: Stage 3C — `P2-02` 补货、采购、通知与工作台（14 块，54 接口）**（串行，拆 2 个微批次合入 + P2 关账）
+- [ ] **Task 10: Stage 3C — `P2-02` 补货、采购、通知与工作台（14 块，63 接口）**（串行，拆 2 个微批次合入 + P2 关账）
   - **微批次 3C-1（采购供应商 8 块）**：`supplier`（税号/银行卡字段脱敏）→ `rfq`（`Rfq.send` 仅记 `not_sent`）→ `contract` → `po`（外币采购强传正数 `rate`）→ `receipt`（部分收货/超收 `OVER_RECEIPT`）→ `preturn` → `score`（90 日动态评分）→ `statement`；过检合入 `main`。
   - **微批次 3C-2（补货通知工作台 6 块 + P2 包级关账）**：`demand` → `plan`（规范化 JSON `inputHash` 异步试算 Job）→ `notify` & `notifyset`（打通 `P1-02-issue` 转交真实站内通知，`NotifyChannel.test` 仅记 `not_sent`）→ `dash`（过滤后计数）→ `reports`；叠加 P2 全 115 接口 `21角色×AI` 矩阵、三路径一致性、SQLite 迁移往返（及按路径 B 检测专用 MySQL）后合入 `main`。
 
