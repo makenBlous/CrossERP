@@ -23,6 +23,7 @@ from crosserp.db.schema import (
     Category,
     CleansingIssue,
     DedupCandidate,
+    DemandFactor,
     FreightCheck,
     ImportBatch,
     InventoryAlert,
@@ -105,6 +106,8 @@ class CatalogUndoRestore:
             return frozenset({"exists"})
         if entity_type == "Rfq":
             return frozenset({"status", "quote", "awardedPoId"})
+        if entity_type == "DemandFactor":
+            return frozenset({"exists"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -1259,6 +1262,36 @@ def _supplier_statement_restore(session: Session, entity_id: str, before: dict[s
     raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
 
 
+def _demand_factor_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _reverse_demand_factor_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 DemandFactor.create 新建的草稿需求因子."""
+    from crosserp.inv.demand_factors import demand_factor_dict, require_demand_factor_scope
+
+    row = _load(session, DemandFactor, entity_id)
+    s_scope = permission_service.store_scope(principal, "DemandFactor")
+    w_scope = permission_service.warehouse_scope(principal, "DemandFactor")
+    require_demand_factor_scope(session, s_scope, w_scope, row, for_read=False)
+    if row.status != "draft":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅 draft 状态的需求因子可撤销删除",
+            status_code=409,
+        )
+    before = demand_factor_dict(row)
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
 def _reverse_supplier_statement_cancel_draft(
     session: Session,
     entity_id: str,
@@ -1306,6 +1339,7 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "PurchaseOrder": _purchase_order_restore,
     "PurchaseReturn": _purchase_return_restore,
     "SupplierStatement": _supplier_statement_restore,
+    "DemandFactor": _demand_factor_restore,
     "Rfq": _rfq_restore,
 }
 _MODEL = {
@@ -1384,6 +1418,7 @@ _REVERSE = {
     "PurchaseOrder.cancel_draft": _reverse_purchase_order_cancel_draft,
     "PurchaseReturn.cancel_draft": _reverse_purchase_return_cancel_draft,
     "SupplierStatement.cancel_draft": _reverse_supplier_statement_cancel_draft,
+    "DemandFactor.cancel_draft": _reverse_demand_factor_cancel_draft,
     "Rfq.cancel_draft": _reverse_rfq_cancel_draft,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()

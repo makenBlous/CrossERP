@@ -516,6 +516,118 @@ class InventoryAlert(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
 
 
+class DemandFactor(Base):
+    """补货需求因子主表 (促销、季节修正)."""
+
+    __tablename__ = "demand_factor"
+    __table_args__ = (
+        CheckConstraint(
+            "scope_kind IN ('sku', 'warehouse', 'store')",
+            name="scope_kind",
+        ),
+        CheckConstraint(
+            "status IN ('draft', 'approved')",
+            name="status",
+        ),
+        Index("ix_demand_factor_status", "status"),
+        Index("ix_demand_factor_scope", "scope_kind", "scope_target"),
+        Index("ix_demand_factor_valid", "valid_from", "valid_to"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    scope: Mapped[str] = mapped_column(String(80), nullable=False)
+    scope_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    scope_target: Mapped[str] = mapped_column(String(64), nullable=False)
+    multiplier: Mapped[str] = mapped_column(String(32), nullable=False)
+    valid_from: Mapped[date] = mapped_column(Date(), nullable=False)
+    valid_to: Mapped[date] = mapped_column(Date(), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    proposed_by: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=False
+    )
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class ReplenishmentPlan(Base):
+    """补货计划主表."""
+
+    __tablename__ = "replenishment_plan"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('running', 'ready', 'superseded')",
+            name="status",
+        ),
+        Index("ix_replenishment_plan_status", "status"),
+        Index("ix_replenishment_plan_created_at", "created_at"),
+        Index("ix_replenishment_plan_input_hash", "input_hash"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    horizon_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    warehouse_ids_json: Mapped[Any] = mapped_column(JSON(), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="running")
+    input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    job_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), ForeignKey("job.id"), nullable=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("app_user.id"), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class ReplenishmentPlanLine(Base):
+    """补货计划明细行."""
+
+    __tablename__ = "replenishment_plan_line"
+    __table_args__ = (
+        UniqueConstraint(
+            "plan_id",
+            "warehouse_id",
+            "internal_sku",
+            name="uq_replenishment_plan_line_plan_wh_sku",
+        ),
+        Index("ix_replenishment_plan_line_plan_id", "plan_id"),
+        Index("ix_replenishment_plan_line_warehouse_id", "warehouse_id"),
+        Index("ix_replenishment_plan_line_internal_sku", "internal_sku"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    plan_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("replenishment_plan.id"), nullable=False
+    )
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=False
+    )
+    internal_sku: Mapped[str] = mapped_column(String(64), nullable=False)
+    daily_scaled: Mapped[int] = mapped_column(Integer, nullable=False)
+    safety_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    lead_time_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    available: Mapped[int] = mapped_column(Integer, nullable=False)
+    in_transit_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    open_po_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    safety_stock: Mapped[int] = mapped_column(Integer, nullable=False)
+    demand_factor_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("demand_factor.id"), nullable=True
+    )
+    multiplier: Mapped[str] = mapped_column(String(32), nullable=False)
+    suggested_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    rounded_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    frozen: Mapped[bool] = mapped_column(Boolean(), nullable=False, default=False)
+    converted_po_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("purchase_order.id"), nullable=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
 class Category(Base):
     """商品类目树。版本由实体动作版本链同步维护。"""
 
