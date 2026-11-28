@@ -1737,6 +1737,31 @@ NON_APPLICABLE_OPERATIONS: dict[tuple[str, str], str] = {
 }
 
 
+_P3_FINANCE_OPERATIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("GET", "/api/v1/finance/settlements/{id}/split"),
+        ("POST", "/api/v1/finance/settlements/{id}/split/draft-voucher"),
+        ("POST", "/api/v1/finance/issues/{id}/tag"),
+        ("GET", "/api/v1/finance/ar"),
+        ("GET", "/api/v1/finance/ar/aging"),
+        ("GET", "/api/v1/finance/ap"),
+        ("GET", "/api/v1/finance/ap/aging"),
+        ("GET", "/api/v1/finance/clearing"),
+        ("POST", "/api/v1/finance/clearing/submit"),
+        ("GET", "/api/v1/finance/cash"),
+        ("GET", "/api/v1/finance/vouchers"),
+        ("GET", "/api/v1/finance/vouchers/{id}"),
+        ("PATCH", "/api/v1/finance/vouchers/{id}"),
+        ("POST", "/api/v1/finance/vouchers/{id}/submit"),
+        ("POST", "/api/v1/finance/vouchers/from-profit"),
+        ("POST", "/api/v1/finance/vouchers/from-order"),
+        ("GET", "/api/v1/finance/voucher-rules"),
+        ("POST", "/api/v1/finance/vouchers/{id}/exports"),
+        ("POST", "/api/v1/finance/vouchers/{id}/reverse"),
+    }
+)
+
+
 def _discover_p1_operations(api_database: str) -> dict[tuple[str, str], dict[str, Any]]:
     app = create_app(api_database)
     spec = app.openapi()
@@ -1746,8 +1771,11 @@ def _discover_p1_operations(api_database: str) -> dict[tuple[str, str], dict[str
             continue
         for method in ("get", "post", "put", "patch", "delete"):
             if method in path_item:
+                key = (method.upper(), path)
+                if key in _P3_FINANCE_OPERATIONS:
+                    continue
                 operation = path_item[method]
-                discovered[(method.upper(), path)] = operation["x-crosserp"]
+                discovered[key] = operation["x-crosserp"]
     return discovered
 
 
@@ -1811,6 +1839,8 @@ def test_p1_operations_inventory_complete(api_database: str) -> None:
     assert driver_keys | non_app_keys == set(discovered)
     for key, reason in NON_APPLICABLE_OPERATIONS.items():
         assert reason.strip(), f"NON_APPLICABLE_OPERATIONS 缺少理由: {key}"
+    assert len(_P3_FINANCE_OPERATIONS) == 19
+    assert _P3_FINANCE_OPERATIONS.isdisjoint(driver_keys | non_app_keys)
 
 
 _ACCOUNTS_YAML = """
