@@ -10,13 +10,13 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 from pydantic import Field, StrictInt, StrictStr, field_validator
-from sqlalchemy import String, exists, func, or_, select
-from sqlalchemy import cast as sa_cast
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel
 from crosserp.core.money import to_amount_minor
+from crosserp.db.dialects import uuid_text_match
 from crosserp.db.schema import (
     EntityEvent,
     EntityVersion,
@@ -406,14 +406,10 @@ def list_purchase_receipts(
             or_(
                 func.lower(PurchaseReceipt.status).like(needle),
                 func.lower(PurchaseReceipt.currency).like(needle),
-                func.lower(sa_cast(PurchaseReceipt.__table__.c.id, String(36))).like(needle),
-                func.lower(sa_cast(PurchaseReceipt.__table__.c.po_id, String(36))).like(needle),
-                func.lower(sa_cast(PurchaseReceipt.__table__.c.supplier_id, String(36))).like(
-                    needle
-                ),
-                func.lower(sa_cast(PurchaseReceipt.__table__.c.warehouse_id, String(36))).like(
-                    needle
-                ),
+                uuid_text_match(PurchaseReceipt.__table__.c.id, q),
+                uuid_text_match(PurchaseReceipt.__table__.c.po_id, q),
+                uuid_text_match(PurchaseReceipt.__table__.c.supplier_id, q),
+                uuid_text_match(PurchaseReceipt.__table__.c.warehouse_id, q),
                 has_matching_line,
             )
         )

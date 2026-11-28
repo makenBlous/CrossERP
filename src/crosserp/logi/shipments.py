@@ -11,13 +11,13 @@ from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 from pydantic import Field, StrictInt, StrictStr, field_validator
-from sqlalchemy import String, exists, func, or_, select
-from sqlalchemy import cast as sa_cast
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel
 from crosserp.core.money import to_amount_minor
+from crosserp.db.dialects import uuid_text_match
 from crosserp.db.schema import (
     Batch,
     Carrier,
@@ -117,9 +117,7 @@ class ShipmentCreateInput(CamelModel):
     """新建头程运单请求模型 (对应 OpenAPI ShipmentCreateInput)."""
 
     carrier_id: StrictStr = Field(alias="carrierId", min_length=1, max_length=64)
-    origin_warehouse_id: StrictStr = Field(
-        alias="originWarehouseId", min_length=1, max_length=64
-    )
+    origin_warehouse_id: StrictStr = Field(alias="originWarehouseId", min_length=1, max_length=64)
     destination_warehouse_id: StrictStr = Field(
         alias="destinationWarehouseId", min_length=1, max_length=64
     )
@@ -220,9 +218,7 @@ def _dispatcher(session: Session, permission_service: PermissionService) -> Acti
     return make_action_dispatcher(session, permission_service, undo_restore=CATALOG_UNDO_RESTORE)
 
 
-def _shipment_scopes(
-    principal: Principal, permission_service: PermissionService
-) -> WarehouseScope:
+def _shipment_scopes(principal: Principal, permission_service: PermissionService) -> WarehouseScope:
     """触发店铺与仓库范围解析, 拦截任意未实现维度."""
     permission_service.store_scope(principal, "Shipment")
     return permission_service.warehouse_scope(principal, "Shipment")
@@ -482,7 +478,7 @@ def list_shipments(
         statement = statement.where(
             or_(
                 Shipment.status.like(pattern),
-                sa_cast(Shipment.id, String).like(pattern),
+                uuid_text_match(Shipment.id, q),
                 exists(
                     select(ShipmentLine.id).where(
                         ShipmentLine.shipment_id == Shipment.id,
@@ -851,9 +847,7 @@ def _sync_freight_check(
     else:
         return False
 
-    existing_fc = session.scalar(
-        select(FreightCheck).where(FreightCheck.shipment_id == row.id)
-    )
+    existing_fc = session.scalar(select(FreightCheck).where(FreightCheck.shipment_id == row.id))
     expected_dec = Decimal(expected_minor).scaleb(-4)
     billed_dec = Decimal(billed_minor).scaleb(-4)
     if existing_fc is not None:

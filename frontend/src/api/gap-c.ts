@@ -318,6 +318,277 @@ function mapGapCSodRule(raw: unknown): GapCSodRule {
   }
 }
 
+const REPORT_SOURCE_ENTITY_MAP: Record<string, string> = {
+  orders: 'SalesOrder',
+  expenses: 'PurchaseOrder',
+  employees: 'Supplier',
+  audit: 'StockMovement',
+}
+
+const REPORT_ENTITY_WHITELIST: Record<string, readonly string[]> = {
+  SalesOrder: ['id', 'storeId', 'orderNo', 'orderedAt', 'status', 'fulfillment', 'warehouseId', 'trackingNo', 'shippedAt', 'refund', 'customerId', 'opportunityId', 'shipmentId'],
+  InventoryPosition: ['warehouseId', 'warehouseKind', 'internalSku', 'batchId', 'balanceQty', 'balanceValue', 'movingAverageUnitCost'],
+  StockMovement: ['id', 'postedAt', 'warehouseId', 'internalSku', 'batchId', 'qtyDelta', 'valueDelta', 'balanceQty', 'balanceValue', 'movingAverageUnitCost', 'refType', 'refId'],
+  PurchaseOrder: ['id', 'version', 'supplierId', 'currency', 'rate', 'status', 'total', 'baseTotal', 'updatedAt'],
+  Shipment: ['id', 'version', 'status', 'carrierId', 'originWarehouseId', 'destinationWarehouseId', 'eta', 'updatedAt'],
+  Supplier: ['id', 'version', 'name', 'currency', 'status', 'updatedAt'],
+  PurchaseReceipt: ['id', 'version', 'poId', 'supplierId', 'warehouseId', 'status', 'occurredAt', 'currency', 'total', 'baseTotal', 'updatedAt'],
+}
+
+const REPORT_FIELD_ALIASES: Record<string, Record<string, string>> = {
+  SalesOrder: {
+    orderNo: 'orderNo',
+    store: 'storeId',
+    storeId: 'storeId',
+    owner: 'customerId',
+    amount: 'refund',
+    status: 'status',
+    orderedAt: 'orderedAt',
+    shippedAt: 'shippedAt',
+    fulfillment: 'fulfillment',
+    trackingNo: 'trackingNo',
+    refund: 'refund',
+  },
+  PurchaseOrder: {
+    title: 'id',
+    department: 'supplierId',
+    owner: 'supplierId',
+    amount: 'total',
+    total: 'total',
+    status: 'status',
+    currency: 'currency',
+    updatedAt: 'updatedAt',
+  },
+  Supplier: {
+    name: 'name',
+    department: 'status',
+    status: 'status',
+    currency: 'currency',
+    updatedAt: 'updatedAt',
+  },
+  StockMovement: {
+    action: 'refType',
+    refType: 'refType',
+    actor: 'internalSku',
+    actorId: 'refId',
+    object: 'warehouseId',
+    at: 'postedAt',
+    postedAt: 'postedAt',
+    internalSku: 'internalSku',
+    qtyDelta: 'qtyDelta',
+    balanceQty: 'balanceQty',
+  },
+}
+
+function mapNotificationCategory(kind: string): GapCNotification['category'] {
+  const normalized = kind.toLowerCase()
+  if (normalized.includes('approval'))
+    return 'approval'
+
+  if (normalized.includes('budget'))
+    return 'budget'
+
+  if (normalized.includes('agent') || normalized.includes('ai'))
+    return 'agent'
+
+  return 'system'
+}
+
+function resolveNotificationHref(refEntity: string, refId: string): string | undefined {
+  if (!refEntity)
+    return undefined
+
+  if (refEntity === 'Approval')
+    return refId ? `/approvals/${refId}` : '/approvals'
+
+  if (refEntity === 'SalesOrder')
+    return refId ? `/orders/${refId}` : '/orders'
+
+  if (refEntity === 'PurchaseOrder')
+    return refId ? `/procurement/orders/${refId}` : '/procurement/orders'
+
+  if (refEntity === 'InventoryAlert')
+    return '/inventory/alerts'
+
+  return undefined
+}
+
+function mapGapCNotification(raw: unknown): GapCNotification {
+  const item = isRecord(raw) ? raw : {}
+  const id = String(item.messageId ?? item.id ?? '')
+  const kind = String(item.kind ?? item.category ?? 'system')
+  const refEntity = item.refEntity ? String(item.refEntity) : ''
+  const refId = item.refId ? String(item.refId) : ''
+  const readAt = item.readAt
+
+  const isRead = typeof item.read === 'boolean'
+    ? item.read
+    : Boolean(readAt) || String(item.status ?? '') === 'read'
+
+  const defaultTitle = refEntity && refId ? `${kind} · ${refEntity}` : (kind || '站内消息')
+  const defaultBody = [refEntity, refId].filter(Boolean).join(' / ') || kind
+
+  return {
+    id,
+    title: String(item.title ?? defaultTitle),
+    body: String(item.body ?? item.detail ?? defaultBody),
+    category: mapNotificationCategory(kind),
+    read: isRead,
+    createdAt: String(item.createdAt ?? ''),
+    href: typeof item.href === 'string' ? item.href : resolveNotificationHref(refEntity, refId),
+  }
+}
+
+function mapGapCSubscriptions(subItems: unknown[], ruleItems: unknown[]): GapCSubscription[] {
+  const channelMap = new Map<string, { id: string; inApp: boolean; feishu: boolean; wecom: boolean; email: boolean; description: string }>()
+
+  for (const rawRule of ruleItems) {
+    if (!isRecord(rawRule))
+      continue
+
+    const eventType = String(rawRule.eventType ?? '')
+    if (!eventType)
+      continue
+
+    const minSeverity = rawRule.minSeverity ? `最低级别：${String(rawRule.minSeverity)}` : '站内事件通知'
+
+    channelMap.set(eventType, {
+      id: String(rawRule.id ?? rawRule.ruleId ?? eventType),
+      inApp: false,
+      feishu: false,
+      wecom: false,
+      email: false,
+      description: rawRule.enabled === false ? `${minSeverity}（规则已停用）` : minSeverity,
+    })
+  }
+
+  for (const rawSub of subItems) {
+    if (!isRecord(rawSub))
+      continue
+
+    const eventType = String(rawSub.eventType ?? rawSub.event ?? '')
+    if (!eventType)
+      continue
+
+    const existing = channelMap.get(eventType) ?? {
+      id: String(rawSub.id ?? eventType),
+      inApp: false,
+      feishu: false,
+      wecom: false,
+      email: false,
+      description: '站内事件通知',
+    }
+
+    const channel = String(rawSub.channel ?? '')
+    if (channel === 'in_app')
+      existing.inApp = true
+    else if (channel === 'feishu')
+      existing.feishu = true
+    else if (channel === 'wecom')
+      existing.wecom = true
+    else if (channel === 'email')
+      existing.email = true
+
+    channelMap.set(eventType, existing)
+  }
+
+  return [...channelMap.entries()].map(([event, entry]) => ({
+    id: entry.id,
+    event,
+    description: entry.description,
+    inApp: entry.inApp,
+    feishu: entry.feishu,
+    wecom: entry.wecom,
+    email: entry.email,
+  }))
+}
+
+function mapGapCReport(raw: unknown): GapCReport {
+  const item = isRecord(raw) ? raw : {}
+  const sourceEntity = String(item.sourceEntity ?? item.module ?? 'SalesOrder')
+
+  const columns = Array.isArray(item.columns)
+    ? item.columns.map(col => (isRecord(col) ? String(col.field ?? '') : String(col))).filter(Boolean)
+    : []
+
+  return {
+    id: String(item.id ?? ''),
+    name: String(item.name ?? ''),
+    description: String(item.description ?? `来源实体：${sourceEntity}`),
+    module: sourceEntity,
+    lastRunAt: String(item.updatedAt ?? item.lastRunAt ?? ''),
+    permissionKey: String(item.permissionKey ?? 'report:read'),
+    columns,
+  }
+}
+
+function splitCsvLine(line: string): string[] {
+  const cells: string[] = []
+  let current = ''
+  let inQuotes = false
+
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        current += '"'
+        i += 1
+      }
+      else if (ch === '"') {
+        inQuotes = false
+      }
+      else {
+        current += ch
+      }
+    }
+    else if (ch === '"') {
+      inQuotes = true
+    }
+    else if (ch === ',') {
+      cells.push(current)
+      current = ''
+    }
+    else {
+      current += ch
+    }
+  }
+
+  cells.push(current)
+
+  return cells
+}
+
+function parseReportCsv(csvText: string): Array<Record<string, string | number>> {
+  const lines = csvText
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .filter(line => line.trim().length > 0)
+
+  if (lines.length < 2)
+    return []
+
+  const headers = splitCsvLine(lines[0]!)
+  const rows: Array<Record<string, string | number>> = []
+
+  for (let i = 1; i < lines.length; i += 1) {
+    const values = splitCsvLine(lines[i]!)
+    const rowObj: Record<string, string | number> = {}
+
+    headers.forEach((header, index) => {
+      const rawValue = values[index] ?? ''
+      const trimmed = rawValue.trim()
+      const numeric = trimmed.length > 0 && /^-?\d+(?:\.\d+)?$/.test(trimmed) ? Number(trimmed) : Number.NaN
+
+      rowObj[header] = Number.isFinite(numeric) ? numeric : rawValue
+    })
+
+    rows.push(rowObj)
+  }
+
+  return rows
+}
+
 // 真实接口: GET /api/v1/approvals?scope=all|agent|cc
 export async function fetchGapCApprovals(mode: 'all' | 'agent' | 'cc' = 'all'): Promise<GapCApprovalRow[]> {
   if (isRealModule('approvals')) {
@@ -408,12 +679,14 @@ export async function saveGapCApprovalRule(rule: GapCApprovalRule): Promise<GapC
   return service.saveGapCApprovalRule(rule)
 }
 
-// 未来(P2): GET /api/v1/notify/messages
+// 真实接口(#15): GET /api/v1/notify/messages
 export async function fetchGapCNotifications(): Promise<GapCNotification[]> {
   if (isRealModule('notify')) {
-    const payload = await httpRequest<unknown>('GET', '/api/v1/notify/messages')
+    const payload = await httpRequest<unknown>('GET', '/api/v1/notify/messages', {
+      query: { pageSize: 200 },
+    })
 
-    return extractItems(payload) as GapCNotification[]
+    return extractItems(payload).map(mapGapCNotification)
   }
 
   await delay()
@@ -421,22 +694,40 @@ export async function fetchGapCNotifications(): Promise<GapCNotification[]> {
   return service.listGapCNotifications()
 }
 
-// 未来(P2): POST /api/v1/notify/messages/{id}/read
+// 真实接口(#16): POST /api/v1/notify/messages/{id}/read
 export async function markGapCNotificationRead(id: string): Promise<GapCNotification | undefined> {
-  if (isRealModule('notify'))
-    return httpRequest<GapCNotification>('POST', `/api/v1/notify/messages/${encodeURIComponent(id)}/read`, { body: {} })
+  if (isRealModule('notify')) {
+    const payload = await httpRequest<unknown>('POST', `/api/v1/notify/messages/${encodeURIComponent(id)}/read`, { body: {} })
+    const data = isRecord(payload) ? payload : {}
+
+    return mapGapCNotification({
+      ...data,
+      messageId: data.id ?? id,
+      status: data.status ?? 'read',
+      read: String(data.status ?? 'read') === 'read',
+    })
+  }
 
   await delay()
 
   return service.markGapCNotificationRead(id)
 }
 
-// 未来(P2): GET /api/v1/notify/subscriptions
+// 真实接口: GET /api/v1/notify/subscriptions
 export async function fetchGapCSubscriptions(): Promise<GapCSubscription[]> {
   if (isRealModule('notify')) {
-    const payload = await httpRequest<unknown>('GET', '/api/v1/notify/subscriptions')
+    const [subsResult, rulesResult] = await Promise.allSettled([
+      httpRequest<unknown>('GET', '/api/v1/notify/subscriptions', { query: { pageSize: 200 } }),
+      httpRequest<unknown>('GET', '/api/v1/notify/rules', { query: { pageSize: 200 } }),
+    ])
 
-    return extractItems(payload) as GapCSubscription[]
+    if (subsResult.status === 'rejected')
+      throw subsResult.reason
+
+    const subItems = extractItems(subsResult.value)
+    const ruleItems = rulesResult.status === 'fulfilled' ? extractItems(rulesResult.value) : []
+
+    return mapGapCSubscriptions(subItems, ruleItems)
   }
 
   await delay()
@@ -444,22 +735,76 @@ export async function fetchGapCSubscriptions(): Promise<GapCSubscription[]> {
   return service.listGapCSubscriptions()
 }
 
-// 未来(P2): PUT /api/v1/notify/subscriptions
+// 真实接口: PUT /api/v1/notify/subscriptions
 export async function saveGapCSubscriptions(items: GapCSubscription[]): Promise<GapCSubscription[]> {
-  if (isRealModule('notify'))
-    return httpRequest<GapCSubscription[]>('PUT', '/api/v1/notify/subscriptions', { body: { items } })
+  if (isRealModule('notify')) {
+    const currentPayload = await httpRequest<unknown>('GET', '/api/v1/notify/subscriptions', {
+      query: { pageSize: 1 },
+    })
+
+    const currentObj = isRecord(currentPayload) ? currentPayload : {}
+    const listVersion = Number(currentObj.listVersion ?? 0)
+    const seen = new Set<string>()
+    const payloadItems: Array<{ eventType: string; channel: string }> = []
+
+    const pushItem = (eventType: string, channel: string) => {
+      const normalizedEvent = eventType.trim()
+      if (!normalizedEvent)
+        return
+
+      const key = `${normalizedEvent}::${channel}`
+      if (seen.has(key))
+        return
+
+      seen.add(key)
+      payloadItems.push({ eventType: normalizedEvent, channel })
+    }
+
+    for (const sub of items) {
+      if (sub.inApp)
+        pushItem(sub.event, 'in_app')
+
+      if (sub.feishu)
+        pushItem(sub.event, 'feishu')
+
+      if (sub.wecom)
+        pushItem(sub.event, 'wecom')
+
+      if (sub.email)
+        pushItem(sub.event, 'email')
+    }
+
+    const updatedPayload = await httpRequest<unknown>('PUT', '/api/v1/notify/subscriptions', {
+      body: {
+        listVersion,
+        items: payloadItems,
+      },
+    })
+
+    const updatedItems = extractItems(updatedPayload)
+
+    const rulePlaceholders = items.map(item => ({
+      id: item.id,
+      eventType: item.event,
+      enabled: true,
+    }))
+
+    return mapGapCSubscriptions(updatedItems, rulePlaceholders)
+  }
 
   await delay()
 
   return service.saveGapCSubscriptions(items)
 }
 
-// 未来: GET /api/v1/reports
+// 真实接口: GET /api/v1/reports
 export async function fetchGapCReports(): Promise<GapCReport[]> {
   if (isRealModule('reports')) {
-    const payload = await httpRequest<unknown>('GET', '/api/v1/reports')
+    const payload = await httpRequest<unknown>('GET', '/api/v1/reports', {
+      query: { pageSize: 200 },
+    })
 
-    return extractItems(payload) as GapCReport[]
+    return extractItems(payload).map(mapGapCReport)
   }
 
   await delay()
@@ -467,20 +812,105 @@ export async function fetchGapCReports(): Promise<GapCReport[]> {
   return service.listGapCReports()
 }
 
-// 未来: POST /api/v1/reports/{id}/run
+// 真实接口: POST /api/v1/reports/{id}/run
 export async function runGapCReport(id: string, period: string): Promise<GapCReportResult> {
-  if (isRealModule('reports'))
-    return httpRequest<GapCReportResult>('POST', `/api/v1/reports/${encodeURIComponent(id)}/run`, { body: { period } })
+  if (isRealModule('reports')) {
+    const runBody: Record<string, unknown> = period.trim().length > 0
+      ? { comment: period.trim() }
+      : {}
+
+    const runPayload = await httpRequest<unknown>('POST', `/api/v1/reports/${encodeURIComponent(id)}/run`, {
+      body: runBody,
+    })
+
+    const runObj = isRecord(runPayload) ? runPayload : {}
+    const runId = String(runObj.runId ?? runObj.id ?? id)
+    const rowCount = Number(runObj.rowCount ?? 0)
+    let rows: Array<Record<string, string | number>> = []
+
+    if (typeof runObj.runId === 'string' && runObj.runId.length > 0) {
+      try {
+        const csvText = await httpRequest<string>('GET', `/api/v1/reports/runs/${encodeURIComponent(runObj.runId)}/export`)
+        if (typeof csvText === 'string')
+          rows = parseReportCsv(csvText)
+      }
+      catch {
+        // 缺少 report:export 权限或未生成可导出文件时保留汇总结果，不阻断报表运行展示。
+      }
+    }
+
+    return {
+      id: runId,
+      reportId: id,
+      period,
+      rows,
+      generatedAt: new Date().toISOString(),
+      totals: {
+        rowCount,
+        rows: rows.length,
+      },
+    }
+  }
 
   await delay()
 
   return service.runGapCReport(id, period)
 }
 
-// 未来: POST /api/v1/reports
+// 真实接口: POST /api/v1/reports
 export async function createGapCReport(input: { name: string; description: string; permissionKey: string; builder: GapCReportBuilder }): Promise<GapCReport> {
-  if (isRealModule('reports'))
-    return httpRequest<GapCReport>('POST', '/api/v1/reports', { body: input })
+  if (isRealModule('reports')) {
+    const rawSource = String(input.builder.dataSource ?? 'orders')
+
+    const sourceEntity = REPORT_SOURCE_ENTITY_MAP[rawSource]
+      ?? (REPORT_ENTITY_WHITELIST[rawSource] ? rawSource : 'SalesOrder')
+
+    const whitelist = REPORT_ENTITY_WHITELIST[sourceEntity] ?? REPORT_ENTITY_WHITELIST.SalesOrder
+    const aliases = REPORT_FIELD_ALIASES[sourceEntity] ?? {}
+    const selectedFields: string[] = []
+    const seenFields = new Set<string>()
+
+    for (const rawField of input.builder.fields) {
+      const mappedField = aliases[rawField] ?? rawField
+      if (whitelist.includes(mappedField) && !seenFields.has(mappedField)) {
+        seenFields.add(mappedField)
+        selectedFields.push(mappedField)
+      }
+    }
+
+    if (selectedFields.length === 0 && whitelist[0])
+      selectedFields.push(whitelist[0])
+
+    const filters: Array<{ field: string; op: 'eq' | 'in' | 'gte' | 'lte'; value: string }> = []
+
+    for (const flt of input.builder.filters) {
+      const mappedField = aliases[flt.field] ?? flt.field
+      const trimmedValue = String(flt.value ?? '').trim()
+      if (!whitelist.includes(mappedField) || !trimmedValue)
+        continue
+
+      const op: 'eq' | 'in' | 'gte' | 'lte' = flt.operator === 'gte' || flt.operator === 'lte'
+        ? flt.operator
+        : 'eq'
+
+      filters.push({
+        field: mappedField,
+        op,
+        value: trimmedValue,
+      })
+    }
+
+    const payload = await httpRequest<unknown>('POST', '/api/v1/reports', {
+      body: {
+        name: input.name.trim(),
+        sourceEntity,
+        columns: selectedFields.map(field => ({ field, aggregate: 'none' })),
+        filters,
+      },
+    })
+
+    return mapGapCReport(payload)
+  }
 
   await delay()
 

@@ -40,6 +40,17 @@ export const STAGE2_REAL_MODULES: readonly RealModuleKey[] = [
   'finance',
 ]
 
+export const STAGE4_REAL_MODULES: readonly RealModuleKey[] = [
+  ...STAGE2_REAL_MODULES,
+  'sales',
+  'inv',
+  'proc',
+  'logi',
+  'notify',
+  'dash',
+  'reports',
+]
+
 export interface HttpRequestOptions {
   body?: unknown
   formData?: FormData
@@ -77,7 +88,7 @@ export function isRealModule(moduleKey: RealModuleKey): boolean {
     return enabled.includes(moduleKey)
   }
 
-  return STAGE2_REAL_MODULES.includes(moduleKey)
+  return STAGE4_REAL_MODULES.includes(moduleKey)
 }
 
 /** 缓存服务端返回的 CSRF 令牌（供 Cookie 不可直接读取场景回退）。 */

@@ -17,13 +17,13 @@ from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 from pydantic import Field, StrictInt, StrictStr, field_validator
-from sqlalchemy import String, func, or_, select
-from sqlalchemy import cast as sa_cast
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel
 from crosserp.core.money import to_amount_minor
+from crosserp.db.dialects import uuid_text_match
 from crosserp.db.schema import (
     AuditAlert,
     EntityVersion,
@@ -1060,7 +1060,7 @@ def list_reports(
             or_(
                 func.lower(Report.name).like(needle),
                 func.lower(Report.source_entity).like(needle),
-                func.lower(sa_cast(Report.__table__.c.id, String(36))).like(needle),
+                uuid_text_match(Report.__table__.c.id, q),
             )
         )
 

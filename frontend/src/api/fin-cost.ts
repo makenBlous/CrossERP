@@ -1,12 +1,160 @@
-import { assertPermission, database, delay } from '@/api/mock-client'
-import { appendAudit, approveLandedCost, getLandedCost, listGrni, listLandedCosts, listLedger, submitLandedCost } from '@/mocks/services/fin-cost'
+import { httpRequest, isRealModule } from '@/api/http'
+import { assertPermission, database, delay, getRealPermissionSnapshot } from '@/api/mock-client'
+import {
+  type LedgerRow,
+  appendAudit,
+  approveLandedCost,
+  getLandedCost,
+  listGrni,
+  listLandedCosts,
+  listLedger,
+  submitLandedCost,
+} from '@/mocks/services/fin-cost'
 
-export async function fetchStockLedger() {
-  await delay()
+const MAX_PAGE_SIZE = 200
 
-  const actor = assertPermission('stock_ledger:read')
+interface BackendPageResponse<T> {
+  items: T[]
+  page: number
+  pageSize: number
+  total: number
+}
 
-  return listLedger(actor)
+interface BackendMoney {
+  amountMinor: number
+  currency: string
+}
+
+interface BackendStockLedgerItem {
+  id: string
+  postedAt: string
+  warehouseId: string
+  internalSku: string
+  batchId: string | null
+  qtyDelta: number
+  valueDelta?: BackendMoney | null
+  balanceQty: number
+  balanceValue?: BackendMoney | null
+  refType: string
+  refId: string
+}
+
+interface BackendWarehouse {
+  id: string
+  name: string
+}
+
+interface BackendBatch {
+  id: string
+  batchNo: string
+}
+
+function canAttemptAuxRead(permissionKey: string): boolean {
+  const snapshot = getRealPermissionSnapshot()
+  if (snapshot === null)
+    return true
+
+  return snapshot.has(permissionKey)
+}
+
+async function fetchAllPages<T>(
+  path: string,
+  query: Record<string, string | number | boolean | undefined> = {},
+): Promise<T[]> {
+  const items: T[] = []
+  let page = 1
+
+  while (true) {
+    const response = await httpRequest<BackendPageResponse<T>>('GET', path, {
+      query: {
+        ...query,
+        page,
+        pageSize: MAX_PAGE_SIZE,
+      },
+    })
+
+    const batch = Array.isArray(response.items) ? response.items : []
+
+    items.push(...batch)
+
+    const total = typeof response.total === 'number' ? response.total : items.length
+    if (batch.length === 0 || items.length >= total || batch.length < MAX_PAGE_SIZE)
+      break
+
+    page += 1
+  }
+
+  return items
+}
+
+async function loadWarehouseNameMap(): Promise<Map<string, string>> {
+  const map = new Map<string, string>()
+  if (!canAttemptAuxRead('warehouse:read'))
+    return map
+
+  try {
+    const rows = await fetchAllPages<BackendWarehouse>('/api/v1/inventory/warehouses')
+    for (const row of rows)
+      map.set(row.id, row.name)
+  }
+  catch {
+    // 无仓库读取权限时回退为仓库 ID 展示
+  }
+
+  return map
+}
+
+async function loadBatchNoMap(): Promise<Map<string, string>> {
+  const map = new Map<string, string>()
+  if (!canAttemptAuxRead('batch:read'))
+    return map
+
+  try {
+    const rows = await fetchAllPages<BackendBatch>('/api/v1/inventory/batches')
+    for (const row of rows)
+      map.set(row.id, row.batchNo)
+  }
+  catch {
+    // 无批次读取权限时回退为批次 ID 展示
+  }
+
+  return map
+}
+
+// 真实接口: GET /api/v1/inventory/stock-ledger
+export async function fetchStockLedger(): Promise<LedgerRow[]> {
+  if (!isRealModule('inv')) {
+    await delay()
+
+    const actor = assertPermission('stock_ledger:read')
+
+    return listLedger(actor)
+  }
+
+  const [rows, warehouseNames, batchNos] = await Promise.all([
+    fetchAllPages<BackendStockLedgerItem>('/api/v1/inventory/stock-ledger'),
+    loadWarehouseNameMap(),
+    loadBatchNoMap(),
+  ])
+
+  return rows.map((item): LedgerRow => ({
+    id: item.id,
+    occurredAt: item.postedAt,
+    warehouseName: warehouseNames.get(item.warehouseId) ?? item.warehouseId,
+    internalSku: item.internalSku,
+    batch: item.batchId ? (batchNos.get(item.batchId) ?? item.batchId) : 'unbatched',
+    qtyDelta: item.qtyDelta,
+    amountDelta: item.valueDelta && typeof item.valueDelta.amountMinor === 'number'
+      ? Math.trunc(item.valueDelta.amountMinor)
+      : undefined,
+    balanceQty: item.balanceQty,
+    balanceAmount: item.balanceValue && typeof item.balanceValue.amountMinor === 'number'
+      ? Math.trunc(item.balanceValue.amountMinor)
+      : undefined,
+    valuationMethod: 'moving_average',
+    refId: item.refId,
+    actorId: '',
+  }))
 }
 
 export async function fetchLandedCosts() {

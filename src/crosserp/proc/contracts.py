@@ -7,12 +7,12 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 from pydantic import Field, StrictInt, StrictStr, field_validator
-from sqlalchemy import String, func, select
-from sqlalchemy import cast as sa_cast
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel
+from crosserp.db.dialects import uuid_text_match
 from crosserp.db.schema import (
     Approval,
     EntityVersion,
@@ -223,8 +223,8 @@ def list_purchase_contracts(
         statement = statement.where(
             func.lower(PurchaseContract.title).like(needle)
             | func.lower(PurchaseContract.status).like(needle)
-            | func.lower(sa_cast(PurchaseContract.__table__.c.supplier_id, String(36))).like(needle)
-            | func.lower(sa_cast(PurchaseContract.__table__.c.id, String(36))).like(needle)
+            | uuid_text_match(PurchaseContract.__table__.c.supplier_id, q)
+            | uuid_text_match(PurchaseContract.__table__.c.id, q)
         )
 
     ordering = _resolve_ordering(sort)

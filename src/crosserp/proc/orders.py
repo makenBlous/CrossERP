@@ -11,13 +11,13 @@ from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 from pydantic import Field, StrictInt, StrictStr, field_validator
-from sqlalchemy import String, exists, func, or_, select
-from sqlalchemy import cast as sa_cast
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel
 from crosserp.core.money import to_amount_minor
+from crosserp.db.dialects import uuid_text_match
 from crosserp.db.schema import (
     Approval,
     EntityVersion,
@@ -477,8 +477,8 @@ def list_purchase_orders(
         filters: list[Any] = [
             func.lower(PurchaseOrder.currency).like(needle),
             func.lower(PurchaseOrder.status).like(needle),
-            func.lower(sa_cast(PurchaseOrder.__table__.c.supplier_id, String(36))).like(needle),
-            func.lower(sa_cast(PurchaseOrder.__table__.c.id, String(36))).like(needle),
+            uuid_text_match(PurchaseOrder.__table__.c.supplier_id, q),
+            uuid_text_match(PurchaseOrder.__table__.c.id, q),
             has_matching_line,
         ]
         projected_ids = _matching_projected_status_ids(session, q.strip().casefold())

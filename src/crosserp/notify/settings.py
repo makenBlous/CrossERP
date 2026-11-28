@@ -8,12 +8,12 @@ from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator
-from sqlalchemy import String, delete, func, or_, select
-from sqlalchemy import cast as sa_cast
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel
+from crosserp.db.dialects import uuid_text_match
 from crosserp.db.schema import (
     EntityVersion,
     Notification,
@@ -431,7 +431,7 @@ def list_subscriptions(
             or_(
                 func.lower(NotifySubscription.event_type).like(needle),
                 func.lower(NotifySubscription.channel).like(needle),
-                func.lower(sa_cast(NotifySubscription.__table__.c.id, String(36))).like(needle),
+                uuid_text_match(NotifySubscription.__table__.c.id, q),
             )
         )
 
@@ -652,7 +652,7 @@ def list_notify_rules(
             or_(
                 func.lower(NotifyRule.event_type).like(needle),
                 func.lower(func.coalesce(NotifyRule.min_severity, "")).like(needle),
-                func.lower(sa_cast(NotifyRule.__table__.c.id, String(36))).like(needle),
+                uuid_text_match(NotifyRule.__table__.c.id, q),
             )
         )
 
@@ -852,7 +852,7 @@ def list_notify_channels(
                 func.lower(func.coalesce(NotifyChannel.endpoint_url, "")).like(needle),
                 func.lower(func.coalesce(NotifyChannel.address, "")).like(needle),
                 func.lower(func.coalesce(NotifyChannel.app_id, "")).like(needle),
-                func.lower(sa_cast(NotifyChannel.__table__.c.id, String(36))).like(needle),
+                uuid_text_match(NotifyChannel.__table__.c.id, q),
             )
         )
 
