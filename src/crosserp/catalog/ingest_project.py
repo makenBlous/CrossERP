@@ -21,6 +21,7 @@ from crosserp.core.money import to_amount_minor
 from crosserp.db.schema import (
     CleansingIssue,
     EntityEvent,
+    FreightCheck,
     ImportBatch,
     IngestProjection,
     MappingRule,
@@ -36,6 +37,11 @@ from crosserp.db.schema import (
 )
 from crosserp.iam.scope import AllStores, store_contains, warehouse_contains
 from crosserp.inv.warehouse import TRANSIT_WAREHOUSE_ID
+from crosserp.logi.freight import (
+    compute_expected_freight_for_shipment,
+    ensure_freight_check_baseline_version,
+    freight_check_dict,
+)
 from crosserp.logi.tracking import (
     ensure_tracking_baseline_version,
     normalize_tracking_tags,
@@ -162,6 +168,19 @@ class _TrackingEventProjectionPayload(BaseModel):
     tags: list[StrictStr] = Field(default_factory=list, max_length=20)
 
 
+class _FreightMoneyPayload(_StrictModel):
+    amount_minor: StrictInt = Field(alias="amountMinor", ge=0)
+    currency: StrictStr = Field(pattern=r"^[A-Z]{3}$")
+
+
+class _FreightCheckProjectionPayload(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    id: StrictStr | None = Field(default=None)
+    shipment_id: StrictStr = Field(alias="shipmentId", min_length=1)
+    billed: _FreightMoneyPayload
+
+
 class _ProjectionResult(BaseModel):
     model_config = ConfigDict(strict=True, extra="allow")
 
@@ -179,7 +198,7 @@ class _ActionDefinition:
 
 
 def _build_action_definitions(catalog: OntologyCatalog) -> dict[tuple[str, str], _ActionDefinition]:
-    """从本体目录自动读取所有命令动作, 并追加 SalesOrder 与 TrackingEvent 导入投射动作定义."""
+    """从本体目录读取命令动作, 并追加 SalesOrder/TrackingEvent/FreightCheck 投射定义."""
     definitions: dict[tuple[str, str], _ActionDefinition] = {}
     for action_def in catalog.actions:
         if action_def.kind != "命令":
@@ -214,6 +233,15 @@ def _build_action_definitions(catalog: OntologyCatalog) -> dict[tuple[str, str],
     )
     definitions[("TrackingEvent", "IngestBatch.project")] = tracking_def
     definitions[("TrackingEvent", "TrackingEvent.ingest")] = tracking_def
+    freight_def = _ActionDefinition(
+        permission="shipment:write",
+        risk_tier=RiskTier.MEDIUM,
+        money=False,
+        dispatch_action="IngestBatch.project",
+        dispatch_permission="integration:import",
+    )
+    definitions[("FreightCheck", "IngestBatch.project")] = freight_def
+    definitions[("FreightCheck", "FreightCheck.billed")] = freight_def
     return definitions
 
 
@@ -284,7 +312,31 @@ def project_batch(
         if definition is None:
             raise APIError(ErrorCode.VALIDATION_ERROR, "映射规则包含未登记的实体动作")
         permission_service.require(principal, definition.permission)
-        entity_id = _entity_id(data)
+        if entity == "FreightCheck" and action in {"FreightCheck.billed", "IngestBatch.project"}:
+            matched_shipment = _resolve_freight_shipment(session, data)
+            if matched_shipment is None:
+                session.add(
+                    CleansingIssue(
+                        id=uuid4(),
+                        batch_id=batch.id,
+                        raw_record_id=raw.id,
+                        row_no=raw.row_no,
+                        kind="unmatched_shipment",
+                        field="shipmentId",
+                        message="运费账单未匹配到已有头程运单",
+                        status="open",
+                        money_impact=True,
+                        version=1,
+                        created_at=datetime.now(UTC),
+                    )
+                )
+                session.flush()
+                batch.quarantined_count += 1
+                issue_rows.add(raw.id)
+                continue
+            entity_id = _resolve_freight_entity_id(session, matched_shipment.id, data)
+        else:
+            entity_id = _entity_id(data)
         _require_projection_scope(
             session, permission_service, principal, entity, action, entity_id, data
         )
@@ -618,6 +670,70 @@ def _require_tracking_event_scope(
         ensure_tracking_baseline_version(session, existing_event)
 
 
+def _resolve_freight_shipment(session: Session, data: dict[str, Any]) -> Shipment | None:
+    shipment_uuid = cast(UUID | None, None)
+    if "shipmentId" in data and type(data["shipmentId"]) is str:
+        raw_shipment_id = data["shipmentId"].strip()
+        if raw_shipment_id != "":
+            try:
+                shipment_uuid = UUID(raw_shipment_id)
+            except ValueError:
+                shipment_uuid = None
+    return None if shipment_uuid is None else session.get(Shipment, shipment_uuid)
+
+
+def _resolve_freight_entity_id(session: Session, shipment_id: UUID, data: dict[str, Any]) -> str:
+    existing_fc = session.scalar(
+        select(FreightCheck).where(FreightCheck.shipment_id == shipment_id)
+    )
+    if existing_fc is not None:
+        return str(existing_fc.id)
+    if "id" in data and data["id"] is not None and data["id"] != "":
+        if type(data["id"]) is not str:
+            raise APIError(ErrorCode.VALIDATION_ERROR, "FreightCheck id 无效")
+        try:
+            return str(UUID(data["id"].strip()))
+        except ValueError as exc:
+            raise APIError(ErrorCode.VALIDATION_ERROR, "FreightCheck id 无效") from exc
+    return str(uuid4())
+
+
+def _require_freight_check_scope(
+    session: Session,
+    permission_service: Any,
+    principal: Principal,
+    entity_id: str,
+    data: dict[str, Any],
+) -> None:
+    """FreightCheck 投射范围检验: 校验双仓 warehouse_scope 与基线版本."""
+    wh_scope = permission_service.warehouse_scope(principal, "FreightCheck")
+    try:
+        check_uuid = UUID(entity_id)
+        shipment_id = UUID(str(data["shipmentId"]).strip())
+    except ValueError as exc:
+        raise APIError(ErrorCode.VALIDATION_ERROR, "FreightCheck 投射标识无效") from exc
+    shipment = session.get(Shipment, shipment_id)
+    if shipment is None:
+        raise not_found(message="头程运单不存在")
+    if not (
+        warehouse_contains(wh_scope, shipment.origin_warehouse_id)
+        and warehouse_contains(wh_scope, shipment.destination_warehouse_id)
+    ):
+        raise APIError(
+            ErrorCode.DATA_SCOPE_DENIED,
+            "超出仓库数据范围",
+            details={
+                "entity": "FreightCheck",
+                "originWarehouseId": str(shipment.origin_warehouse_id),
+                "destinationWarehouseId": str(shipment.destination_warehouse_id),
+            },
+            status_code=403,
+        )
+    existing_fc = session.get(FreightCheck, check_uuid)
+    if existing_fc is not None:
+        ensure_freight_check_baseline_version(session, existing_fc)
+
+
 def _require_projection_scope(
     session: Session,
     permission_service: Any,
@@ -633,6 +749,9 @@ def _require_projection_scope(
         return
     if entity == "TrackingEvent":
         _require_tracking_event_scope(session, permission_service, principal, entity_id, data)
+        return
+    if entity == "FreightCheck":
+        _require_freight_check_scope(session, permission_service, principal, entity_id, data)
         return
     missing_store = (
         "storeId" not in data or type(data["storeId"]) is not str or data["storeId"] == ""
@@ -1072,6 +1191,104 @@ def _apply_tracking_event_projection(
     }
 
 
+def _apply_freight_check_projection(
+    session: Session,
+    principal: Principal,
+    action: str,
+    entity_id: str,
+    data: dict[str, Any],
+) -> dict[str, Any]:
+    try:
+        payload = _FreightCheckProjectionPayload.model_validate(data)
+        entity_uuid = UUID(entity_id)
+        shipment_uuid = UUID(payload.shipment_id.strip())
+    except (ValidationError, ValueError) as exc:
+        raise APIError(ErrorCode.VALIDATION_ERROR, "FreightCheck 投射数据无效") from exc
+
+    shipment = session.get(Shipment, shipment_uuid)
+    if shipment is None:
+        raise not_found(message="头程运单不存在")
+
+    now = datetime.now(UTC)
+    provenance = {
+        "actionId": action,
+        "actorType": "agent" if principal.is_agent else "human",
+        "actorId": str(principal.user_id) if principal.user_id else None,
+        "onBehalfOf": str(principal.on_behalf_of) if principal.on_behalf_of else None,
+    }
+    billed_dec = Decimal(payload.billed.amount_minor).scaleb(-4)
+    existing_fc = session.scalar(
+        select(FreightCheck).where(FreightCheck.shipment_id == shipment.id)
+    )
+    if existing_fc is not None:
+        if existing_fc.status != "open":
+            raise APIError(
+                ErrorCode.ILLEGAL_TRANSITION,
+                "该运单运费核对已处理, 无法更新外部账单金额",
+                details={"freightCheckId": str(existing_fc.id), "status": existing_fc.status},
+                status_code=409,
+            )
+        before: dict[str, Any] = {
+            "exists": True,
+            "shipmentId": str(shipment.id),
+            "billedAmountMinor": to_amount_minor(existing_fc.billed_amount),
+            "billedCurrency": existing_fc.billed_currency,
+            "expectedAmountMinor": to_amount_minor(existing_fc.expected_amount),
+            "expectedCurrency": existing_fc.expected_currency,
+            "version": int(existing_fc.version),
+        }
+        existing_fc.billed_amount = billed_dec
+        existing_fc.billed_currency = payload.billed.currency
+        existing_fc.provenance_json = provenance
+        existing_fc.version += 1
+        existing_fc.updated_at = now
+        session.flush()
+        row = existing_fc
+        result_status = "succeeded"
+    else:
+        before = {
+            "exists": False,
+            "shipmentId": str(shipment.id),
+        }
+        expected_amount, expected_currency = compute_expected_freight_for_shipment(
+            session, shipment, currency=payload.billed.currency
+        )
+        row = FreightCheck(
+            id=entity_uuid,
+            shipment_id=shipment.id,
+            expected_amount=expected_amount,
+            expected_currency=expected_currency,
+            billed_amount=billed_dec,
+            billed_currency=payload.billed.currency,
+            status="open",
+            resolution_note=None,
+            provenance_json=provenance,
+            version=1,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(row)
+        session.flush()
+        result_status = "created"
+
+    after = freight_check_dict(row)
+    return {
+        "id": str(row.id),
+        "status": result_status,
+        "shipmentId": str(row.shipment_id),
+        "version": int(row.version),
+        "undo": {
+            "action": "FreightCheck.revert_projection",
+            "entityId": str(row.id),
+            "payload": {
+                "permission": "shipment:write",
+                "before": before,
+            },
+        },
+        **action_audit(before=before, after=after),
+    }
+
+
 def _apply_projection(
     session: Session,
     principal: Principal,
@@ -1086,6 +1303,8 @@ def _apply_projection(
         return _apply_sales_order_projection(session, principal, action, entity_id, data)
     if entity == "TrackingEvent" and action in {"IngestBatch.project", "TrackingEvent.ingest"}:
         return _apply_tracking_event_projection(session, principal, action, entity_id, data)
+    if entity == "FreightCheck" and action in {"IngestBatch.project", "FreightCheck.billed"}:
+        return _apply_freight_check_projection(session, principal, action, entity_id, data)
     if entity == "SkuCost" and action == "SkuCost.create":
         try:
             cost_payload = _SkuCostCreatePayload.model_validate(data)
