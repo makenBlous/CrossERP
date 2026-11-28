@@ -45,6 +45,8 @@ from crosserp.db.schema import (
     ReconRun,
     ReplenishmentPlan,
     ReplenishmentPlanLine,
+    Report,
+    ReportRun,
     Rfq,
     RfqLine,
     RfqQuote,
@@ -121,6 +123,8 @@ class CatalogUndoRestore:
             return frozenset({"status", "readAt"})
         if entity_type == "NotifyChannel":
             return frozenset({"lastTestedAt", "lastTestDelivery"})
+        if entity_type == "Report":
+            return frozenset({"_reverse"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -1545,6 +1549,36 @@ def _reverse_replenishment_convert(
     )
 
 
+def _report_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _reverse_report_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 Report.create 新建的未运行自定义报表定义."""
+    from crosserp.dash.reports import report_detail_dict
+
+    row = _load(session, Report, entity_id)
+    permission_service.store_scope(principal, "Report")
+    permission_service.warehouse_scope(principal, "Report")
+    has_run = session.scalar(select(ReportRun.id).where(ReportRun.report_id == row.id).limit(1))
+    if has_run is not None:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "报表已有运行记录, 不可撤销删除",
+            status_code=409,
+        )
+    before = report_detail_dict(row)
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
@@ -1564,6 +1598,7 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "CleansingIssue": _cleansing_issue_restore,
     "Notification": _notification_restore,
     "NotifyChannel": _notify_channel_restore,
+    "Report": _report_restore,
 }
 _MODEL = {
     "Brand": Brand,
@@ -1642,6 +1677,7 @@ _REVERSE = {
     "ReplenishmentPlan.revert_set_lines": _reverse_replenishment_set_lines,
     "ReplenishmentPlan.revert_convert": _reverse_replenishment_convert,
     "Rfq.cancel_draft": _reverse_rfq_cancel_draft,
+    "Report.cancel_draft": _reverse_report_cancel_draft,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)

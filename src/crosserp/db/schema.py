@@ -1462,6 +1462,47 @@ class NotifyChannel(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
 
 
+class Report(Base):
+    """自定义报表定义主表."""
+
+    __tablename__ = "report"
+    __table_args__ = (
+        Index("ix_report_owner_id", "owner_id"),
+        Index("ix_report_source_entity", "source_entity"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    source_entity: Mapped[str] = mapped_column(String(64), nullable=False)
+    columns_json: Mapped[Any] = mapped_column(JSON(), nullable=False)
+    filters_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    group_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    owner_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("app_user.id"), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class ReportRun(Base):
+    """自定义报表运行结果与文件引用记录."""
+
+    __tablename__ = "report_run"
+    __table_args__ = (
+        Index("ix_report_run_report_id", "report_id"),
+        Index("ix_report_run_run_by", "run_by"),
+        Index("ix_report_run_file_id", "file_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    report_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("report.id"), nullable=False)
+    run_by: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("app_user.id"), nullable=False)
+    file_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("file_object.id"), nullable=False)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    contains_sensitive: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
 class PurchaseReceipt(Base):
     """采购收货单主表。"""
 
