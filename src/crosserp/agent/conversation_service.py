@@ -103,7 +103,14 @@ def _utc_now() -> datetime:
 
 
 def _dispatcher(session: Session, permission_service: PermissionService) -> ActionDispatcher:
-    return make_action_dispatcher(session, permission_service, undo_restore=CATALOG_UNDO_RESTORE)
+    db_mode = get_ai_mode(session)
+    dispatcher = make_action_dispatcher(
+        session, permission_service, undo_restore=CATALOG_UNDO_RESTORE
+    )
+    if db_mode != "normal" and dispatcher.ai_mode == "normal":
+        dispatcher.ai_mode = db_mode
+        dispatcher.ai_enabled = False
+    return dispatcher
 
 
 def _require_effective_user(session: Session, principal: Principal) -> AppUser:
