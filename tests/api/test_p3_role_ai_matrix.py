@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -3360,6 +3361,13 @@ def _p3_voucher_teardown(api_engine: Any) -> Any:
             session.execute(
                 update(Voucher).where(Voucher.store_id.is_(None)).values(store_id=first_store_id)
             )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_ledger_export_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """隔离凭证导出目录，避免向仓库工作树写出未跟踪文件。"""
+    export_dir = tmp_path / "exports"
+    monkeypatch.setattr("crosserp.ledger.write_service.ledger_export_dir", lambda: export_dir)
 
 
 def test_p3_21_roles_and_ai_http_matrix(
