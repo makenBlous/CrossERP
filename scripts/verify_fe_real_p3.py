@@ -1894,7 +1894,8 @@ const archived2 = await twin.archiveTwinScenario(scenario2.id, {
 assert.equal(archived2.status, 'archived')
 
 const dashData = await dashboard.fetchDashboard('all', seed.workPeriod)
-assert.ok(dashData.kpi && typeof dashData.kpi.openIssues === 'number' && dashData.kpi.openIssues >= 1)
+assert.ok(dashData.kpi && typeof dashData.kpi.openIssues === 'number')
+assert.ok(dashData.kpi.openIssues >= 1)
 summary['5_twinAndDashboard'] = {
   snapshotId: createdSnap.id,
   promotedScenarioId: scenario1.id,
