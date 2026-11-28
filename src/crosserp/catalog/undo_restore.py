@@ -32,6 +32,7 @@ from crosserp.db.schema import (
     Match,
     OrderException,
     OrderLine,
+    PurchaseContract,
     RateCard,
     ReconRun,
     SalesOrder,
@@ -86,6 +87,8 @@ class CatalogUndoRestore:
             return frozenset({"exists"})
         if entity_type == "TrackingEvent":
             return frozenset({"_reverse"})
+        if entity_type == "PurchaseContract":
+            return frozenset({"exists"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -969,6 +972,48 @@ def _reverse_freight_check(
     return dict(action_audit(before=current_snapshot, after=after_snapshot))
 
 
+def _purchase_contract_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _reverse_purchase_contract_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 PurchaseContract.create 新建的草稿采购合同."""
+    from crosserp.proc.contracts import purchase_contract_detail_dict
+
+    row = _load(session, PurchaseContract, entity_id)
+    permission_service.store_scope(principal, "PurchaseContract")
+    permission_service.warehouse_scope(principal, "PurchaseContract")
+    if row.status != "draft":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅 draft 状态的采购合同可撤销删除",
+            status_code=409,
+        )
+    pending_approval = session.scalar(
+        select(Approval.id).where(
+            Approval.target_type == "PurchaseContract",
+            Approval.target_id == str(row.id),
+            Approval.state.in_(("pending", "awaiting_initiator")),
+        )
+    )
+    if pending_approval is not None:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的采购合同动作, 不可撤销",
+            status_code=409,
+        )
+    before = purchase_contract_detail_dict(row)
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
@@ -978,6 +1023,7 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "Shipment": _shipment_restore,
     "TrackingEvent": _tracking_event_restore,
     "FreightCheck": _freight_check_restore,
+    "PurchaseContract": _purchase_contract_restore,
 }
 _MODEL = {
     "Brand": Brand,
@@ -1051,6 +1097,7 @@ _REVERSE = {
     "TrackingEvent.revert_projection": _reverse_tracking_event,
     "TrackingEvent.revert_classify": _reverse_tracking_event,
     "FreightCheck.revert_projection": _reverse_freight_check,
+    "PurchaseContract.cancel_draft": _reverse_purchase_contract_cancel_draft,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)

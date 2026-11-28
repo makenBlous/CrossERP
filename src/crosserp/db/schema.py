@@ -1073,6 +1073,37 @@ class Supplier(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
 
 
+class PurchaseContract(Base):
+    """采购合同。"""
+
+    __tablename__ = "purchase_contract"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'active', 'expired')",
+            name="status",
+        ),
+        Index("ix_purchase_contract_supplier_id", "supplier_id"),
+        Index("ix_purchase_contract_status", "status"),
+        Index("ix_purchase_contract_valid_to", "valid_to"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    supplier_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("supplier.id"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    valid_from: Mapped[date] = mapped_column(Date(), nullable=False)
+    valid_to: Mapped[date] = mapped_column(Date(), nullable=False)
+    file_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("file_object.id"), nullable=True
+    )
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
 class Settlement(Base):
     """一次结算或一次打款。"""
 
