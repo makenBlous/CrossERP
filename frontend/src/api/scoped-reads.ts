@@ -2,7 +2,7 @@ import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, canPermission, delay, getRealPermissionSnapshot } from '@/api/mock-client'
 import { FlowError } from '@/mocks/services/errors'
 import { dataScopesFor, shopsForSubject } from '@/mocks/services/gap-c'
-import { type ScopedOrder, listScopedEmployees, listScopedExpenses, listScopedOrders } from '@/mocks/services/scoped-reads'
+import { type ScopedExpense, type ScopedOrder, listScopedEmployees, listScopedExpenses, listScopedOrders } from '@/mocks/services/scoped-reads'
 import { type MeDataScope, type MePayload, useSessionStore } from '@/stores/session'
 import type { CurrencyCode } from '@/types/domain'
 import { type Minor, addMinor, minorFromDecimal, mulQty, toDisplay } from '@/utils/money'
@@ -46,6 +46,21 @@ interface BackendSalesOrder {
   customerId?: string | null
   refund?: BackendMoney | null
   lines?: BackendSalesOrderLine[]
+}
+
+interface BackendExpenseClaimLine {
+  category?: string | null
+  description?: string | null
+}
+
+interface BackendExpenseClaim {
+  id: string
+  claimNo?: string | null
+  employeeId?: string | null
+  department?: string | null
+  currency?: string | null
+  total?: BackendMoney | number | string | null
+  lines?: BackendExpenseClaimLine[]
 }
 
 interface BackendStoreItem {
@@ -236,11 +251,36 @@ export async function fetchScopedOrders() {
   })
 }
 
+// 真实接口: GET /api/v1/expense/claims
 export async function fetchScopedExpenses() {
-  await delay()
-  assertPermission('expense_claim:read')
+  if (!isRealModule('exp')) {
+    await delay()
+    assertPermission('expense_claim:read')
 
-  return listScopedExpenses(subject())
+    return listScopedExpenses(subject())
+  }
+
+  const claims = await fetchAllPages<BackendExpenseClaim>('/api/v1/expense/claims')
+
+  return claims.map((claim): ScopedExpense => {
+    const currency = normalizeCurrency(
+      isRecord(claim.total) ? claim.total.currency ?? claim.currency : claim.currency,
+    )
+
+    const totalMinor = parseLineUnitPriceMinor(claim.total)
+    const firstLine = Array.isArray(claim.lines) ? claim.lines[0] : undefined
+    const title = claim.claimNo || firstLine?.description || firstLine?.category || claim.id
+
+    return {
+      id: claim.id,
+      title,
+      ownerId: claim.employeeId ?? '',
+      department: claim.department ?? '',
+      shopId: '',
+      amount: toDisplay(totalMinor, currency),
+      currency: currency as 'CNY',
+    }
+  })
 }
 
 export async function fetchScopedEmployees() {
@@ -264,7 +304,7 @@ export async function fetchScopedEmployees() {
 
 // 真实接口: GET /api/v1/auth/me + GET /api/v1/stores
 export async function fetchScopedContext(): Promise<ScopedContext> {
-  if (!isRealModule('sales') && !isRealModule('auth')) {
+  if (!isRealModule('sales') && !isRealModule('exp') && !isRealModule('auth')) {
     await delay()
 
     const current = subject()
