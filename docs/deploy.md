@@ -12,7 +12,7 @@
 
 ## 已实现现状
 
-当前 `src/crosserp/web/app.py` 提供 HTML 页面和 `/health`，CLI、导入、对账、利润、审批、凭证、审计、认证和 agent 只读工具已在代码中。独立 worker、实体动作执行器和 `/api/v1` JSON 层仍是 [08](design/08-后端模块与API设计.md) 的仅设计目标。
+当前 `src/crosserp/web/app.py` 已接入全站 `535` 个 `/api/v1` JSON 接口并支撑 Vue 3 SPA `237` 页真实双轨接入；默认保留历史 Jinja HTML 页面与 `/health`，可通过 `CROSSERP_LEGACY_JINJA_ENABLED=false`（或 `0`/`off`）关闭历史 Jinja 网页路由并配合 `CROSSERP_FRONTEND_DIST_DIR` 托管前端构建产物。CLI、导入、对账、利润、审批、凭证、审计、认证和 agent 只读工具已在代码中；独立 worker（DeerFlow SDK）与完整生产部署见 [08](design/08-后端模块与API设计.md)。
 
 ## 运维纪律
 

@@ -6,8 +6,8 @@ import hashlib
 import os
 import tempfile
 import time
-from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
@@ -16,6 +16,7 @@ from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
+    JSONResponse,
     PlainTextResponse,
     RedirectResponse,
     Response,
@@ -85,23 +86,68 @@ def plain_text(content: str, status_code: int) -> PlainTextResponse:
     return PlainTextResponse(content, status_code=status_code)
 
 
+def _legacy_jinja_enabled() -> bool:
+    """判断历史 Jinja 网页路由开关, 默认启用, 设为 false/0/off 时关闭."""
+    if "CROSSERP_LEGACY_JINJA_ENABLED" not in os.environ:
+        return True
+    raw = os.environ["CROSSERP_LEGACY_JINJA_ENABLED"].strip().casefold()
+    return raw not in {"0", "false", "off"}
+
+
+def _mount_frontend_dist(app: FastAPI) -> bool:
+    """当 CROSSERP_FRONTEND_DIST_DIR 指向有效构建目录时挂载 Vue SPA 静态资源与回退路由。"""
+    if "CROSSERP_FRONTEND_DIST_DIR" in os.environ:
+        raw_dir = os.environ["CROSSERP_FRONTEND_DIST_DIR"].strip()
+        if raw_dir:
+            dist_dir = Path(raw_dir).resolve()
+            index_file = dist_dir / "index.html"
+            if index_file.is_file():
+                assets_dir = dist_dir / "assets"
+                if assets_dir.is_dir():
+                    app.mount(
+                        "/assets",
+                        StaticFiles(directory=assets_dir),
+                        name="frontend-assets",
+                    )
+
+                def spa_index() -> FileResponse:
+                    return FileResponse(index_file)
+
+                def spa_fallback(full_path: str) -> Response:
+                    if full_path == "api" or full_path.startswith("api/") or full_path == "health":
+                        return JSONResponse({"detail": "Not Found"}, status_code=404)
+                    candidate = (dist_dir / full_path).resolve()
+                    if candidate.is_relative_to(dist_dir) and candidate.is_file():
+                        return FileResponse(candidate)
+                    return FileResponse(index_file)
+
+                app.add_api_route("/", spa_index, methods=["GET"], include_in_schema=False)
+                app.add_api_route(
+                    "/{full_path:path}", spa_fallback, methods=["GET"], include_in_schema=False
+                )
+                return True
+    return False
+
+
 def create_app(
     database_url: str | None = None, *, file_storage_dir: str | Path | None = None
 ) -> FastAPI:
     """创建应用。健康检查和静态资源匿名, 其余页面需要登录。"""
-    app = FastAPI()
-    templates = Jinja2Templates(directory=_WEB_DIR / "templates")
     settings = load_settings(file_storage_dir=file_storage_dir)
-    app.mount("/static", StaticFiles(directory=_WEB_DIR / "static"), name="static")
     resolved = database_url or get_database_url()
     ensure_database_directory(resolved)
     upgrade_head(resolved)
     engine = make_engine(resolved)
-    install_api(app, engine, file_storage=FileStorage(settings.file_storage_dir))
 
-    @app.on_event("shutdown")
-    async def dispose_database_engine() -> None:
-        engine.dispose()
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            engine.dispose()
+
+    app = FastAPI(lifespan=lifespan)
+    install_api(app, engine, file_storage=FileStorage(settings.file_storage_dir))
 
     ask_times: dict[str, list[float]] = {}
 
@@ -146,6 +192,13 @@ def create_app(
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
+
+    if not _legacy_jinja_enabled():
+        _mount_frontend_dist(app)
+        return app
+
+    templates = Jinja2Templates(directory=_WEB_DIR / "templates")
+    app.mount("/static", StaticFiles(directory=_WEB_DIR / "static"), name="static")
 
     @app.get("/login", response_class=HTMLResponse)
     def login_page(request: Request, next: str = "/") -> Response:

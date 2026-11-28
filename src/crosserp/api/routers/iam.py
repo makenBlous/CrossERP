@@ -1,10 +1,8 @@
-# mypy: ignore-errors
-# ruff: noqa
-
 """系统与权限 JSON API。"""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -19,6 +17,7 @@ from crosserp.api.metadata import api_endpoint
 from crosserp.audit.security import SecurityEventName
 from crosserp.audit.security import record as record_security
 from crosserp.auth.passwords import hash_password
+from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.db.schema import (
     AppUser,
     IamAccessReview,
@@ -27,22 +26,22 @@ from crosserp.db.schema import (
     IamFieldPolicy,
     IamModuleSwitch,
     IamPermissionOverride,
-    IamRole,
     IamSodRule,
     IamSystemSetting,
     IamTemporaryGrant,
     UserRole,
 )
-from crosserp.platform.audit import DefaultAuditRecorder
 from crosserp.iam.catalog import load_catalog
-from crosserp.iam.service import IAMService
-from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
+from crosserp.iam.service import Effect, IAMService
+from crosserp.platform.audit import DefaultAuditRecorder
 from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.permissions import DefaultPermissionService
 from crosserp.platform.principal import Principal, get_principal
 
 router = APIRouter(tags=["系统与权限"])
 _EFFECT = TypeAdapter(Literal["allow", "deny"])
+_EMPTY_BODY: Any = Body(default={})
+_PRINCIPAL_DEP: Any = Depends(get_principal)
 
 
 def _effect(value: Any) -> Literal["allow", "deny"]:
@@ -62,9 +61,12 @@ def _service(request: Request) -> tuple[IAMService, DefaultPermissionService]:
 
 def _principal_check(request: Request, principal: Principal, permission: str, risk: str) -> None:
     permission_service = _service(request)[1]
+    iam = permission_service.iam
+    if iam is None:
+        raise APIError(ErrorCode.INTERNAL_ERROR, "IAM 服务未初始化")
 
     def check_permission(**_: Any) -> None:
-        permission_service.iam.require(principal, permission, risk_tier=risk)
+        iam.require(principal, permission, risk_tier=risk)
 
     with _session(request) as session, session.begin():
         make_action_dispatcher(
@@ -152,23 +154,22 @@ def _generic(
     if entity == "User":
         with _session(request) as session:
             if method == "GET" and path_id is None:
-                rows = list(session.scalars(select(AppUser).order_by(AppUser.username)))
+                user_rows = list(session.scalars(select(AppUser).order_by(AppUser.username)))
                 return {
-                    "items": [_record(row) for row in rows],
+                    "items": [_record(row) for row in user_rows],
                     "page": 1,
-                    "pageSize": len(rows),
-                    "total": len(rows),
+                    "pageSize": len(user_rows),
+                    "total": len(user_rows),
                 }
-            user = _get_user(session, path_id) if path_id is not None else None
-            if method == "GET":
-                return _record(user)
             if method == "POST" and path_id is None:
                 username = _required_string(payload, "username")
                 password = _required_string(payload, "password")
-                user = AppUser(
+                created_user = AppUser(
                     id=uuid4(),
                     username=username,
-                    display_name=str(payload.get("displayName", username)),
+                    display_name=(
+                        str(payload["displayName"]) if "displayName" in payload else username
+                    ),
                     password_hash=hash_password(password),
                     is_active=True,
                     failed_logins=0,
@@ -177,12 +178,15 @@ def _generic(
                     created_at=datetime.now(UTC),
                     permission_version=0,
                 )
-                session.add(user)
+                session.add(created_user)
                 session.commit()
-                _audit(request, principal, entity, action, _record(user))
-                return _result(_record(user), created=True)
-            if user is None:
+                _audit(request, principal, entity, action, _record(created_user))
+                return _result(_record(created_user), created=True)
+            if path_id is None:
                 raise not_found()
+            user = _get_user(session, path_id)
+            if method == "GET":
+                return _record(user)
             if method == "PATCH":
                 if "displayName" in payload:
                     user.display_name = str(payload["displayName"])
@@ -194,12 +198,14 @@ def _generic(
                 return _result(_record(user))
             if action == "User.set_roles":
                 roles = {str(item) for item in payload.get("roles", [])}
-                for row in list(
+                for role_row in list(
                     session.scalars(select(UserRole).where(UserRole.user_id == user.id))
                 ):
-                    session.delete(row)
-                for role in roles:
-                    session.add(UserRole(user_id=user.id, role=role, granted_at=datetime.now(UTC)))
+                    session.delete(role_row)
+                for role_slug in roles:
+                    session.add(
+                        UserRole(user_id=user.id, role=role_slug, granted_at=datetime.now(UTC))
+                    )
                 user.permission_version += 1
                 session.commit()
                 _audit(request, principal, entity, action, payload)
@@ -258,7 +264,7 @@ def _generic(
                 }
     if entity == "Role":
         if method == "GET" and path_id is None:
-            rows = list(iam.roles.values())
+            role_rows = list(iam.roles.values())
             return {
                 "items": [
                     {
@@ -268,22 +274,24 @@ def _generic(
                         "permissions": r.permissions,
                         "active": r.active,
                     }
-                    for r in rows
+                    for r in role_rows
                 ],
-                "total": len(rows),
+                "total": len(role_rows),
             }
         if method == "POST" and path_id is None:
             slug = str(payload.get("slug", payload.get("name", "role-" + uuid4().hex[:8])))
-            role = iam.create_role(
+            created_role = iam.create_role(
                 slug,
                 name=str(payload.get("name", slug)),
                 permissions=set(payload.get("permissions", [])),
                 parent_ids=set(payload.get("parentIds", [])),
                 data_scopes=set(payload.get("dataScopes", [])),
             )
-            result = _result({"id": role.id, "name": role.name}, created=True)
+            result = _result({"id": created_role.id, "name": created_role.name}, created=True)
             _audit(request, principal, entity, action, result)
             return result
+        if path_id is None:
+            raise not_found()
         role = iam.roles.get(path_id)
         if role is None:
             raise not_found()
@@ -313,7 +321,7 @@ def _generic(
                 path_id,
                 parent_ids=set(payload["parentIds"]) if "parentIds" in payload else None,
                 permissions=(
-                    {str(k): str(v) for k, v in payload["permissions"].items()}
+                    {str(k): _effect(v) for k, v in payload["permissions"].items()}
                     if "permissions" in payload
                     else None
                 ),
@@ -322,7 +330,11 @@ def _generic(
         if action == "Role.set_permissions":
             role = iam.update_role(
                 path_id,
-                permissions={str(k): str(v) for k, v in payload.get("permissions", {}).items()},
+                permissions=(
+                    {str(k): _effect(v) for k, v in payload["permissions"].items()}
+                    if "permissions" in payload
+                    else {}
+                ),
             )
         result = _result(
             {
@@ -338,8 +350,8 @@ def _generic(
     if entity == "TempGrant":
         if method == "GET":
             with _session(request) as session:
-                rows = list(session.scalars(select(IamTemporaryGrant)))
-            return {"items": [_model_record(row) for row in rows], "total": len(rows)}
+                grant_rows = list(session.scalars(select(IamTemporaryGrant)))
+            return {"items": [_model_record(row) for row in grant_rows], "total": len(grant_rows)}
         if method == "POST" and path_id is None:
             if "userId" not in payload:
                 raise APIError(ErrorCode.VALIDATION_FAILED, "userId 必填")
@@ -393,19 +405,20 @@ def _generic(
                 raise APIError(ErrorCode.VALIDATION_FAILED, "权限格格式无效")
             role_id = _required_string(cell, "roleId")
             permission_key = _required_string(cell, "permissionKey")
-            effect = cell.get("effect")
-            if effect not in {"allow", "deny"}:
+            effect_val = cell.get("effect")
+            if effect_val not in {"allow", "deny"}:
                 raise APIError(ErrorCode.VALIDATION_FAILED, "权限格 effect 无效")
-            role = iam.roles.get(role_id)
-            if role is None:
+            typed_effect: Effect = "allow" if effect_val == "allow" else "deny"
+            target_role = iam.roles.get(role_id)
+            if target_role is None:
                 raise not_found()
-            permissions = dict(role.permissions)
-            permissions[permission_key] = effect
+            permissions = dict(target_role.permissions)
+            permissions[permission_key] = typed_effect
             iam.update_role(role_id, permissions=permissions)
         result = _result({"cells": cells})
         _audit(request, principal, entity, action, result)
         return result
-    model_map = {
+    model_map: dict[str, type[Any]] = {
         "FieldPolicy": IamFieldPolicy,
         "DataScopeRule": IamDataScopeRule,
         "AccessReview": IamAccessReview,
@@ -418,21 +431,23 @@ def _generic(
         model = model_map[entity]
         with _session(request) as session:
             if method == "GET":
-                rows = list(session.scalars(select(model)))
+                model_rows = list(session.scalars(select(model)))
                 return {
-                    "items": [_model_record(row) for row in rows],
+                    "items": [_model_record(row) for row in model_rows],
                     "page": 1,
-                    "pageSize": len(rows),
-                    "total": len(rows),
+                    "pageSize": len(model_rows),
+                    "total": len(model_rows),
                 }
+            row: Any = None
             if entity == "Dictionary":
-                row = session.get(model, path_key)
+                if path_key is not None:
+                    row = session.get(model, path_key)
             elif entity == "ModuleSwitch":
-                row = session.get(model, path_id)
+                if path_id is not None:
+                    row = session.get(model, path_id)
             elif entity == "SystemSetting":
                 row = session.get(model, "system")
             else:
-                row = None
                 if path_id is not None:
                     try:
                         row = session.get(model, UUID(path_id))
@@ -448,30 +463,44 @@ def _generic(
                     )
                     session.add(row)
                 elif entity == "FieldPolicy" and method in {"PUT", "PATCH"}:
+                    if path_id is None:
+                        raise not_found()
                     row = model(
                         id=UUID(path_id),
-                        field_key=str(payload.get("fieldKey", path_id)),
-                        permission=str(payload.get("permission", "permission:read")),
-                        masked=bool(payload.get("masked", False)),
+                        field_key=(str(payload["fieldKey"]) if "fieldKey" in payload else path_id),
+                        permission=(
+                            str(payload["permission"])
+                            if "permission" in payload
+                            else "permission:read"
+                        ),
+                        masked=bool(payload["masked"]) if "masked" in payload else False,
                         updated_at=datetime.now(UTC),
                     )
                     session.add(row)
                 elif entity == "DataScopeRule" and method in {"PUT", "PATCH"}:
+                    if path_id is None:
+                        raise not_found()
                     row = model(
                         id=UUID(path_id),
-                        name=str(payload.get("name", path_id)),
-                        entity=str(payload.get("entity", "*")),
-                        scope_type=str(payload.get("scopeType", "store")),
-                        values=payload.get("values", []),
+                        name=str(payload["name"]) if "name" in payload else path_id,
+                        entity=str(payload["entity"]) if "entity" in payload else "*",
+                        scope_type=(
+                            str(payload["scopeType"]) if "scopeType" in payload else "store"
+                        ),
+                        values=list(payload["values"]) if "values" in payload else [],
                         updated_at=datetime.now(UTC),
                     )
                     session.add(row)
                 elif entity == "SodRule" and method in {"PUT", "PATCH"}:
+                    if path_id is None:
+                        raise not_found()
                     row = model(
                         id=UUID(path_id),
-                        name=str(payload.get("name", path_id)),
-                        permissions=payload.get("permissions", []),
-                        enabled=bool(payload.get("enabled", True)),
+                        name=str(payload["name"]) if "name" in payload else path_id,
+                        permissions=(
+                            list(payload["permissions"]) if "permissions" in payload else []
+                        ),
+                        enabled=bool(payload["enabled"]) if "enabled" in payload else True,
                         updated_at=datetime.now(UTC),
                     )
                     session.add(row)
@@ -545,14 +574,14 @@ def _generic(
         except ValueError as exc:
             raise not_found() from exc
         with _session(request) as session:
-            grant = session.get(IamTemporaryGrant, grant_id)
-            if grant is None:
+            grant_row = session.get(IamTemporaryGrant, grant_id)
+            if grant_row is None:
                 raise not_found()
-            grant.revoked_at = datetime.now(UTC)
-            user = session.get(AppUser, grant.user_id)
-            if user is None:
+            grant_row.revoked_at = datetime.now(UTC)
+            grant_user = session.get(AppUser, grant_row.user_id)
+            if grant_user is None:
                 raise APIError(ErrorCode.INTERNAL_ERROR, "临时授权所属用户不存在")
-            user.permission_version += 1
+            grant_user.permission_version += 1
             session.commit()
         result = _result({"id": path_id, "revoked": True})
         _audit(request, principal, entity, action, result)
@@ -585,7 +614,7 @@ def _model_record(row: Any) -> dict[str, Any]:
     return values
 
 
-_ROUTES = [
+_ROUTES: list[tuple[str, str, str, str, str, str, int]] = [
     ("GET", "/admin/users", "User", "User.list", "user_admin:read", "none", 200),
     ("POST", "/admin/users", "User", "User.create", "user_admin:create", "critical", 201),
     ("GET", "/admin/users/{id}", "User", "User.get", "user_admin:read", "none", 200),
@@ -800,13 +829,15 @@ _ROUTES = [
 ]
 
 
-def _make_endpoint(entity: str, action: str, permission: str, risk: str, method: str, status: int):
+def _make_endpoint(
+    entity: str, action: str, permission: str, risk: str, method: str, status: int
+) -> Callable[..., Any]:
     def endpoint(
         request: Request,
         id: str | None = None,
         key: str | None = None,
-        payload: dict[str, Any] = Body(default={}),
-        principal: Principal = Depends(get_principal),
+        payload: dict[str, Any] = _EMPTY_BODY,
+        principal: Principal = _PRINCIPAL_DEP,
     ) -> Any:
         return _generic(
             request,
@@ -822,7 +853,7 @@ def _make_endpoint(entity: str, action: str, permission: str, risk: str, method:
         )
 
     endpoint.__name__ = f"{method.lower()}_{entity}_{action.replace('.', '_')}"
-    idempotency = "none" if method == "GET" else "dispatcher"
+    idempotency: Literal["dispatcher", "http", "none"] = "none" if method == "GET" else "dispatcher"
     return api_endpoint(
         entity=entity,
         action=action,

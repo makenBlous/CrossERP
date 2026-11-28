@@ -12,7 +12,7 @@
 - `audit/`：业务审计与安全事件哈希链，追加写。
 - `auth/`：密码、会话、Token、角色和权限。
 - `agent/`、`mcp_server/`、`observability/`、`evals/`：只读 agent 工具、MCP、LLM 监控和评测。
-- `web/`、`cli.py`：现有 Jinja/HTMX 网页和 CLI。当前没有 `/api/v1` JSON 路由；这是 08 的目标设计。
+- `api/`、`platform/`、`web/`、`cli.py`：已实现全站 `535` 个 `/api/v1` JSON 接口并支撑 `frontend/` Vue 3 SPA `237` 页真实双轨接入；`web/` 中历史 Jinja/HTMX 网页路由可通过环境变量 `CROSSERP_LEGACY_JINJA_ENABLED`（设为 `false`/`0`/`off` 时关闭，配合 `CROSSERP_FRONTEND_DIST_DIR` 挂载 Vue SPA）受控收口。
 
 ## 2. 目标包结构（仅设计）
 
