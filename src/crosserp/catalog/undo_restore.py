@@ -22,6 +22,7 @@ from crosserp.db.schema import (
     Carrier,
     Category,
     CleansingIssue,
+    CleansingIssueTransfer,
     DedupCandidate,
     DemandFactor,
     FreightCheck,
@@ -31,6 +32,7 @@ from crosserp.db.schema import (
     Issue,
     Listing,
     Match,
+    Notification,
     OrderException,
     OrderLine,
     PurchaseContract,
@@ -112,6 +114,10 @@ class CatalogUndoRestore:
             return frozenset({"exists"})
         if entity_type == "ReplenishmentPlan":
             return frozenset({"_reverse"})
+        if entity_type == "CleansingIssue":
+            return frozenset({"status", "handler", "version"})
+        if entity_type == "Notification":
+            return frozenset({"status", "readAt"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -218,13 +224,72 @@ def _mapping(row: SkuMapping, before: dict[str, Any]) -> None:
     _text(row, before, "state", "internalSku")
 
 
-def _cleansing_issue(row: CleansingIssue, before: dict[str, Any]) -> None:
+def _cleansing_issue_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退清洗问题处理或转交状态; 撤销 escalate 时同步清理仍关联该 transferId 的未读通知."""
+    row = session.get(CleansingIssue, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+    is_escalate_undo = row.status == "escalated" and (
+        "escalation" in before or "assigneeUserId" in before
+    )
     if "status" in before:
         row.status = str(before["status"])
     if "handler" in before:
         row.handler = before["handler"]
-    if "version" in before:
-        row.version = int(before["version"])
+    if "assigneeUserId" in before:
+        raw_assignee = before["assigneeUserId"]
+        row.assignee_user_id = None if raw_assignee is None else UUID(str(raw_assignee))
+    if "escalation" in before:
+        row.escalation_json = before["escalation"]
+        flag_modified(row, "escalation_json")
+    if "resolution" in before:
+        row.resolution_json = before["resolution"]
+        flag_modified(row, "resolution_json")
+    if is_escalate_undo:
+        transfer_id = session.scalar(
+            select(CleansingIssueTransfer.id)
+            .where(CleansingIssueTransfer.issue_id == row.id)
+            .order_by(CleansingIssueTransfer.created_at.desc(), CleansingIssueTransfer.id.desc())
+            .limit(1)
+        )
+        if transfer_id is not None:
+            unread_notifications = list(
+                session.scalars(
+                    select(Notification).where(
+                        Notification.ref_entity == "CleansingIssue",
+                        Notification.ref_id == str(row.id),
+                        Notification.kind == "approval",
+                        Notification.status == "unread",
+                    )
+                )
+            )
+            for notif in unread_notifications:
+                payload = notif.payload_json
+                if (
+                    payload is not None
+                    and "transferId" in payload
+                    and payload["transferId"] == str(transfer_id)
+                ):
+                    session.delete(notif)
+    _touch(row, bump_version=True)
+    session.flush()
+
+
+def _notification_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退站内消息已读状态."""
+    row = session.get(Notification, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+    if "status" in before:
+        row.status = str(before["status"])
+    if "readAt" in before:
+        raw_read_at = before["readAt"]
+        row.read_at = (
+            None
+            if raw_read_at is None
+            else datetime.fromisoformat(str(raw_read_at)).astimezone(UTC)
+        )
+    session.flush()
 
 
 def _dedup_candidate(row: DedupCandidate, before: dict[str, Any]) -> None:
@@ -1476,6 +1541,8 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "DemandFactor": _demand_factor_restore,
     "ReplenishmentPlan": _replenishment_plan_restore,
     "Rfq": _rfq_restore,
+    "CleansingIssue": _cleansing_issue_restore,
+    "Notification": _notification_restore,
 }
 _MODEL = {
     "Brand": Brand,
@@ -1493,7 +1560,6 @@ _MODEL = {
     "OrderException": OrderException,
     "IngestBatch": ImportBatch,
     "DedupCandidate": DedupCandidate,
-    "CleansingIssue": CleansingIssue,
 }
 _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "Store": _store,
@@ -1511,7 +1577,6 @@ _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "Bundle": _bundle,
     "IngestBatch": _ingest_batch,
     "DedupCandidate": _dedup_candidate,
-    "CleansingIssue": _cleansing_issue,
 }
 _RESTORABLE = {
     "Store": frozenset({"name", "platform", "marketplace", "currency", "legalEntity"}),
@@ -1529,7 +1594,6 @@ _RESTORABLE = {
     "Bundle": frozenset({"bundleSku", "components", "active"}),
     "IngestBatch": frozenset({"status", "projectedCount", "counts", "version"}),
     "DedupCandidate": frozenset({"status", "version"}),
-    "CleansingIssue": frozenset({"status", "handler", "version"}),
 }
 _REVERSE = {
     "Brand.status": _reverse_brand_status,

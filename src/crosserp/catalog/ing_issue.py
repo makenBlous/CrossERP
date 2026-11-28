@@ -11,7 +11,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
-from crosserp.db.schema import CleansingIssue, CleansingIssueTransfer, ImportBatch, RawRow
+from crosserp.db.schema import (
+    CleansingIssue,
+    CleansingIssueTransfer,
+    ImportBatch,
+    Notification,
+    RawRow,
+)
 from crosserp.iam.scope import AllStores
 from crosserp.platform.approval import ApprovalGateway
 from crosserp.platform.approval_effect import build_effect
@@ -204,7 +210,8 @@ def escalate(
         "suggestion": suggestion,
         "reason": reason,
     }
-    issue.updated_at = datetime.now(UTC)
+    now = datetime.now(UTC)
+    issue.updated_at = now
     issue.version += 1
     transfer = CleansingIssueTransfer(
         id=uuid4(),
@@ -218,9 +225,27 @@ def escalate(
         evidence_json=evidence,
         suggestion_json=suggestion,
         reason=reason,
-        created_at=datetime.now(UTC),
+        created_at=now,
     )
     session.add(transfer)
+    session.flush()
+    session.add(
+        Notification(
+            id=uuid4(),
+            recipient_user_id=batch.created_by,
+            kind="approval",
+            status="unread",
+            ref_entity="CleansingIssue",
+            ref_id=str(issue.id),
+            payload_json={
+                "transferId": str(transfer.id),
+                "batchId": str(batch.id),
+                "reason": reason,
+            },
+            read_at=None,
+            created_at=now,
+        )
+    )
     session.flush()
     after = {
         "status": issue.status,
