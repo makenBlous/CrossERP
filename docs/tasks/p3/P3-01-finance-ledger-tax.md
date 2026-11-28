@@ -1,7 +1,7 @@
 # 资金、总账、核销与税务（P3-01-finance-ledger-tax 功能包）
 
 - **旧任务卡：** [backend-phases.md P3-01](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 未开工
+- **状态：** 进行中（Stage 5A 前半包 5 块 41 接口及 `0061_p3_gl_fin_core` 已完成隔离 SQLite 验收；待 Stage 5B 交付税务与费用预算 3 块 30 接口及包级关账）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
@@ -54,7 +54,7 @@ P1-03、P2-01、P0-03；唯一写出口 `ledger/write_service.py`。
 
 ## 进度
 
-未开工。
+进行中（Stage 5A 前半包 5 块 41 接口及 `0061_p3_gl_fin_core` 已完成隔离 SQLite 验收；待 Stage 5B 交付税务与费用预算 3 块 30 接口及包级关账）。
 
 ## 待定 / 需拍板
 

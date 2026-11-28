@@ -1,6 +1,6 @@
 # 总账查询、三大报表与汇兑重估（P3-01-statements-fx）
 
-- **状态：** 未开工（Stage 5A 并行块，依赖 Task S5A-0 `0061_p3_gl_fin_core` 与 `write_service.py` 底座）
+- **状态：** 已完成 Stage 5A 实现与隔离 SQLite 独立验收（提交 `96e67c1`；MySQL 8.4 按 D4 路径 B 待专用服务器补验）
 - **功能包：** P3-01（见 [PLAN](PLAN.md)、[任务总览](../README.md)）
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 - **依据：** [08 v4](../../design/08-后端模块与API设计.md) §5.11、`08/openapi-draft.yaml`、`08/ontology-entities.yaml`、[07 设计](../../design/07-成本记账与补货计划补齐.md) B-5.7

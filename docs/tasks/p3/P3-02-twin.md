@@ -1,7 +1,7 @@
 # 数字孪生与推演副本（P3-02-twin 功能包）
 
 - **旧任务卡：** [backend-phases.md P3-02](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 未开工
+- **状态：** 已拆分 2 张单功能任务卡入库（待 Stage 5B 实施）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
@@ -46,7 +46,7 @@ P2-01 库存流水、P0-03、P3-01 草稿接口。
 
 ## 进度
 
-未开工。
+已拆分 2 张单功能任务卡入库（待 Stage 5B 实施）。
 
 ## 待定 / 需拍板
 

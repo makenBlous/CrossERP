@@ -1,6 +1,6 @@
 # Stage 5（P3-BACKEND）全域实施路线规划（PLAN）
 
-- **状态：** 规划已拆卡入库（Stage 5A `Task S5A-0` 推进单链迁移 `0061_p3_gl_fin_core` 与唯一写账底座；Stage 5A 41 接口 + Stage 5B 45 接口 = 86 接口，累计 `270 → 356` 个 `/api/v1` 接口）
+- **状态：** Stage 5A（底座 `0061_p3_gl_fin_core` + 5 块 41 接口，全库 134 表 / 累计 311 个 `/api/v1` 接口）已完成隔离 SQLite 验收收口；下一步推进 Stage 5B（45 接口 + P3 全 86 接口包级关账）
 - **依据：** [MASTER_PLAN.md](../MASTER_PLAN.md)、[SUBAGENT_SPEC.md](../SUBAGENT_SPEC.md)、[08 后端模块与 API 设计 v4](../../design/08-后端模块与API设计.md)（§5.10–§5.13、§5.25、§8.1）、[OpenAPI 草案](../../design/08/openapi-draft.yaml)、[实体目录](../../design/08/ontology-entities.yaml)、[07 成本记账与补货计划补齐](../../design/07-成本记账与补货计划补齐.md)。
 - **工程规则：** [rules.md](../rules.md)、[acceptance.md](../acceptance.md)、[任务总览](../README.md)。
 
