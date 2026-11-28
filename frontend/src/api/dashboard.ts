@@ -5,11 +5,12 @@ import { projectDashboard, projectStores } from '@/mocks/project'
 import { projectMyDashboard, projectMyTodos } from '@/mocks/services/home'
 import { useSessionStore } from '@/stores/session'
 import type { CalendarEventRow, CurrencyCode, DashboardPayload, Store, StoreRank, TodoRow } from '@/types/domain'
+import { toDisplay } from '@/utils/money'
 import { roleSubject } from '@/utils/permission-engine'
 
 interface InventoryValueMoney {
   amountMinor: number
-  currency: string
+  currency: CurrencyCode
 }
 
 const VALID_PERIOD_RE = /^\d{4}-(?:0[1-9]|1[0-2])$/
@@ -44,19 +45,28 @@ function normalizePeriod(period: string): string {
   return currentBeijingMonth()
 }
 
+function toCurrencyCode(raw: unknown, fallback: CurrencyCode = 'CNY'): CurrencyCode {
+  if (typeof raw !== 'string')
+    return fallback
+
+  const upper = raw.trim().toUpperCase()
+  if (upper === 'USD' || upper === 'CNY' || upper === 'EUR' || upper === 'GBP' || upper === 'JPY')
+    return upper
+
+  return fallback
+}
+
 function parseInventoryValue(raw: unknown): InventoryValueMoney | null {
   if (!isRecord(raw))
     return null
 
   const amountMinor = Number(raw.amountMinor)
-  if (!Number.isFinite(amountMinor))
+  if (!Number.isFinite(amountMinor) || !Number.isInteger(amountMinor))
     return null
 
-  const currency = typeof raw.currency === 'string' && raw.currency.length > 0
-    ? raw.currency
-    : 'CNY'
+  const currency = toCurrencyCode(raw.currency, 'CNY')
 
-  return { amountMinor, currency }
+  return { amountMinor: Math.trunc(amountMinor), currency }
 }
 
 function mapStore(raw: unknown): Store {
@@ -67,7 +77,7 @@ function mapStore(raw: unknown): Store {
     name: String(item.name ?? ''),
     platform: String(item.platform ?? 'Amazon') as Store['platform'],
     marketplace: String(item.marketplace ?? ''),
-    currency: String(item.currency ?? 'USD') as CurrencyCode,
+    currency: toCurrencyCode(item.currency, 'USD'),
   }
 }
 
@@ -100,7 +110,9 @@ function buildDashboardPayload(
     currency: store.currency,
   }))
 
-  const inventoryDisplay = inventoryValue ? Math.round((inventoryValue.amountMinor / 10000) * 100) / 100 : 0
+  const inventoryDisplay = inventoryValue
+    ? toDisplay(Math.trunc(inventoryValue.amountMinor), toCurrencyCode(inventoryValue.currency, 'CNY'))
+    : 0
 
   return {
     periodLabel,
