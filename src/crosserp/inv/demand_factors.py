@@ -9,12 +9,12 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 from pydantic import Field, StrictInt, StrictStr, field_validator
-from sqlalchemy import String, and_, exists, func, or_, select
-from sqlalchemy import cast as sa_cast
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel
+from crosserp.db.dialects import uuid_text_match
 from crosserp.db.schema import DemandFactor, EntityVersion, Sku, Store, Warehouse
 from crosserp.iam.scope import (
     AllStores,
@@ -383,7 +383,7 @@ def list_demand_factors(
                 func.lower(DemandFactor.scope_target).like(needle),
                 func.lower(DemandFactor.status).like(needle),
                 func.lower(DemandFactor.multiplier).like(needle),
-                func.lower(sa_cast(DemandFactor.__table__.c.id, String(36))).like(needle),
+                uuid_text_match(DemandFactor.__table__.c.id, q),
             )
         )
 

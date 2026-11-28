@@ -5,11 +5,14 @@ from __future__ import annotations
 import re
 import warnings
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, cast
+from uuid import UUID
 
+from sqlalchemy import ColumnElement, String, func, or_, text
 from sqlalchemy import Table as SaTable
-from sqlalchemy import text
+from sqlalchemy import cast as sa_cast
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -23,6 +26,7 @@ _VERSION_RE = re.compile(r"(\d+)\.(\d+)")
 _SAFE_DB_NAME_RE = re.compile(r"[A-Za-z0-9_]+")
 _MYSQL_MIN = (8, 4)
 _POSTGRES_MIN = (18, 0)
+_UUID_HEX_OR_DASH_RE = re.compile(r"^[0-9a-fA-F-]+$")
 
 
 @dataclass(frozen=True)
@@ -201,3 +205,26 @@ def upsert(
         )
         return
     raise DatabaseConfigError(f"不支持的数据库类型: {dialect_name}")
+
+
+def _escape_like_pattern(value: str) -> str:
+    escaped = value.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    return f"%{escaped}%"
+
+
+def uuid_text_match(column: Any, raw_q: str) -> ColumnElement[bool]:
+    """构建三库 (SQLite / MySQL / PostgreSQL) 通用的 UUID 文本或精确匹配条件。"""
+    trimmed = raw_q.strip()
+    lowered = trimmed.casefold()
+    text_expr = func.lower(sa_cast(column, String(36)))
+    clauses: list[ColumnElement[bool]] = [
+        text_expr.like(_escape_like_pattern(lowered), escape="!"),
+    ]
+    if _UUID_HEX_OR_DASH_RE.fullmatch(trimmed):
+        compact = lowered.replace("-", "")
+        if compact:
+            if len(compact) == 32:
+                with suppress(ValueError):
+                    clauses.append(column == UUID(compact))
+            clauses.append(func.replace(text_expr, "-", "").like(f"%{compact}%"))
+    return clauses[0] if len(clauses) == 1 else or_(*clauses)

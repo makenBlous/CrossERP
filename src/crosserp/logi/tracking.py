@@ -8,13 +8,13 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 from pydantic import Field, StrictInt, StrictStr
-from sqlalchemy import String, func, or_, select
-from sqlalchemy import cast as sa_cast
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel
+from crosserp.db.dialects import uuid_text_match
 from crosserp.db.schema import EntityVersion, OrderException, SalesOrder, Shipment, TrackingEvent
 from crosserp.iam.scope import AllWarehouses, WarehouseScope
 from crosserp.logi.shipments import _require_shipment_scope
@@ -245,7 +245,7 @@ def list_tracking_events(
             or_(
                 TrackingEvent.status.ilike(pattern),
                 TrackingEvent.location.ilike(pattern),
-                sa_cast(TrackingEvent.shipment_id, String).ilike(pattern),
+                uuid_text_match(TrackingEvent.shipment_id, q),
             )
         )
 

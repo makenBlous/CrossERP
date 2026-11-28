@@ -13,12 +13,12 @@ from typing import Any, cast
 from uuid import UUID, uuid4
 
 from pydantic import Field, StrictBool, StrictInt, StrictStr, field_validator
-from sqlalchemy import String, func, or_, select
-from sqlalchemy import cast as sa_cast
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel
+from crosserp.db.dialects import uuid_text_match
 from crosserp.db.schema import (
     Bundle,
     DemandFactor,
@@ -860,7 +860,7 @@ def list_replenishment_plans(
             or_(
                 func.lower(ReplenishmentPlan.status).like(needle),
                 func.lower(ReplenishmentPlan.input_hash).like(needle),
-                func.lower(sa_cast(ReplenishmentPlan.__table__.c.id, String(36))).like(needle),
+                uuid_text_match(ReplenishmentPlan.__table__.c.id, q),
                 matching_line_exists,
             )
         )
