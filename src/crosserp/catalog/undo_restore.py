@@ -40,6 +40,8 @@ from crosserp.db.schema import (
     PurchaseReturnLine,
     RateCard,
     ReconRun,
+    ReplenishmentPlan,
+    ReplenishmentPlanLine,
     Rfq,
     RfqLine,
     RfqQuote,
@@ -108,6 +110,8 @@ class CatalogUndoRestore:
             return frozenset({"status", "quote", "awardedPoId"})
         if entity_type == "DemandFactor":
             return frozenset({"exists"})
+        if entity_type == "ReplenishmentPlan":
+            return frozenset({"_reverse"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -1326,6 +1330,136 @@ def _reverse_supplier_statement_cancel_draft(
     return dict(action_audit(before=before, after=None))
 
 
+def _replenishment_plan_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _reverse_replenishment_set_lines(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 ReplenishmentPlan.set_lines 修改的计划行冻结状态."""
+    plan = _load(session, ReplenishmentPlan, entity_id)
+    permission_service.store_scope(principal, "ReplenishmentPlan")
+    w_scope = permission_service.warehouse_scope(principal, "ReplenishmentPlan")
+    line_id = UUID(str(_require_key(payload, "lineId", "ReplenishmentPlan.set_lines")))
+    previous_frozen = bool(_require_key(payload, "frozen", "ReplenishmentPlan.set_lines"))
+
+    line = session.get(ReplenishmentPlanLine, line_id)
+    if line is None or line.plan_id != plan.id:
+        raise not_found(message="补货计划行不存在")
+    if not warehouse_contains(w_scope, line.warehouse_id):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
+    if plan.status != "ready":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "已替代或非就绪状态的补货计划不可撤销",
+            status_code=409,
+        )
+    if line.converted_po_id is not None:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "已转采购单的计划行不可撤销冻结状态",
+            status_code=409,
+        )
+
+    before_audit = {"lineId": str(line.id), "frozen": bool(line.frozen)}
+    now = datetime.now(UTC)
+    line.frozen = previous_frozen
+    line.version += 1
+    line.updated_at = now
+    _touch(plan, bump_version=True)
+    session.flush()
+    return dict(
+        action_audit(
+            before=before_audit,
+            after={"lineId": str(line.id), "frozen": bool(line.frozen)},
+        )
+    )
+
+
+def _reverse_replenishment_convert(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 ReplenishmentPlan.lines_convert 生成的草稿采购单."""
+    from crosserp.proc.orders import has_pending_po_submit_approval, load_po_lines
+
+    plan = _load(session, ReplenishmentPlan, entity_id)
+    permission_service.store_scope(principal, "ReplenishmentPlan")
+    w_scope = permission_service.warehouse_scope(principal, "ReplenishmentPlan")
+    line_id = UUID(str(_require_key(payload, "lineId", "ReplenishmentPlan.lines_convert")))
+    po_id = UUID(str(_require_key(payload, "poId", "ReplenishmentPlan.lines_convert")))
+    previous_frozen = bool(_require_key(payload, "frozen", "ReplenishmentPlan.lines_convert"))
+
+    line = session.get(ReplenishmentPlanLine, line_id)
+    if line is None or line.plan_id != plan.id:
+        raise not_found(message="补货计划行不存在")
+    if not warehouse_contains(w_scope, line.warehouse_id):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
+    if plan.status != "ready":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "已替代或非就绪状态的补货计划不可撤销转单",
+            status_code=409,
+        )
+    if line.converted_po_id != po_id:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "补货计划行关联采购单已变更, 不可撤销转单",
+            status_code=409,
+        )
+
+    po_row = session.get(PurchaseOrder, po_id)
+    if po_row is not None:
+        po_lines = load_po_lines(session, po_row.id)
+        if (
+            po_row.status != "draft"
+            or has_pending_po_submit_approval(session, po_row.id)
+            or any(po_line.received_qty > 0 for po_line in po_lines)
+        ):
+            raise APIError(
+                ErrorCode.ILLEGAL_TRANSITION,
+                "衍生采购单已不再是草稿或已进入审批/收货, 不可撤销转单",
+                status_code=409,
+            )
+
+    before_audit = {
+        "lineId": str(line.id),
+        "frozen": bool(line.frozen),
+        "convertedPurchaseOrderId": str(po_id),
+    }
+    now = datetime.now(UTC)
+    line.converted_po_id = None
+    line.frozen = previous_frozen
+    line.version += 1
+    line.updated_at = now
+    _touch(plan, bump_version=True)
+    session.flush()
+
+    if po_row is not None:
+        session.execute(delete(PurchaseOrderLine).where(PurchaseOrderLine.po_id == po_row.id))
+        session.delete(po_row)
+        session.flush()
+
+    return dict(
+        action_audit(
+            before=before_audit,
+            after={
+                "lineId": str(line.id),
+                "frozen": bool(line.frozen),
+                "convertedPurchaseOrderId": None,
+            },
+        )
+    )
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
@@ -1340,6 +1474,7 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "PurchaseReturn": _purchase_return_restore,
     "SupplierStatement": _supplier_statement_restore,
     "DemandFactor": _demand_factor_restore,
+    "ReplenishmentPlan": _replenishment_plan_restore,
     "Rfq": _rfq_restore,
 }
 _MODEL = {
@@ -1419,6 +1554,8 @@ _REVERSE = {
     "PurchaseReturn.cancel_draft": _reverse_purchase_return_cancel_draft,
     "SupplierStatement.cancel_draft": _reverse_supplier_statement_cancel_draft,
     "DemandFactor.cancel_draft": _reverse_demand_factor_cancel_draft,
+    "ReplenishmentPlan.revert_set_lines": _reverse_replenishment_set_lines,
+    "ReplenishmentPlan.revert_convert": _reverse_replenishment_convert,
     "Rfq.cancel_draft": _reverse_rfq_cancel_draft,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
