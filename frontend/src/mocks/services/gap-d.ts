@@ -1,5 +1,5 @@
 import { validateAutonomyLevel } from '@/utils/autonomy'
-import { minorFromCents, minorFromDecimal, percentOf, toDisplay } from '@/utils/money'
+import { minorFromDecimal, percentOf, toDisplay } from '@/utils/money'
 import { effectivePermission, fieldAccess, roleSubject } from '@/utils/permission-engine'
 import { assertHumanActor, requireActorPermission } from '@/utils/service-permissions'
 import type { AgentAutonomyLevel } from '@/types/foundation'
@@ -32,12 +32,12 @@ export const gapDDepartments = [
 ]
 
 export const gapDEmployees: GapDEmployee[] = [
-  { id: 'demo-admin', userId: 'demo-admin', name: '演示管理员', department: '人事行政部', title: '系统管理员', email: 'admin@example.test', status: '在职', manager: '演示老板/总经理', managerUserId: 'demo-admin', leaveBalanceDays: 8, salaryCents: 3000000, idNumber: '仅人事可见' },
-  { id: 'demo-ops-manager', userId: 'demo-ops-manager', name: '演示运营主管', department: '运营部', title: '运营主管', email: 'ops-manager@example.test', status: '在职', manager: '演示管理员', managerUserId: 'demo-admin', leaveBalanceDays: 8, salaryCents: 2200000, idNumber: '仅人事可见' },
-  { id: 'demo-employee', userId: 'demo-employee', name: '演示普通员工', department: '运营部', title: '运营专员', email: 'employee@example.test', status: '在职', manager: '演示运营主管', managerUserId: 'demo-ops-manager', leaveBalanceDays: 5, salaryCents: 1200000, idNumber: '仅人事可见' },
-  { id: 'demo-other-employee', userId: 'demo-other-employee', name: '演示其他员工', department: '运营部', title: '运营专员', email: 'other-employee@example.test', status: '在职', manager: '演示运营主管', managerUserId: 'demo-ops-manager', leaveBalanceDays: 5, salaryCents: 1250000, idNumber: '仅人事可见' },
-  { id: 'demo-fin-manager', userId: 'demo-fin-manager', name: '演示财务主管', department: '财务部', title: '财务主管', email: 'fin-manager@example.test', status: '在职', manager: '演示管理员', managerUserId: 'demo-admin', leaveBalanceDays: 8, salaryCents: 2400000, idNumber: '仅人事可见' },
-  { id: 'demo-finance', userId: 'demo-finance', name: '演示财务', department: '财务部', title: '会计', email: 'finance@example.test', status: '在职', manager: '演示财务主管', managerUserId: 'demo-fin-manager', leaveBalanceDays: 6, salaryCents: 1800000, idNumber: '仅人事可见' },
+  { id: 'demo-admin', userId: 'demo-admin', name: '演示管理员', department: '人事行政部', title: '系统管理员', email: 'admin@example.test', status: '在职', manager: '演示老板/总经理', managerUserId: 'demo-admin', leaveBalanceDays: 8, salaryAmountMinor: 300000000, idNumber: '仅人事可见' },
+  { id: 'demo-ops-manager', userId: 'demo-ops-manager', name: '演示运营主管', department: '运营部', title: '运营主管', email: 'ops-manager@example.test', status: '在职', manager: '演示管理员', managerUserId: 'demo-admin', leaveBalanceDays: 8, salaryAmountMinor: 220000000, idNumber: '仅人事可见' },
+  { id: 'demo-employee', userId: 'demo-employee', name: '演示普通员工', department: '运营部', title: '运营专员', email: 'employee@example.test', status: '在职', manager: '演示运营主管', managerUserId: 'demo-ops-manager', leaveBalanceDays: 5, salaryAmountMinor: 120000000, idNumber: '仅人事可见' },
+  { id: 'demo-other-employee', userId: 'demo-other-employee', name: '演示其他员工', department: '运营部', title: '运营专员', email: 'other-employee@example.test', status: '在职', manager: '演示运营主管', managerUserId: 'demo-ops-manager', leaveBalanceDays: 5, salaryAmountMinor: 125000000, idNumber: '仅人事可见' },
+  { id: 'demo-fin-manager', userId: 'demo-fin-manager', name: '演示财务主管', department: '财务部', title: '财务主管', email: 'fin-manager@example.test', status: '在职', manager: '演示管理员', managerUserId: 'demo-admin', leaveBalanceDays: 8, salaryAmountMinor: 240000000, idNumber: '仅人事可见' },
+  { id: 'demo-finance', userId: 'demo-finance', name: '演示财务', department: '财务部', title: '会计', email: 'finance@example.test', status: '在职', manager: '演示财务主管', managerUserId: 'demo-fin-manager', leaveBalanceDays: 6, salaryAmountMinor: 180000000, idNumber: '仅人事可见' },
 ]
 
 export const gapDContracts: GapDContract[] = [
@@ -45,7 +45,7 @@ export const gapDContracts: GapDContract[] = [
 ]
 
 export const gapDAssets: GapDAsset[] = [
-  { id: 'asset-001', name: 'MacBook Pro 14', status: '可领用', purchaseCents: 1299900, monthlyDepreciationCents: 54163, updatedAt: now },
+  { id: 'asset-001', name: 'MacBook Pro 14', status: '可领用', purchaseAmountMinor: 129990000, monthlyDepreciationAmountMinor: 5416300, updatedAt: now },
 ]
 
 export const gapDLeaveRequests: GapDLeaveRequest[] = [
@@ -56,11 +56,11 @@ export const gapDImportRecords: GapDImportRecord[] = []
 export const gapDApprovals: GapDApprovalRecord[] = []
 
 export const gapDPayrollRules: GapDPayrollRule[] = [
-  { id: 'rule-shanghai-2026', city: '上海', effectiveFrom: '2026-01-01', pensionRate: 0.08, medicalRate: 0.02, unemploymentRate: 0.005, housingFundRate: 0.07, baseMinCents: 269000, baseMaxCents: 3654900, verified: false },
+  { id: 'rule-shanghai-2026', city: '上海', effectiveFrom: '2026-01-01', pensionRate: 0.08, medicalRate: 0.02, unemploymentRate: 0.005, housingFundRate: 0.07, baseMinAmountMinor: 26900000, baseMaxAmountMinor: 365490000, verified: false },
 ]
 
 export const gapDDeductions: GapDDeduction[] = [
-  { id: 'deduction-001', employeeId: 'demo-employee', employeeName: '演示普通员工', category: '子女教育', monthlyCents: 100000, effectiveFrom: '2026-01-01', status: 'active' },
+  { id: 'deduction-001', employeeId: 'demo-employee', employeeName: '演示普通员工', category: '子女教育', monthlyAmountMinor: 10000000, effectiveFrom: '2026-01-01', status: 'active' },
 ]
 
 export const gapDPayrollRuns: GapDPayrollRun[] = []
@@ -80,7 +80,7 @@ const genericRows: Record<string, GapDRecord[]> = {
   AM05: [{ id: 'supply-001', title: 'A4 复印纸', status: '可领用', owner: '行政仓', detail: '库存 12 箱，安全库存 5 箱', updatedAt: now }],
 }
 
-const GAP_D_STORAGE_KEY = 'crosserp-gapd-v1'
+const GAP_D_STORAGE_KEY = 'crosserp-gapd-v2'
 let hydrated = false
 
 function persistGapDState() {
@@ -242,7 +242,7 @@ function payslipStatus(run: GapDPayrollRun, payslip: GapDPayslip): GapDPayslip['
 }
 
 function payrollRecord(run: GapDPayrollRun, payslip: GapDPayslip): GapDRecord {
-  const net = toDisplay(minorFromCents(payslip.netCents), 'CNY')
+  const net = toDisplay(payslip.netAmountMinor, 'CNY')
 
   return { id: payslip.id, title: `${payslip.period} 工资条`, status: payslipStatus(run, payslip), owner: payslip.employeeName, amount: net, currency: 'CNY', detail: `实发 ¥${net.toFixed(2)}，个税仅本人可见`, updatedAt: now }
 }
@@ -260,7 +260,7 @@ export function listGapDRecords(pageId: GapDPageId, actor: Actor): GapDRecord[] 
       const canSeeIdNumber = canReadEmployeeField(row, actor, gapDPermissionKeys.employeeIdNumberRead)
       const safeRow = { ...row }
 
-      delete safeRow.salaryCents
+      delete safeRow.salaryAmountMinor
       delete safeRow.idNumber
 
       return {
@@ -268,7 +268,7 @@ export function listGapDRecords(pageId: GapDPageId, actor: Actor): GapDRecord[] 
         title: row.name,
         status: row.status,
         updatedAt: now,
-        ...(canSeeSalary ? { salaryCents: row.salaryCents } : {}),
+        ...(canSeeSalary ? { salaryAmountMinor: row.salaryAmountMinor } : {}),
         ...(canSeeIdNumber ? { idNumber: row.idNumber } : {}),
       }
     })
@@ -276,7 +276,7 @@ export function listGapDRecords(pageId: GapDPageId, actor: Actor): GapDRecord[] 
   if (pageId === 'AM01')
     return gapDContracts.map(row => ({ id: row.id, title: row.title, status: row.status, owner: row.counterparty, detail: `${row.effectiveFrom} 至 ${row.effectiveTo}`, updatedAt: row.updatedAt }))
   if (pageId === 'AM02' || pageId === 'AM03')
-    return gapDAssets.map(row => ({ id: row.id, title: row.name, status: row.status, owner: row.holderEmployeeId, amount: row.purchaseCents / 100, currency: 'CNY', detail: `月折旧 ${row.monthlyDepreciationCents / 100}`, updatedAt: row.updatedAt }))
+    return gapDAssets.map(row => ({ id: row.id, title: row.name, status: row.status, owner: row.holderEmployeeId, amount: toDisplay(row.purchaseAmountMinor, 'CNY'), currency: 'CNY', detail: `月折旧 ${toDisplay(row.monthlyDepreciationAmountMinor, 'CNY')}`, updatedAt: row.updatedAt }))
   if (pageId === 'HR06')
     return gapDLeaveRequests.map(row => ({ id: row.id, title: `${row.startDate} 至 ${row.endDate} 请假`, status: row.status, owner: row.employeeId, detail: `${row.days} 天：${row.reason}`, updatedAt: row.updatedAt }))
   if (pageId === 'HR05')
@@ -430,11 +430,11 @@ export function importGapDMcpTool(serverId: string, actor: Actor) {
   return server
 }
 
-export function calculateCumulativeTax(taxableCumulativeCents: number, months: number, previousTaxCents = 0) {
-  const annual = Math.max(0, taxableCumulativeCents - 6000000 * months)
-  const brackets: Array<[number, number, number]> = [[3600000, 0.03, 0], [14400000, 0.1, 25200], [30000000, 0.2, 169200]]
+export function calculateCumulativeTax(taxableCumulativeAmountMinor: number, months: number, previousTaxAmountMinor = 0) {
+  const annual = Math.max(0, taxableCumulativeAmountMinor - 600000000 * months)
+  const brackets: Array<[number, number, number]> = [[360000000, 0.03, 0], [1440000000, 0.1, 2520000], [3000000000, 0.2, 16920000]]
   let rate = 0.25
-  let quick = 319200
+  let quick = 31920000
   for (const [limit, candidate, deduction] of brackets) {
     if (annual <= limit) {
       rate = candidate
@@ -443,7 +443,7 @@ export function calculateCumulativeTax(taxableCumulativeCents: number, months: n
     }
   }
 
-  return Math.max(0, Math.round(annual * rate - quick) - previousTaxCents)
+  return Math.max(0, Math.round(annual * rate - quick) - previousTaxAmountMinor)
 }
 
 export function calculateGapDPayroll(period: string, actor: Actor) {
@@ -456,20 +456,18 @@ export function calculateGapDPayroll(period: string, actor: Actor) {
   const month = Number(period.slice(5, 7)) || 1
 
   const payslips: GapDPayslip[] = gapDEmployees.filter(row => row.status !== '离职').map(employee => {
-    const grossCents = employee.salaryCents ?? 0
-    const base = Math.min(rule.baseMaxCents, Math.max(rule.baseMinCents, grossCents))
+    const grossAmountMinor = employee.salaryAmountMinor ?? 0
+    const base = Math.min(rule.baseMaxAmountMinor, Math.max(rule.baseMinAmountMinor, grossAmountMinor))
 
-    const socialMinor = percentOf(base * 100, minorFromDecimal(String(rule.pensionRate)))
-      + percentOf(base * 100, minorFromDecimal(String(rule.medicalRate)))
-      + percentOf(base * 100, minorFromDecimal(String(rule.unemploymentRate)))
+    const socialPersonalAmountMinor = percentOf(base, minorFromDecimal(String(rule.pensionRate)))
+      + percentOf(base, minorFromDecimal(String(rule.medicalRate)))
+      + percentOf(base, minorFromDecimal(String(rule.unemploymentRate)))
 
-    const housingMinor = percentOf(base * 100, minorFromDecimal(String(rule.housingFundRate)))
-    const social = Math.round(socialMinor / 100)
-    const housing = Math.round(housingMinor / 100)
-    const taxable = grossCents - social - housing
-    const tax = calculateCumulativeTax(taxable, month)
+    const housingFundPersonalAmountMinor = percentOf(base, minorFromDecimal(String(rule.housingFundRate)))
+    const taxableCumulativeAmountMinor = grossAmountMinor - socialPersonalAmountMinor - housingFundPersonalAmountMinor
+    const taxAmountMinor = calculateCumulativeTax(taxableCumulativeAmountMinor, month)
 
-    return { id: `payslip-${period}-${employee.id}`, employeeId: employee.id, employeeUserId: employee.userId, employeeName: employee.name, period, grossCents, socialPersonalCents: social, housingFundPersonalCents: housing, taxableCumulativeCents: taxable, taxCents: tax, netCents: grossCents - social - housing - tax, ruleVersion: `${rule.city}/${rule.effectiveFrom}`, status: '待复核' }
+    return { id: `payslip-${period}-${employee.id}`, employeeId: employee.id, employeeUserId: employee.userId, employeeName: employee.name, period, grossAmountMinor, socialPersonalAmountMinor, housingFundPersonalAmountMinor, taxableCumulativeAmountMinor, taxAmountMinor, netAmountMinor: grossAmountMinor - socialPersonalAmountMinor - housingFundPersonalAmountMinor - taxAmountMinor, ruleVersion: `${rule.city}/${rule.effectiveFrom}`, status: '待复核' }
   })
 
   const run: GapDPayrollRun = { id: `payroll-${period}`, period, status: '待复核', employeeCount: payslips.length, payslips, createdAt: new Date().toISOString() }

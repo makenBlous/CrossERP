@@ -14,7 +14,7 @@ import RecordDrawer from '@/components/biz/RecordDrawer.vue'
 import StatusChip from '@/components/biz/StatusChip.vue'
 import { useAiModeStore } from '@/stores/ai-mode'
 import { effectivePermission, roleSubject } from '@/utils/permission-engine'
-import { minorFromCents } from '@/utils/money'
+import { addMinor } from '@/utils/money'
 import type { AgentAutonomyLevel } from '@/types/foundation'
 import type { GapDPageId, GapDPayrollRule, GapDPayslip, GapDRecord } from '@/types/gap-d'
 
@@ -52,7 +52,7 @@ const reviewDrawerOpen = ref(false)
 const reviewReason = ref('')
 const ruleDrawerOpen = ref(false)
 const editingRule = ref<GapDPayrollRule | null>(null)
-const ruleDraft = ref({ city: '', effectiveFrom: '', pensionRate: 0, medicalRate: 0, unemploymentRate: 0, housingFundRate: 0, baseMinCents: 0, baseMaxCents: 0 })
+const ruleDraft = ref({ city: '', effectiveFrom: '', pensionRate: 0, medicalRate: 0, unemploymentRate: 0, housingFundRate: 0, baseMinAmountMinor: 0, baseMaxAmountMinor: 0 })
 const leaveDraft = ref({ startDate: '2026-11-20', endDate: '2026-11-21', reason: '' })
 const importFileName = ref('')
 const importRowCount = ref(1)
@@ -83,12 +83,12 @@ const canPublishPayslips = computed(() => canPermission('salary_slip:write'))
 
 const payrollColumns: ListColumn[] = [
   { key: 'employeeName', title: '员工' },
-  { key: 'grossCents', title: '应发' },
-  { key: 'socialPersonalCents', title: '社保个人' },
-  { key: 'housingFundPersonalCents', title: '公积金个人' },
-  { key: 'taxableCumulativeCents', title: '累计应纳税所得额' },
-  { key: 'taxCents', title: '本月个税' },
-  { key: 'netCents', title: '实发' },
+  { key: 'grossAmountMinor', title: '应发' },
+  { key: 'socialPersonalAmountMinor', title: '社保个人' },
+  { key: 'housingFundPersonalAmountMinor', title: '公积金个人' },
+  { key: 'taxableCumulativeAmountMinor', title: '累计应纳税所得额' },
+  { key: 'taxAmountMinor', title: '本月个税' },
+  { key: 'netAmountMinor', title: '实发' },
   { key: 'status', title: '状态' },
 ]
 
@@ -98,7 +98,7 @@ const columns = computed<ListColumn[]>(() => {
   if (props.pageId === 'G24' || props.pageId === 'G26')
     return [{ key: 'title', title: '名称' }, { key: 'status', title: '状态' }, { key: 'detail', title: '配置摘要' }]
   if (props.pageId === 'HR02')
-    return [{ key: 'title', title: '姓名' }, { key: 'department', title: '部门' }, { key: 'status', title: '状态' }, { key: 'salaryCents', title: '薪资字段' }]
+    return [{ key: 'title', title: '姓名' }, { key: 'department', title: '部门' }, { key: 'status', title: '状态' }, { key: 'salaryAmountMinor', title: '薪资字段' }]
   if (props.pageId === 'HR12')
     return [{ key: 'title', title: '期间' }, { key: 'owner', title: '员工' }, { key: 'amount', title: '实发' }, { key: 'status', title: '状态' }]
 
@@ -366,11 +366,11 @@ async function saveFormDraft() {
       message.value = '请假申请已提交，当前状态为待主管审批。'
     }
     else if (props.pageId === 'HR11') {
-      await saveDeduction({ employeeId: 'demo-employee', category: formDraft.value.title || '子女教育', monthlyCents: 100000, effectiveFrom: '2026-01-01' })
+      await saveDeduction({ employeeId: 'demo-employee', category: formDraft.value.title || '子女教育', monthlyAmountMinor: 10000000, effectiveFrom: '2026-01-01' })
       message.value = '专项附加扣除草稿已保存并写入审计。'
     }
     else if (props.pageId === 'HR10') {
-      await savePayrollRule({ city: ruleDraft.value.city || '上海', effectiveFrom: ruleDraft.value.effectiveFrom || '2026-01-01', pensionRate: ruleDraft.value.pensionRate, medicalRate: ruleDraft.value.medicalRate, unemploymentRate: ruleDraft.value.unemploymentRate, housingFundRate: ruleDraft.value.housingFundRate, baseMinCents: ruleDraft.value.baseMinCents, baseMaxCents: ruleDraft.value.baseMaxCents })
+      await savePayrollRule({ city: ruleDraft.value.city || '上海', effectiveFrom: ruleDraft.value.effectiveFrom || '2026-01-01', pensionRate: ruleDraft.value.pensionRate, medicalRate: ruleDraft.value.medicalRate, unemploymentRate: ruleDraft.value.unemploymentRate, housingFundRate: ruleDraft.value.housingFundRate, baseMinAmountMinor: ruleDraft.value.baseMinAmountMinor, baseMaxAmountMinor: ruleDraft.value.baseMaxAmountMinor })
       message.value = '规则草稿已保存，核实前不会用于生产算薪。'
     }
     else {
@@ -409,8 +409,8 @@ async function submitReview() {
 function openRule(rule?: GapDPayrollRule) {
   editingRule.value = rule ?? null
   ruleDraft.value = rule
-    ? { city: rule.city, effectiveFrom: rule.effectiveFrom, pensionRate: rule.pensionRate, medicalRate: rule.medicalRate, unemploymentRate: rule.unemploymentRate, housingFundRate: rule.housingFundRate, baseMinCents: rule.baseMinCents, baseMaxCents: rule.baseMaxCents }
-    : { city: '', effectiveFrom: '', pensionRate: 0, medicalRate: 0, unemploymentRate: 0, housingFundRate: 0, baseMinCents: 0, baseMaxCents: 0 }
+    ? { city: rule.city, effectiveFrom: rule.effectiveFrom, pensionRate: rule.pensionRate, medicalRate: rule.medicalRate, unemploymentRate: rule.unemploymentRate, housingFundRate: rule.housingFundRate, baseMinAmountMinor: rule.baseMinAmountMinor, baseMaxAmountMinor: rule.baseMaxAmountMinor }
+    : { city: '', effectiveFrom: '', pensionRate: 0, medicalRate: 0, unemploymentRate: 0, housingFundRate: 0, baseMinAmountMinor: 0, baseMaxAmountMinor: 0 }
   ruleDrawerOpen.value = true
 }
 
@@ -677,44 +677,44 @@ onMounted(load)
           :columns="payrollColumns"
           @open="openPayslip"
         >
-          <template #item.grossCents="{ item }">
+          <template #item.grossAmountMinor="{ item }">
             <MoneyText
-              :amount="minorFromCents(item.grossCents)"
+              :amount="item.grossAmountMinor"
               minor
               currency="CNY"
             />
           </template>
-          <template #item.socialPersonalCents="{ item }">
+          <template #item.socialPersonalAmountMinor="{ item }">
             <MoneyText
-              :amount="minorFromCents(item.socialPersonalCents)"
+              :amount="item.socialPersonalAmountMinor"
               minor
               currency="CNY"
             />
           </template>
-          <template #item.housingFundPersonalCents="{ item }">
+          <template #item.housingFundPersonalAmountMinor="{ item }">
             <MoneyText
-              :amount="minorFromCents(item.housingFundPersonalCents)"
+              :amount="item.housingFundPersonalAmountMinor"
               minor
               currency="CNY"
             />
           </template>
-          <template #item.taxableCumulativeCents="{ item }">
+          <template #item.taxableCumulativeAmountMinor="{ item }">
             <MoneyText
-              :amount="minorFromCents(item.taxableCumulativeCents)"
+              :amount="item.taxableCumulativeAmountMinor"
               minor
               currency="CNY"
             />
           </template>
-          <template #item.taxCents="{ item }">
+          <template #item.taxAmountMinor="{ item }">
             <MoneyText
-              :amount="minorFromCents(item.taxCents)"
+              :amount="item.taxAmountMinor"
               minor
               currency="CNY"
             />
           </template>
-          <template #item.netCents="{ item }">
+          <template #item.netAmountMinor="{ item }">
             <MoneyText
-              :amount="minorFromCents(item.netCents)"
+              :amount="item.netAmountMinor"
               minor
               currency="CNY"
             />
@@ -1155,9 +1155,9 @@ onMounted(load)
             :currency="currency(item)"
           />
         </template>
-        <template #item.salaryCents="{ item }">
-          <span v-if="item.salaryCents != null"><MoneyText
-            :amount="minorFromCents(Number(item.salaryCents))"
+        <template #item.salaryAmountMinor="{ item }">
+          <span v-if="item.salaryAmountMinor != null"><MoneyText
+            :amount="Number(item.salaryAmountMinor)"
             minor
             currency="CNY"
           /></span><span
@@ -1301,35 +1301,35 @@ onMounted(load)
           <VCardText class="d-flex flex-column gap-2">
             <div class="d-flex justify-space-between">
               <span>应发</span><MoneyText
-                :amount="minorFromCents(selectedPayslip.grossCents)"
+                :amount="selectedPayslip.grossAmountMinor"
                 minor
                 currency="CNY"
               />
             </div>
             <div class="d-flex justify-space-between">
               <span>社保/公积金个人</span><MoneyText
-                :amount="minorFromCents(selectedPayslip.socialPersonalCents + selectedPayslip.housingFundPersonalCents)"
+                :amount="addMinor(selectedPayslip.socialPersonalAmountMinor, selectedPayslip.housingFundPersonalAmountMinor)"
                 minor
                 currency="CNY"
               />
             </div>
             <div class="d-flex justify-space-between">
               <span>累计应纳税所得额</span><MoneyText
-                :amount="minorFromCents(selectedPayslip.taxableCumulativeCents)"
+                :amount="selectedPayslip.taxableCumulativeAmountMinor"
                 minor
                 currency="CNY"
               />
             </div>
             <div class="d-flex justify-space-between">
               <span>本月个税</span><MoneyText
-                :amount="minorFromCents(selectedPayslip.taxCents)"
+                :amount="selectedPayslip.taxAmountMinor"
                 minor
                 currency="CNY"
               />
             </div>
             <div class="d-flex justify-space-between font-weight-medium">
               <span>实发</span><MoneyText
-                :amount="minorFromCents(selectedPayslip.netCents)"
+                :amount="selectedPayslip.netAmountMinor"
                 minor
                 currency="CNY"
               />
@@ -1415,15 +1415,15 @@ onMounted(load)
         </VCol>
         <VCol cols="6">
           <AppTextField
-            v-model.number="ruleDraft.baseMinCents"
-            label="基数下限（分）"
+            v-model.number="ruleDraft.baseMinAmountMinor"
+            label="基数下限（万分位）"
             type="number"
           />
         </VCol>
         <VCol cols="6">
           <AppTextField
-            v-model.number="ruleDraft.baseMaxCents"
-            label="基数上限（分）"
+            v-model.number="ruleDraft.baseMaxAmountMinor"
+            label="基数上限（万分位）"
             type="number"
           />
         </VCol>
