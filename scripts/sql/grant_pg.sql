@@ -61,6 +61,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.approval, public.api_token,
   public.agent_tool_reg, public.mcp_server, public.agent_thread, public.agent_message,
   public.agent_run, public.agent_run_step, public.agent_checkpoint,
   public.agent_suggestion, public.agent_task, public.agent_inbox_item,
+  public.kb_space, public.kb_folder, public.kb_page, public.kb_page_version,
+  public.kb_review, public.kb_qa_pair, public.kb_compile_run, public.kb_lint_finding,
+  public.personal_file_record, public.onboarding_checklist, public.platform_auth,
+  public.integration_import_staging, public.integration_sync_job,
+  public.ledger_target_config, public.integration_log,
   public.dedup_candidate TO crosserp_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.iam_role,
   public.iam_permission_override, public.iam_temporary_grant, public.iam_field_policy,
@@ -125,6 +130,10 @@ GRANT SELECT ON TABLE public.entity_version, public.action_execution, public.ent
   public.agent_message, public.agent_run, public.agent_run_step,
   public.agent_checkpoint, public.agent_suggestion, public.agent_task,
   public.agent_inbox_item,
+  public.kb_space, public.kb_folder, public.kb_page, public.kb_page_version,
+  public.kb_review, public.kb_qa_pair, public.kb_compile_run, public.kb_lint_finding,
+  public.personal_file_record, public.onboarding_checklist,
+  public.integration_import_staging, public.integration_sync_job, public.integration_log,
   public.agent_undo,
   public.dedup_candidate,
   public.iam_role, public.iam_permission_override, public.iam_temporary_grant,
@@ -137,7 +146,8 @@ GRANT SELECT ON TABLE public.approval_type, public.workflow_rule, public.audit_a
   public.retention_policy, public.audit_archive_run, public.cleansing_issue,
   public.mapping_rule, public.ingest_projection, public.cleansing_issue_transfer TO crosserp_agent;
 REVOKE SELECT ON TABLE public.app_user, public.user_session, public.api_token,
-  public.model_config, public.agent_tool_reg, public.mcp_server FROM crosserp_agent;
+  public.model_config, public.agent_tool_reg, public.mcp_server,
+  public.platform_auth, public.ledger_target_config FROM crosserp_agent;
 GRANT SELECT ON TABLE public.eval_run, public.voucher, public.voucher_line,
   public.prompt_version, public.llm_call, public.llm_tool_call, public.llm_budget,
   public.llm_alert TO crosserp_agent;

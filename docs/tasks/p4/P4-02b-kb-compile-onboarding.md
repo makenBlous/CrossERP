@@ -1,7 +1,7 @@
 # P4-02b — 知识检索、编译、体检、实体页、个人档案与新人上手（19 接口）
 
 - **所属功能包：** [P4-02-knowledge](P4-02-knowledge.md) | [Stage 8 总览](PLAN.md)
-- **状态：** 待开工（Stage 8B 窗口 2）
+- **状态：** 进行中（Stage 8B 窗口 2）
 - **写集：** `src/crosserp/kb/compile_onboarding_service.py`、`src/crosserp/api/routers/kb_compile_onboarding.py`、`tests/api/test_p4_kb_compile_onboarding.py`
 
 ## 接口清单（19 个）

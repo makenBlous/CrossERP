@@ -30,10 +30,16 @@ from crosserp.db.schema import (
     ExportRebateCase,
     FreightCheck,
     ImportBatch,
+    IntegrationImportStaging,
     InventoryAlert,
     InventoryDoc,
     InventoryDocLine,
     Issue,
+    KbFolder,
+    KbPage,
+    KbPageVersion,
+    KbQaPair,
+    KbSpace,
     Listing,
     Match,
     Notification,
@@ -1942,6 +1948,199 @@ def _reverse_agent_run_suggestion_step(
     return dict(action_audit(before=before, after=after))
 
 
+def _kb_space_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退知识空间或其文件夹状态."""
+    row = _load(session, KbSpace, entity_id)
+    _touch(row, bump_version=True)
+    session.flush()
+
+
+def _kb_page_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退知识页状态."""
+    row = _load(session, KbPage, entity_id)
+    if "status" in before:
+        row.status = str(before["status"])
+    _touch(row, bump_version=True)
+    session.flush()
+
+
+def _kb_qa_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退知识问答草稿状态."""
+    row = _load(session, KbQaPair, entity_id)
+    if "status" in before:
+        row.status = str(before["status"])
+    _touch(row, bump_version=True)
+    session.flush()
+
+
+def _reverse_kb_folder_create(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 24h 内新建的知识库文件夹(标记停用)."""
+    folder_id = UUID(str(payload["folderId"]))
+    folder = session.get(KbFolder, folder_id)
+    if folder is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标文件夹不存在")
+    before = {"folderId": str(folder.id), "name": folder.name, "isActive": folder.is_active}
+    folder.is_active = False
+    folder.updated_at = datetime.now(UTC)
+    folder.version = int(folder.version) + 1
+    session.flush()
+    return dict(action_audit(before=before, after={"folderId": str(folder.id), "isActive": False}))
+
+
+def _reverse_kb_folder_update(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 24h 内知识库文件夹重命名或排序修改."""
+    folder_id = UUID(str(payload["folderId"]))
+    folder = session.get(KbFolder, folder_id)
+    if folder is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标文件夹不存在")
+    before = {"folderId": str(folder.id), "name": folder.name, "sortOrder": folder.sort_order}
+    if "name" in payload:
+        folder.name = str(payload["name"])
+    if "sortOrder" in payload:
+        folder.sort_order = int(payload["sortOrder"])
+    folder.updated_at = datetime.now(UTC)
+    folder.version = int(folder.version) + 1
+    session.flush()
+    return dict(
+        action_audit(
+            before=before,
+            after={"folderId": str(folder.id), "name": folder.name, "sortOrder": folder.sort_order},
+        )
+    )
+
+
+def _reverse_kb_page_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 24h 内新建的知识页草稿."""
+    page = _load(session, KbPage, entity_id)
+    if page.status != "draft":
+        raise APIError(ErrorCode.ILLEGAL_TRANSITION, "仅草稿状态知识页可撤销", status_code=409)
+    before = {"id": str(page.id), "status": page.status}
+    page.status = "archived"
+    page.updated_at = datetime.now(UTC)
+    page.version = int(page.version) + 1
+    session.flush()
+    return dict(action_audit(before=before, after={"id": str(page.id), "status": page.status}))
+
+
+def _reverse_kb_page_version(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 24h 内保存的知识页新版本并回退当前版本正文."""
+    page = _load(session, KbPage, entity_id)
+    target_ver_no = int(payload["addedVersionNo"])
+    added = session.scalar(
+        select(KbPageVersion).where(
+            KbPageVersion.page_id == page.id, KbPageVersion.version_no == target_ver_no
+        )
+    )
+    if added is not None:
+        added.is_active = False
+    prev_ver_no = int(payload["previousVersionNo"])
+    prev_row = session.scalar(
+        select(KbPageVersion).where(
+            KbPageVersion.page_id == page.id, KbPageVersion.version_no == prev_ver_no
+        )
+    )
+    before = {"id": str(page.id), "currentVersionNo": page.current_version_no, "title": page.title}
+    if prev_row is not None:
+        page.current_version_no = prev_row.version_no
+        page.title = prev_row.title
+        page.content_md = prev_row.content_md
+    page.updated_at = datetime.now(UTC)
+    page.version = int(page.version) + 1
+    session.flush()
+    return dict(
+        action_audit(
+            before=before,
+            after={"id": str(page.id), "currentVersionNo": page.current_version_no},
+        )
+    )
+
+
+def _reverse_kb_page_attachment(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 24h 内上传的知识页附件条目."""
+    page = _load(session, KbPage, entity_id)
+    attachment_id = str(payload["attachmentId"])
+    before = {"id": str(page.id), "attachments": list(page.attachments_json)}
+    remaining = [item for item in page.attachments_json if str(item["id"]) != attachment_id]
+    page.attachments_json = remaining
+    flag_modified(page, "attachments_json")
+    page.updated_at = datetime.now(UTC)
+    page.version = int(page.version) + 1
+    session.flush()
+    return dict(action_audit(before=before, after={"id": str(page.id), "attachments": remaining}))
+
+
+def _reverse_kb_qa_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 24h 内 AI 提炼的问答草稿."""
+    qa = _load(session, KbQaPair, entity_id)
+    before = {"id": str(qa.id), "status": qa.status}
+    qa.status = "archived"
+    qa.updated_at = datetime.now(UTC)
+    qa.version = int(qa.version) + 1
+    session.flush()
+    return dict(action_audit(before=before, after={"id": str(qa.id), "status": qa.status}))
+
+
+def _reverse_integration_staging_cancel(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 24h 内平台导出导入向导上传或确认批次."""
+    staging = session.get(IntegrationImportStaging, UUID(entity_id))
+    if staging is None:
+        raise APIError(ErrorCode.NOT_FOUND, "导入向导记录不存在")
+    before = {"id": str(staging.id), "status": staging.status}
+    staging.status = "undone"
+    staging.updated_at = datetime.now(UTC)
+    staging.version = int(staging.version) + 1
+    if staging.batch_id is not None:
+        batch = session.get(ImportBatch, staging.batch_id)
+        if batch is not None and batch.status != "superseded":
+            batch.status = "superseded"
+    session.flush()
+    return dict(
+        action_audit(before=before, after={"id": str(staging.id), "status": staging.status})
+    )
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
@@ -1967,6 +2166,9 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "TwinDrift": _twin_drift_restore,
     "AgentSuggestion": _agent_suggestion_restore,
     "AgentRun": _agent_run_restore,
+    "KbSpace": _kb_space_restore,
+    "KnowledgePage": _kb_page_restore,
+    "KnowledgeQa": _kb_qa_restore,
 }
 _MODEL = {
     "Brand": Brand,
@@ -2049,6 +2251,14 @@ _REVERSE = {
     "TravelRequest.cancel_draft": _reverse_travel_request_cancel_draft,
     "AgentSuggestion.cancel_draft": _reverse_agent_suggestion_cancel_draft,
     "AgentRun.revert_suggestion_step": _reverse_agent_run_suggestion_step,
+    "KbSpace.revert_folder_create": _reverse_kb_folder_create,
+    "KbSpace.revert_folder_update": _reverse_kb_folder_update,
+    "KnowledgePage.cancel_draft": _reverse_kb_page_cancel_draft,
+    "KnowledgePage.revert_version": _reverse_kb_page_version,
+    "KnowledgePage.revert_attachment": _reverse_kb_page_attachment,
+    "KnowledgeQa.cancel_draft": _reverse_kb_qa_cancel_draft,
+    "IngestBatch.cancel_staging": _reverse_integration_staging_cancel,
+    "IngestBatch.revert_confirm": _reverse_integration_staging_cancel,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)

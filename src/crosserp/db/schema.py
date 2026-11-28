@@ -3791,4 +3791,300 @@ class AgentInboxItem(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
 
 
+class KbSpace(Base):
+    """知识库空间与访问控制列表配置."""
+
+    __tablename__ = "kb_space"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    visibility: Mapped[str] = mapped_column(String(24), nullable=False, default="public")
+    sensitivity: Mapped[str] = mapped_column(String(16), nullable=False, default="normal")
+    reviewer_user_ids_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    acl_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    members_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class KbFolder(Base):
+    """知识空间下的分层文件夹."""
+
+    __tablename__ = "kb_folder"
+    __table_args__ = (Index("ix_kb_folder_space_id", "space_id"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    space_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("kb_space.id"), nullable=False)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class KbPage(Base):
+    """知识库文档与实体挂接页."""
+
+    __tablename__ = "kb_page"
+    __table_args__ = (
+        Index("ix_kb_page_space_status", "space_id", "status"),
+        Index("ix_kb_page_entity", "entity_type", "entity_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    space_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("kb_space.id"), nullable=False)
+    folder_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    slug: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
+    current_version_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    content_md: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False, default="")
+    entity_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    entity_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    sources_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    tags_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    attachments_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    approval_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class KbPageVersion(Base):
+    """知识页不可变历史版本快照."""
+
+    __tablename__ = "kb_page_version"
+    __table_args__ = (UniqueConstraint("page_id", "version_no", name="uq_kb_page_version_no"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    page_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("kb_page.id"), nullable=False)
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_md: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False, default="")
+    change_note: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    sources_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class KbReview(Base):
+    """知识页发布审核记录."""
+
+    __tablename__ = "kb_review"
+    __table_args__ = (
+        Index("ix_kb_review_page_id", "page_id"),
+        Index("ix_kb_review_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    page_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("kb_page.id"), nullable=False)
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
+    reviewer_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    submitted_by: Mapped[uuid.UUID] = mapped_column(Uuid(), nullable=False)
+    decision_note: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class KbQaPair(Base):
+    """知识库沉淀问答对与 AI 提炼草稿."""
+
+    __tablename__ = "kb_qa_pair"
+    __table_args__ = (Index("ix_kb_qa_pair_space_status", "space_id", "status"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    space_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("kb_space.id"), nullable=False)
+    question: Mapped[str] = mapped_column(String(512), nullable=False)
+    answer_md: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False)
+    page_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="suggested")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class KbCompileRun(Base):
+    """规则与知识页增量编译运行记录."""
+
+    __tablename__ = "kb_compile_run"
+    __table_args__ = (Index("ix_kb_compile_run_space_id", "space_id"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    space_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="completed")
+    compiled_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    rule_entries_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    triggered_by: Mapped[uuid.UUID] = mapped_column(Uuid(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+
+
+class KbLintFinding(Base):
+    """知识体检与实体数据一致性告警."""
+
+    __tablename__ = "kb_lint_finding"
+    __table_args__ = (Index("ix_kb_lint_finding_space_status", "space_id", "status"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    space_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("kb_space.id"), nullable=False)
+    page_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    finding_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
+    message: Mapped[str] = mapped_column(String(512), nullable=False)
+    entity_ref_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
+    dismissed_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class PersonalFileRecord(Base):
+    """员工个人敏感档案文件登记, 仅本人或人事可读."""
+
+    __tablename__ = "personal_file_record"
+    __table_args__ = (Index("ix_personal_file_employee_id", "employee_user_id"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    employee_user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=False
+    )
+    file_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    category: Mapped[str] = mapped_column(String(32), nullable=False, default="contract")
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    uploaded_by: Mapped[uuid.UUID] = mapped_column(Uuid(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class OnboardingChecklist(Base):
+    """新人上手清单与个人进度配置."""
+
+    __tablename__ = "onboarding_checklist"
+    __table_args__ = (
+        Index("ix_onboarding_checklist_role", "role_slug"),
+        Index("ix_onboarding_checklist_user_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    role_slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    title: Mapped[str] = mapped_column(String(128), nullable=False)
+    items_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    progress_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class PlatformAuthRecord(Base):
+    """电商平台与 ERP 外部授权凭证表, 含加密密文, 严禁授予 crosserp_agent 读取权限."""
+
+    __tablename__ = "platform_auth"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    platform: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
+    display_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="disconnected")
+    account_alias: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    masked_credential: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    credential_ciphertext: Mapped[str | None] = mapped_column(_LONG_TEXT, nullable=True)
+    key_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    scopes_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    connected_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    connected_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class IntegrationImportStaging(Base):
+    """平台导出向导预览与确认状态记录."""
+
+    __tablename__ = "integration_import_staging"
+    __table_args__ = (
+        Index("ix_integration_import_staging_batch_id", "batch_id"),
+        Index("ix_integration_import_staging_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)
+    connector_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="uploaded")
+    preview_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    counts_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class IntegrationSyncJob(Base):
+    """平台自动同步任务与确定性沙盒记录."""
+
+    __tablename__ = "integration_sync_job"
+    __table_args__ = (Index("ix_integration_sync_job_platform", "platform"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    platform: Mapped[str] = mapped_column(String(32), nullable=False)
+    sync_kind: Mapped[str] = mapped_column(String(32), nullable=False, default="orders_settlements")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="sandbox_simulated")
+    summary_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    triggered_by: Mapped[uuid.UUID] = mapped_column(Uuid(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+
+
+class LedgerTargetConfig(Base):
+    """外部账套输出配置与加密秘钥, 严禁授予 crosserp_agent 读取权限."""
+
+    __tablename__ = "ledger_target_config"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    target: Mapped[str] = mapped_column(String(32), unique=True, nullable=False)
+    display_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    mode: Mapped[str] = mapped_column(String(24), nullable=False, default="xlsx_template")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    config_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    secret_ciphertext: Mapped[str | None] = mapped_column(_LONG_TEXT, nullable=True)
+    masked_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    has_secret: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    last_test_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class IntegrationLog(Base):
+    """平台集成与同步调用运行日志(凭证已脱敏)."""
+
+    __tablename__ = "integration_log"
+    __table_args__ = (Index("ix_integration_log_category", "category", "created_at"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    category: Mapped[str] = mapped_column(String(32), nullable=False)
+    target_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    level: Mapped[str] = mapped_column(String(16), nullable=False, default="info")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="ok")
+    message: Mapped[str] = mapped_column(String(512), nullable=False)
+    detail_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
 V01_TABLES: frozenset[str] = frozenset(Base.metadata.tables)
