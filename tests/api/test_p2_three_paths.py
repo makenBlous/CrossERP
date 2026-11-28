@@ -54,13 +54,13 @@ from crosserp.platform.principal import ActorType, Principal, get_principal
 from crosserp.web.app import create_app
 
 P2_PREFIXES: tuple[str, ...] = (
-    "/api/v1/sales/",
-    "/api/v1/inventory/",
-    "/api/v1/logistics/",
-    "/api/v1/procurement/",
-    "/api/v1/notify/",
-    "/api/v1/dashboard/",
-    "/api/v1/reports/",
+    "/api/v1/sales",
+    "/api/v1/inventory",
+    "/api/v1/logistics",
+    "/api/v1/procurement",
+    "/api/v1/notify",
+    "/api/v1/dashboard",
+    "/api/v1/reports",
 )
 
 # P2 OpenAPI HTTP 写动作中不存在与 ingest_project._apply_projection 同名的单行投射目标;
@@ -141,6 +141,9 @@ TWO_PATH_ONLY_REASONS: dict[str, str] = {
     "Supplier.create": "供应商准入创建含税号与银行账号高风险审批, 不经导入投射",
     "Supplier.status": "供应商批量启用/冻结为协同状态指令, 仅走 HTTP/Agent 接口",
     "Supplier.update": "供应商收款账户等关键资料修改为 high 风险审批动作, 不经导入投射",
+    "Report.create": (
+        "自定义报表定义创建校验闭集 sourceEntity 与敏感字段权限并记录 24h 撤销, 不经导入投射"
+    ),
     "Report.run": "报表即时运行并生成受范围过滤的 CSV 产物, 为低风险查询执行动作",
     "OrderException.resolve": "订单异常核销处理人工解决已存在的 OrderException, 不经导入投射",
     "OrderException.tag": "订单异常打标为轻量协同标注动作, 不经导入投射",

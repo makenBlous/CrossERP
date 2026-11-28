@@ -98,11 +98,11 @@
   2. 契约与本体目录：`src/crosserp/ontology/catalog/ontology-entities.yaml`、`docs/design/08/*`、`frontend/src/types/openapi.generated.ts`；
   3. 后端平台与治理共享层：`src/crosserp/platform/*`、`src/crosserp/iam/*`、`src/crosserp/api/__init__.py`、`src/crosserp/api/metadata.py`、`src/crosserp/api/idempotency.py`、`src/crosserp/api/errors.py`、`src/crosserp/approval/*`、`src/crosserp/audit/*`、`src/crosserp/ledger/write_service.py`；
   4. 前端通信与全局状态底座：`frontend/src/api/http.ts`、`frontend/src/api/mock-client.ts`、`frontend/src/stores/*`、`frontend/package.json`。
-- **受控并行通道（Parallel Track，并发度 = 2～3）**：
-  仅当一组待执行任务**同时满足**以下两个条件时方可使用 `invoke_subagent(..., Workspace="share")` 从当前阶段树 HEAD 派生并行执行：
-  1. 零数据库迁移变更、零共享平台层修改；
-  2. 各并行任务的写入文件集合两两完全正交（Disjoint Write Set，例如 `FIX-6` 中彼此独立的矩阵测试文件与三路径测试文件；或前端 `http.ts` 与类型底座冻结后互相独立的业务域 `frontend/src/api/<module>.ts` 及其对应模块测试）。
-  - **运行时物理机制与联接保护（主控工程裁决）**：`invoke_subagent(..., Workspace="share")` 创建的是共享底层 Git 对象库的**独立工作副本目录**（各并行子代理拥有独立目录与独立 Git 索引，不存在同一目录抢占 `.git/index.lock` 问题）。若并行子代理需运行前端 `vue-tsc` / `eslint` / `vite build`，开工第一步须在**其自身的 `share` 工作副本内**创建 `frontend\node_modules` 目录联接（`cmd /c mklink /J <share_wt>\frontend\node_modules D:\make\write\work\CrossERP\frontend\node_modules`），提交前还原自动生成的 `.d.ts` 文件，任务结束退出前必须执行 `cmd /c rmdir <share_wt>\frontend\node_modules` 解除联接；各并行块独立通过只读验收后，由主控无冲突拣选/合回阶段工作树。
+- **受控并行通道（Parallel Track，4 窗口滑动并发池）**：
+  仅当待执行任务满足以下两个条件时方可从当前基线派生独立分离头工作树并发执行（最多保持 **4 个并发窗口**，按「**谁完成就立刻验收谁、空出窗口立刻补派下一个就绪 Subagent**」滚动调度，不整批阻塞等待）：
+  1. 零数据库迁移变更、零共享平台层修改（若需串行先落定单链迁移或共享基线，落定后立即扇出多工作树并发）；
+  2. 各并发任务的写入文件集合两两完全正交（Disjoint Write Set）。
+  - **运行与环境隔离铁律（主控工程裁决）**：每个并行 `self` Subagent 独占独立分离头工作树 `D:\make\write\work\CrossERP-wt\<wt>` 并通过 `cmd /c mklink /J` 挂载 `.venv`（或前端 `frontend\node_modules`）联接；运行 Python 工具时显式带 `uv run --no-sync python -m ...` 与 `$env:PYTHONPATH="<wt>\src"`，严禁运行 `pnpm`/`npx`；前端构建后还原 `.d.ts`；任务完成后由独立 `research` 随到随验，通过后立即 `cherry-pick` 并 `cmd /c rmdir` 解除联接后拆除临时工作树。
 
 ### 4.3 工作树生命周期、微批次合入与 Windows 联接安全
 
