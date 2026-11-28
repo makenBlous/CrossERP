@@ -2396,19 +2396,24 @@ class DocumentLink(Base):
 
 
 class Delegation(Base):
-    """会话委托通行证和登出作废钩子所需的最小记录。"""
+    """会话委托通行证和登出作废钩子所需的扩展记录。"""
 
     __tablename__ = "delegation"
 
     id: Mapped[uuid.UUID] = _uuid_pk()
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("app_user.id"))
     session_id: Mapped[str] = mapped_column(String(64))
+    thread_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     run_id: Mapped[str | None] = mapped_column(String(128))
     scopes: Mapped[Any] = mapped_column(JSON(), default=list)
+    permissions_epoch: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    max_autonomy: Mapped[str] = mapped_column(String(8), default="L1", server_default="L1")
     status: Mapped[str] = mapped_column(String(16), default="active")
     revoke_reason: Mapped[str | None] = mapped_column(String(32))
+    last_seen_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(UtcDateTime())
     created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    updated_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class DedupCandidate(Base):
@@ -3510,6 +3515,280 @@ class TwinScenario(Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
     provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class ModelConfigRecord(Base):
+    """OpenAI 兼容模型设置与 AES-256-GCM 加密密钥, 严禁向只读智能体账号授权查询."""
+
+    __tablename__ = "model_config"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    config_key: Mapped[str] = mapped_column(String(32), unique=True, default="default")
+    base_url: Mapped[str] = mapped_column(String(512), nullable=False)
+    model: Mapped[str] = mapped_column(String(128), nullable=False)
+    api_key_ciphertext: Mapped[str | None] = mapped_column(_LONG_TEXT, nullable=True)
+    masked_api_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    key_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    temperature_text: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    max_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    last_test_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class AutonomyPolicyRecord(Base):
+    """智能体动作自主等级策略及服务端硬上限。"""
+
+    __tablename__ = "autonomy_policy"
+    __table_args__ = (Index("ix_autonomy_policy_module", "module"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    action_pattern: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    module: Mapped[str] = mapped_column(String(32), nullable=False)
+    configured_level: Mapped[str] = mapped_column(String(8), nullable=False, default="L1")
+    hard_cap_level: Mapped[str] = mapped_column(String(8), nullable=False, default="L1")
+    requires_human_confirm: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    description: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class AgentDefinitionRecord(Base):
+    """智能体档案定义, 绑定角色模板、提示词与工具白名单."""
+
+    __tablename__ = "agent_definition"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    role_kind: Mapped[str] = mapped_column(String(32), nullable=False, default="general-purpose")
+    description: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    model_override: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    prompt_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    kb_space_ids_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    tool_ids_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    max_autonomy: Mapped[str] = mapped_column(String(8), nullable=False, default="L1")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class AgentToolReg(Base):
+    """智能体注册工具表, 含加密引用密钥, 严禁向只读智能体账号授权."""
+
+    __tablename__ = "agent_tool_reg"
+    __table_args__ = (Index("ix_agent_tool_reg_mcp_server_id", "mcp_server_id"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="erp")
+    execution_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="in_process")
+    side_effect: Mapped[str] = mapped_column(String(16), nullable=False, default="none")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    allowed_roles_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    rate_limit_per_minute: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    max_autonomy_level: Mapped[str] = mapped_column(String(8), nullable=False, default="L1")
+    config_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    secret_ciphertext: Mapped[str | None] = mapped_column(_LONG_TEXT, nullable=True)
+    mcp_server_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    last_test_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class McpServerRecord(Base):
+    """外部 HTTP MCP 服务器注册表, 含认证密文, 严禁向只读智能体账号授权."""
+
+    __tablename__ = "mcp_server"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    transport: Mapped[str] = mapped_column(String(24), nullable=False, default="http")
+    endpoint_url: Mapped[str] = mapped_column(String(512), nullable=False)
+    auth_ciphertext: Mapped[str | None] = mapped_column(_LONG_TEXT, nullable=True)
+    masked_auth: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    imported_tools_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class AgentThread(Base):
+    """智能体对话线程, 严格按创建用户隔离."""
+
+    __tablename__ = "agent_thread"
+    __table_args__ = (Index("ix_agent_thread_user_id", "user_id"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("app_user.id"), nullable=False)
+    agent_definition_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False, default="新对话")
+    page_context_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    last_message_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class AgentMessage(Base):
+    """智能体对话消息明细。"""
+
+    __tablename__ = "agent_message"
+    __table_args__ = (Index("ix_agent_message_thread_id", "thread_id", "created_at"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("agent_thread.id"), nullable=False
+    )
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    content: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False, default="")
+    run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    tool_calls_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    citations_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class AgentRun(Base):
+    """智能体问答执行记录与状态追踪。"""
+
+    __tablename__ = "agent_run"
+    __table_args__ = (
+        Index("ix_agent_run_user_id", "user_id"),
+        Index("ix_agent_run_thread_id", "thread_id"),
+        Index("ix_agent_run_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    thread_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("app_user.id"), nullable=False)
+    delegation_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="running")
+    question: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False)
+    answer: Mapped[str | None] = mapped_column(_LONG_TEXT, nullable=True)
+    initiator_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    page_context_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    started_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class AgentRunStep(Base):
+    """智能体运行步骤与工具调用轨迹。"""
+
+    __tablename__ = "agent_run_step"
+    __table_args__ = (Index("ix_agent_run_step_run_id", "run_id", "seq"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    run_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("agent_run.id"), nullable=False)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    step_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    tool_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="succeeded")
+    input_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    output_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class AgentCheckpoint(Base):
+    """原生三库通用智能体断点与乐观锁表。"""
+
+    __tablename__ = "agent_checkpoint"
+    __table_args__ = (
+        Index("ix_agent_checkpoint_thread_id", "thread_id", "step_seq"),
+        Index("ix_agent_checkpoint_run_id", "run_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("agent_thread.id"), nullable=False
+    )
+    run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    step_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    state_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    expected_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class AgentSuggestion(Base):
+    """智能体建议与审批联动生命周期。"""
+
+    __tablename__ = "agent_suggestion"
+    __table_args__ = (
+        Index("ix_agent_suggestion_run_id", "agent_run_id"),
+        Index("ix_agent_suggestion_behalf", "on_behalf_of"),
+        Index("ix_agent_suggestion_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    agent_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    module: Mapped[str] = mapped_column(String(32), nullable=False, default="agent")
+    autonomy_level: Mapped[str] = mapped_column(String(8), nullable=False, default="L2")
+    confidence: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="proposed")
+    payload_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    evidence_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    on_behalf_of: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=False
+    )
+    approval_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    undo_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    undo_deadline: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class AgentTaskRecord(Base):
+    """智能体定时与后台任务配置表。"""
+
+    __tablename__ = "agent_task"
+    __table_args__ = (Index("ix_agent_task_status", "status"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    task_kind: Mapped[str] = mapped_column(String(32), nullable=False, default="scheduled")
+    schedule_cron: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    agent_definition_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="idle")
+    config_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    last_run_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID] = mapped_column(Uuid(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class AgentInboxItem(Base):
+    """单据/票据识别收件箱草稿记录。"""
+
+    __tablename__ = "agent_inbox_item"
+    __table_args__ = (Index("ix_agent_inbox_item_user_id", "user_id"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("app_user.id"), nullable=False)
+    file_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    doc_kind: Mapped[str] = mapped_column(String(32), nullable=False, default="invoice")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="parsed")
+    extracted_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    suggestion_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
 
 
 V01_TABLES: frozenset[str] = frozenset(Base.metadata.tables)

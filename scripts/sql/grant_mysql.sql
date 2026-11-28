@@ -160,6 +160,19 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.travel_request TO 'crosserp_app
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.twin_snapshot TO 'crosserp_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.twin_drift TO 'crosserp_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.twin_scenario TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.model_config TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.autonomy_policy TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.agent_definition TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.agent_tool_reg TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.mcp_server TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.agent_thread TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.agent_message TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.agent_run TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.agent_run_step TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.agent_checkpoint TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.agent_suggestion TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.agent_task TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.agent_inbox_item TO 'crosserp_app'@'%';
 # MySQL 没有“除三张表外全部 SELECT”的简写，逐表授权避免读到密码哈希、会话和 token。
 GRANT SELECT ON crosserp.* TO 'crosserp_agent'@'%';
 REVOKE ALL PRIVILEGES ON crosserp.* FROM 'crosserp_agent'@'%';
@@ -307,6 +320,17 @@ GRANT SELECT ON crosserp.travel_request TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.twin_snapshot TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.twin_drift TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.twin_scenario TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.autonomy_policy TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.agent_definition TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.agent_thread TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.agent_message TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.agent_run TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.agent_run_step TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.agent_checkpoint TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.agent_suggestion TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.agent_task TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.agent_inbox_item TO 'crosserp_agent'@'%';
+-- 含加密密钥/凭证的 model_config、agent_tool_reg、mcp_server 严禁授予 crosserp_agent 读取权限。
 
 -- security_event / audit_checkpoint / audit_export 在 W5/T31 创建。
 -- 建表后重跑本文件，并按同样原则给 app SELECT/INSERT、agent SELECT。

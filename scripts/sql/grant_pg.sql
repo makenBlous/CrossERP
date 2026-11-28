@@ -57,6 +57,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.approval, public.api_token,
   public.tax_site_config, public.vat_memo_line, public.vat_return, public.export_rebate_case,
   public.expense_policy, public.budget, public.expense_claim, public.employee_advance, public.travel_request,
   public.twin_snapshot, public.twin_drift, public.twin_scenario,
+  public.model_config, public.autonomy_policy, public.agent_definition,
+  public.agent_tool_reg, public.mcp_server, public.agent_thread, public.agent_message,
+  public.agent_run, public.agent_run_step, public.agent_checkpoint,
+  public.agent_suggestion, public.agent_task, public.agent_inbox_item,
   public.dedup_candidate TO crosserp_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.iam_role,
   public.iam_permission_override, public.iam_temporary_grant, public.iam_field_policy,
@@ -117,6 +121,10 @@ GRANT SELECT ON TABLE public.entity_version, public.action_execution, public.ent
   public.tax_site_config, public.vat_memo_line, public.vat_return, public.export_rebate_case,
   public.expense_policy, public.budget, public.expense_claim, public.employee_advance, public.travel_request,
   public.twin_snapshot, public.twin_drift, public.twin_scenario,
+  public.autonomy_policy, public.agent_definition, public.agent_thread,
+  public.agent_message, public.agent_run, public.agent_run_step,
+  public.agent_checkpoint, public.agent_suggestion, public.agent_task,
+  public.agent_inbox_item,
   public.agent_undo,
   public.dedup_candidate,
   public.iam_role, public.iam_permission_override, public.iam_temporary_grant,
@@ -128,7 +136,8 @@ GRANT SELECT ON TABLE public.entity_version, public.action_execution, public.ent
 GRANT SELECT ON TABLE public.approval_type, public.workflow_rule, public.audit_alert,
   public.retention_policy, public.audit_archive_run, public.cleansing_issue,
   public.mapping_rule, public.ingest_projection, public.cleansing_issue_transfer TO crosserp_agent;
-REVOKE SELECT ON TABLE public.app_user, public.user_session, public.api_token FROM crosserp_agent;
+REVOKE SELECT ON TABLE public.app_user, public.user_session, public.api_token,
+  public.model_config, public.agent_tool_reg, public.mcp_server FROM crosserp_agent;
 GRANT SELECT ON TABLE public.eval_run, public.voucher, public.voucher_line,
   public.prompt_version, public.llm_call, public.llm_tool_call, public.llm_budget,
   public.llm_alert TO crosserp_agent;
