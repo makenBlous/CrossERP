@@ -1,10 +1,26 @@
+import type { AgentAdapter, AgentPageContext, AgentPart } from '@/agent/adapter'
+import { HttpAgentAdapter } from '@/agent/http-adapter'
+import { MockAgentAdapter } from '@/agent/mock-adapter'
+import { isRealModule } from '@/api/http'
+
 export type { AgentAdapter, AgentCard, AgentPageContext, AgentPart } from '@/agent/adapter'
-export { createAgentAdapter, MockAgentAdapter } from '@/agent/mock-adapter'
+export { HttpAgentAdapter } from '@/agent/http-adapter'
+export { MockAgentAdapter } from '@/agent/mock-adapter'
 
 /**
- * 换成 DeerFlow 时：
- * 1. 新建 DeerFlowAdapter，实现 AgentAdapter.sendMessage。
- * 2. 把 createAgentAdapter() 的返回值改成 DeerFlowAdapter。
- * 3. 不要在适配器里计算金额。数字只来自 CrossERP 只读接口。
- * 4. 写操作只调用 submitAgentSuggestion，生成待审批记录。
+ * 动态代理工厂：每次发送消息时检查 isRealModule('agent')，
+ * 分别委派给 HttpAgentAdapter（真实 SSE/JSON 接口）或 MockAgentAdapter（本地演示数据）。
+ * 严禁在适配器里计算金额；写操作只调用 submitAgentSuggestion 生成待审批记录。
  */
+export function createAgentAdapter(): AgentAdapter {
+  const mockAdapter = new MockAgentAdapter()
+  const httpAdapter = new HttpAgentAdapter()
+
+  return {
+    sendMessage(context: AgentPageContext, message: string, emit: (part: AgentPart) => void): Promise<void> {
+      const activeAdapter = isRealModule('agent') ? httpAdapter : mockAdapter
+
+      return activeAdapter.sendMessage(context, message, emit)
+    },
+  }
+}
