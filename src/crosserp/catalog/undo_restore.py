@@ -25,10 +25,12 @@ from crosserp.db.schema import (
     CleansingIssueTransfer,
     DedupCandidate,
     DemandFactor,
+    ExportRebateCase,
     FreightCheck,
     ImportBatch,
     InventoryAlert,
     InventoryDoc,
+    InventoryDocLine,
     Issue,
     Listing,
     Match,
@@ -66,8 +68,13 @@ from crosserp.db.schema import (
     Supplier,
     SupplierStatement,
     TrackingEvent,
+    TravelRequest,
+    TwinDrift,
+    Voucher,
+    VoucherLine,
     Warehouse,
 )
+from crosserp.exp.scope import ensure_exp_record_writable, resolve_exp_scope
 from crosserp.iam.scope import AllStores, AllWarehouses, store_contains, warehouse_contains
 from crosserp.inv.warehouse import (
     TRANSIT_WAREHOUSE_ID,
@@ -125,6 +132,36 @@ class CatalogUndoRestore:
             return frozenset({"lastTestedAt", "lastTestDelivery"})
         if entity_type == "Report":
             return frozenset({"_reverse"})
+        if entity_type == "ExportRebateCase":
+            return frozenset(
+                {
+                    "docs",
+                    "docs_json",
+                    "completeness",
+                    "status",
+                    "validationSummary",
+                    "validation_summary_json",
+                }
+            )
+        if entity_type == "TravelRequest":
+            return frozenset({"_reverse"})
+        if entity_type == "TwinDrift":
+            return frozenset(
+                {
+                    "status",
+                    "handler",
+                    "agentAttempts",
+                    "agent_attempts",
+                    "assigneeUserId",
+                    "assignee_user_id",
+                    "correctionRef",
+                    "correction_ref",
+                    "resolutionNote",
+                    "resolution_note",
+                    "escalation",
+                    "escalation_json",
+                }
+            )
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -1553,6 +1590,266 @@ def _report_restore(session: Session, entity_id: str, before: dict[str, Any]) ->
     raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
 
 
+def _export_rebate_case_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退出口退税案卷单证上传; 已向税务申报登记(filed)的案卷拒绝撤销."""
+    row = session.get(ExportRebateCase, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+    if row.status == "filed":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "已申报登记的出口退税案卷不可撤销",
+            status_code=409,
+        )
+    has_payload = False
+    if "docs_json" in before:
+        row.docs_json = list(before["docs_json"])
+        flag_modified(row, "docs_json")
+        has_payload = True
+    elif "docs" in before:
+        row.docs_json = list(before["docs"])
+        flag_modified(row, "docs_json")
+        has_payload = True
+    if "completeness" in before:
+        row.completeness = str(before["completeness"])
+        has_payload = True
+    if "status" in before:
+        row.status = str(before["status"])
+        has_payload = True
+    if "validation_summary_json" in before:
+        row.validation_summary_json = dict(before["validation_summary_json"])
+        flag_modified(row, "validation_summary_json")
+        has_payload = True
+    elif "validationSummary" in before:
+        row.validation_summary_json = dict(before["validationSummary"])
+        flag_modified(row, "validation_summary_json")
+        has_payload = True
+    if not has_payload:
+        raise APIError(ErrorCode.VALIDATION_FAILED, EMPTY_BEFORE)
+    _touch(row, bump_version=True)
+    session.flush()
+
+
+def _travel_request_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _reverse_travel_request_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 TravelRequest.create 新建的草稿差旅申请(非草稿或存在待审拒绝 409)."""
+    row = _load(session, TravelRequest, entity_id)
+    scope = resolve_exp_scope(
+        permission_service, principal, "TravelRequest", permission="travel_request:create"
+    )
+    ensure_exp_record_writable(scope, employee_id=row.employee_id, department=row.department)
+    if row.status != "draft":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅 draft 状态的差旅申请可撤销删除",
+            status_code=409,
+        )
+    pending_approval = session.scalar(
+        select(Approval.id).where(
+            Approval.target_type == "TravelRequest",
+            Approval.target_id == str(row.id),
+            Approval.state.in_(("pending", "awaiting_initiator")),
+        )
+    )
+    if pending_approval is not None:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的差旅申请动作, 不可撤销",
+            status_code=409,
+        )
+    before: dict[str, Any] = {
+        "id": str(row.id),
+        "employeeId": str(row.employee_id),
+        "department": row.department,
+        "destination": row.destination,
+        "purpose": row.purpose,
+        "currency": row.currency,
+        "budgetMinor": int((row.budget * Decimal("10000")).to_integral_value()),
+        "status": row.status,
+        "version": row.version,
+    }
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
+def _parse_ref_uuid(raw_ref: str) -> tuple[str, UUID | None]:
+    if ":" in raw_ref:
+        prefix, raw_id = raw_ref.split(":", 1)
+        try:
+            return prefix, UUID(raw_id)
+        except ValueError:
+            return prefix, None
+    try:
+        return "", UUID(raw_ref)
+    except ValueError:
+        return "", None
+
+
+def _cleanup_drift_correction_or_reject(
+    session: Session,
+    current_ref: str,
+    *,
+    cleanup_draft: bool,
+) -> None:
+    ref_type, ref_uuid = _parse_ref_uuid(current_ref)
+    if ref_uuid is not None:
+        if ref_type in {"", "Voucher"}:
+            voucher = session.get(Voucher, ref_uuid)
+            if voucher is not None:
+                if voucher.state != "draft" or voucher.docstatus != 0:
+                    raise APIError(
+                        ErrorCode.ILLEGAL_TRANSITION,
+                        "孪生偏差关联纠偏凭证已过账或非草稿, 不可撤销",
+                        status_code=409,
+                    )
+                if cleanup_draft:
+                    session.execute(delete(VoucherLine).where(VoucherLine.voucher_id == voucher.id))
+                    session.delete(voucher)
+                return
+        if ref_type in {"", "StockCount"}:
+            stock_count = session.get(StockCount, ref_uuid)
+            if stock_count is not None:
+                if stock_count.status not in {"draft", "counting"}:
+                    raise APIError(
+                        ErrorCode.ILLEGAL_TRANSITION,
+                        "孪生偏差关联盘点单已过账, 不可撤销",
+                        status_code=409,
+                    )
+                if cleanup_draft and stock_count.status == "draft":
+                    session.execute(
+                        delete(StockCountLine).where(StockCountLine.count_id == stock_count.id)
+                    )
+                    session.delete(stock_count)
+                return
+        if ref_type in {"", "InventoryDoc"}:
+            inv_doc = session.get(InventoryDoc, ref_uuid)
+            if inv_doc is not None:
+                if inv_doc.status != "draft":
+                    raise APIError(
+                        ErrorCode.ILLEGAL_TRANSITION,
+                        "孪生偏差关联库存单据已过账, 不可撤销",
+                        status_code=409,
+                    )
+                if cleanup_draft and inv_doc.status == "draft":
+                    session.execute(
+                        delete(InventoryDocLine).where(InventoryDocLine.doc_id == inv_doc.id)
+                    )
+                    session.delete(inv_doc)
+
+
+def _cleanup_drift_notifications(session: Session, row: TwinDrift) -> None:
+    if type(row.escalation_json) is dict and "notificationId" in row.escalation_json:
+        raw_nid = row.escalation_json["notificationId"]
+        if raw_nid is not None:
+            notif = session.get(Notification, UUID(str(raw_nid)))
+            if notif is not None and notif.status == "unread":
+                session.delete(notif)
+    unread_rows = list(
+        session.scalars(
+            select(Notification).where(
+                Notification.ref_entity == "TwinDrift",
+                Notification.ref_id == str(row.id),
+                Notification.status == "unread",
+            )
+        )
+    )
+    for notif in unread_rows:
+        session.delete(notif)
+
+
+def _twin_drift_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退孪生偏差状态与转交/纠偏引用; 已过账或已关闭偏差拒绝 409."""
+    row = session.get(TwinDrift, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+    if row.status == "closed":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "已过账关闭的孪生偏差不可撤销",
+            status_code=409,
+        )
+
+    restoring_ref_reset = False
+    if "correction_ref" in before:
+        restoring_ref_reset = before["correction_ref"] != row.correction_ref
+    elif "correctionRef" in before:
+        restoring_ref_reset = before["correctionRef"] != row.correction_ref
+
+    if row.correction_ref is not None and row.correction_ref != "":
+        _cleanup_drift_correction_or_reject(
+            session, row.correction_ref, cleanup_draft=restoring_ref_reset
+        )
+
+    is_escalate_undo = row.status == "escalated" and (
+        "escalation" in before
+        or "escalation_json" in before
+        or "assigneeUserId" in before
+        or "assignee_user_id" in before
+    )
+    if is_escalate_undo:
+        _cleanup_drift_notifications(session, row)
+
+    has_payload = False
+    if "status" in before:
+        row.status = str(before["status"])
+        has_payload = True
+    if "handler" in before:
+        row.handler = str(before["handler"])
+        has_payload = True
+    if "agent_attempts" in before:
+        row.agent_attempts = int(before["agent_attempts"])
+        has_payload = True
+    elif "agentAttempts" in before:
+        row.agent_attempts = int(before["agentAttempts"])
+        has_payload = True
+    if "assignee_user_id" in before:
+        raw_assignee = before["assignee_user_id"]
+        row.assignee_user_id = None if raw_assignee is None else UUID(str(raw_assignee))
+        has_payload = True
+    elif "assigneeUserId" in before:
+        raw_assignee = before["assigneeUserId"]
+        row.assignee_user_id = None if raw_assignee is None else UUID(str(raw_assignee))
+        has_payload = True
+    if "correction_ref" in before:
+        raw_ref = before["correction_ref"]
+        row.correction_ref = None if raw_ref is None else str(raw_ref)
+        has_payload = True
+    elif "correctionRef" in before:
+        raw_ref = before["correctionRef"]
+        row.correction_ref = None if raw_ref is None else str(raw_ref)
+        has_payload = True
+    if "resolution_note" in before:
+        raw_note = before["resolution_note"]
+        row.resolution_note = None if raw_note is None else str(raw_note)
+        has_payload = True
+    elif "resolutionNote" in before:
+        raw_note = before["resolutionNote"]
+        row.resolution_note = None if raw_note is None else str(raw_note)
+        has_payload = True
+    if "escalation_json" in before:
+        row.escalation_json = before["escalation_json"]
+        flag_modified(row, "escalation_json")
+        has_payload = True
+    elif "escalation" in before:
+        row.escalation_json = before["escalation"]
+        flag_modified(row, "escalation_json")
+        has_payload = True
+    if not has_payload:
+        raise APIError(ErrorCode.VALIDATION_FAILED, EMPTY_BEFORE)
+    _touch(row, bump_version=True)
+    session.flush()
+
+
 def _reverse_report_cancel_draft(
     session: Session,
     entity_id: str,
@@ -1599,6 +1896,9 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "Notification": _notification_restore,
     "NotifyChannel": _notify_channel_restore,
     "Report": _report_restore,
+    "ExportRebateCase": _export_rebate_case_restore,
+    "TravelRequest": _travel_request_restore,
+    "TwinDrift": _twin_drift_restore,
 }
 _MODEL = {
     "Brand": Brand,
@@ -1678,6 +1978,7 @@ _REVERSE = {
     "ReplenishmentPlan.revert_convert": _reverse_replenishment_convert,
     "Rfq.cancel_draft": _reverse_rfq_cancel_draft,
     "Report.cancel_draft": _reverse_report_cancel_draft,
+    "TravelRequest.cancel_draft": _reverse_travel_request_cancel_draft,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)

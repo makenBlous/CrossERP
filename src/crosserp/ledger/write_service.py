@@ -337,6 +337,13 @@ P3_DEMO_ACCOUNTS: dict[str, AccountMapping] = {
     "fx_unrealized": AccountMapping(
         "fx_unrealized", "6603.03", "财务费用-未实现汇兑损益", "either"
     ),
+    "admin_expense": AccountMapping("admin_expense", "6602", "管理费用-报销及差旅", "debit"),
+    "employee_advance": AccountMapping(
+        "employee_advance", "1221.01", "其他应收款-员工借款", "either"
+    ),
+    "other_payable_employee": AccountMapping(
+        "other_payable_employee", "2241.01", "其他应付款-员工报销", "either"
+    ),
 }
 
 

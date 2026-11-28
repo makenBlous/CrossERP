@@ -1,6 +1,6 @@
 # 数字孪生状态视图、同步保真与偏差纠偏（P3-02-twin-state-drifts）
 
-- **状态：** 未开工（Stage 5B 块，依赖 Stage 5A 与 `0062` 迁移）
+- **状态：** 已完成 Stage 5B 实现与隔离 SQLite 独立验收（合流提交 `4a5581b` / `924afbe`；MySQL 8.4 按 D4 路径 B 待专用服务器补验）
 - **功能包：** P3-02（见 [PLAN](PLAN.md)、[任务总览](../README.md)）
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 - **依据：** [08 v4](../../design/08-后端模块与API设计.md) §5.25/§9.5、`08/openapi-draft.yaml`、`08/ontology-entities.yaml`

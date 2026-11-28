@@ -96,3 +96,15 @@ accounts:
     code: "待会计核实-应交增值税进项"
     name: "应交增值税进项"
     direction: debit
+  admin_expense:
+    code: "待会计核实-管理费用-报销及差旅"
+    name: "管理费用-报销及差旅"
+    direction: debit
+  employee_advance:
+    code: "待会计核实-其他应收款-员工借款"
+    name: "其他应收款-员工借款"
+    direction: either
+  other_payable_employee:
+    code: "待会计核实-其他应付款-员工报销"
+    name: "其他应付款-员工报销"
+    direction: either
