@@ -2,6 +2,7 @@ import { type RealModuleKey, httpRequest, isRealModule } from '@/api/http'
 import { assertCan, delay } from '@/api/mock-client'
 import { FlowError } from '@/mocks/services/errors'
 import { applyGapBAction, getGapBPage } from '@/mocks/services/gap-b'
+import { useSessionStore } from '@/stores/session'
 import type {
   GapBChainNode,
   GapBColumn,
@@ -156,9 +157,26 @@ const GAP_B_COLUMNS: Record<GapBKey, GapBColumn[]> = {
     { key: 'status', title: '状态' },
     { key: 'at', title: '时间' },
   ],
-  W08: [],
-  SYS19: [],
-  SYS20: [],
+  W08: [
+    { key: 'channel', title: '渠道' },
+    { key: 'title', title: '审批事项' },
+    { key: 'amount', title: '金额' },
+    { key: 'threshold', title: '门槛' },
+    { key: 'status', title: '状态' },
+  ],
+  SYS19: [
+    { key: 'channel', title: '渠道' },
+    { key: 'account', title: '外部账号' },
+    { key: 'boundAt', title: '绑定时间' },
+    { key: 'status', title: '状态' },
+  ],
+  SYS20: [
+    { key: 'channel', title: '渠道' },
+    { key: 'approvalTypes', title: '可审批类型' },
+    { key: 'threshold', title: '网页确认门槛（元）' },
+    { key: 'signature', title: '签名配置' },
+    { key: 'status', title: '状态' },
+  ],
   D05: [],
   S12: [],
   SYS26: [],
@@ -166,12 +184,6 @@ const GAP_B_COLUMNS: Record<GapBKey, GapBColumn[]> = {
 
 const MOCK_ONLY_ACTIONS = new Set([
   'save-attachment',
-  'approve-im',
-  'reject-im',
-  'tamper-im',
-  'bind-channel',
-  'unbind-channel',
-  'win-opportunity',
 ])
 
 const PLUGIN_KEY_BY_LABEL: Record<string, string> = {
@@ -276,6 +288,9 @@ function gapBModuleForKey(key: GapBKey): RealModuleKey | null {
 
   if (key === 'INT01' || key === 'INT02' || key === 'INT03' || key === 'INT04' || key === 'INT05')
     return 'integ'
+
+  if (key === 'W08' || key === 'SYS19' || key === 'SYS20')
+    return 'channels'
 
   return null
 }
@@ -1500,6 +1515,96 @@ async function submitDashAction(
   action: string,
   payload: Record<string, string | number | boolean>,
 ): Promise<string> {
+  if (action === 'win-opportunity') {
+    if (!isRealModule('crm')) {
+      await delay()
+      assertCan('create')
+
+      return applyGapBAction('D05', action, payload)
+    }
+
+    const oppsPayload = await httpRequest<unknown>('GET', '/api/v1/crm/opportunities', {
+      query: { page: 1, pageSize: 50 },
+    })
+
+    const opportunities = extractItems(oppsPayload)
+    const requestedId = toStr(payload.id).trim()
+
+    let targetOpp = requestedId
+      ? opportunities.find(item => toStr(item.id) === requestedId)
+      : undefined
+
+    if (!targetOpp && requestedId) {
+      try {
+        const fetched = await httpRequest<Record<string, unknown>>(
+          'GET',
+          `/api/v1/crm/opportunities/${encodeURIComponent(requestedId)}`,
+        )
+
+        targetOpp = fetched
+      }
+      catch (err) {
+        if (!(err instanceof FlowError && err.status === 404))
+          throw err
+      }
+    }
+
+    if (!targetOpp && !requestedId) {
+      const openOpps = opportunities.filter(item => toStr(item.stage) === 'open' && !item.salesOrderId)
+
+      targetOpp = openOpps.find(item => Boolean(item.storeId) && Boolean(item.internalSku)) ?? openOpps[0]
+    }
+
+    if (!targetOpp) {
+      throw new FlowError('暂无可赢单的进行中商机（stage=open），请先创建或配置商机后再试', {
+        code: 'NOT_FOUND',
+        status: 404,
+      })
+    }
+
+    const oppId = toStr(targetOpp.id).trim()
+    if (!oppId)
+      throw new FlowError('商机 ID 无效，无法执行赢单')
+
+    const body: Record<string, unknown> = {}
+
+    if (payload.expectedVersion !== undefined)
+      body.expectedVersion = toNum(payload.expectedVersion, 0)
+    else if (targetOpp.version !== undefined)
+      body.expectedVersion = toNum(targetOpp.version, 0)
+
+    const storeId = toStr(payload.storeId).trim()
+    if (storeId)
+      body.storeId = storeId
+
+    const internalSku = toStr(payload.internalSku).trim()
+    if (internalSku)
+      body.internalSku = internalSku
+
+    if (payload.qty !== undefined)
+      body.qty = Math.max(1, Math.trunc(toNum(payload.qty, 1)) || 1)
+
+    const warehouseId = toStr(payload.warehouseId).trim()
+    if (warehouseId)
+      body.warehouseId = warehouseId
+
+    const won = await httpRequest<Record<string, unknown>>(
+      'POST',
+      `/api/v1/crm/opportunities/${encodeURIComponent(oppId)}/win`,
+      { body },
+    )
+
+    const salesOrder = isRecord(won.salesOrder) ? won.salesOrder : {}
+    const salesOrderId = toStr(won.salesOrderId || salesOrder.id)
+    const orderNo = toStr(salesOrder.orderNo)
+    const oppLabel = toStr(won.name || targetOpp.name || oppId)
+    const orderLabel = orderNo || salesOrderId
+
+    return orderLabel
+      ? `商机「${oppLabel}」已标记赢单，并生成关联销售订单草稿（${orderLabel}）。`
+      : `商机「${oppLabel}」已标记赢单，已生成关联销售订单草稿。`
+  }
+
   if (action !== 'search-chain')
     throw new FlowError(`未知操作: ${action}`)
 
@@ -1624,6 +1729,617 @@ async function submitNotifyAction(
   }
 
   throw new FlowError(`未知操作: ${action}`)
+}
+
+const IM_BUILT_IN_CHANNELS = ['feishu', 'wecom', 'dingtalk'] as const
+type ImChannelKey = (typeof IM_BUILT_IN_CHANNELS)[number]
+
+const IM_CHANNEL_LABELS: Record<ImChannelKey, string> = {
+  feishu: '飞书',
+  wecom: '企业微信',
+  dingtalk: '钉钉',
+}
+
+const IM_APPROVAL_TYPE_LABELS: Record<string, string> = {
+  reimbursement: '报销',
+  expense: '报销',
+  purchase: '采购',
+  purchase_order: '采购',
+  payment: '付款',
+  skucost: '成本调价',
+  stock_count: '盘点差异',
+  voucher: '凭证',
+}
+
+interface ImCardCacheEntry {
+  approvalId: string
+  channel: ImChannelKey
+  amountMinor: number
+  thresholdMinor: number
+  contentHash: string
+  payloadHash: string
+  submitterId: string
+  onBehalfOf: string
+  status: string
+  expectedVersion: number
+}
+
+let imSettingsVersion: number | null = null
+let imSettingsSnapshot: Record<string, unknown> | null = null
+const w08CardCache = new Map<string, ImCardCacheEntry>()
+const tamperedImIds = new Set<string>()
+
+function resolveImChannelKey(raw: unknown, fallback: ImChannelKey = 'feishu'): ImChannelKey {
+  const text = toStr(raw).trim()
+  if (!text)
+    return fallback
+
+  const stripped = text.replace(/^(?:binding-|im-)/, '')
+  const mapped = PLUGIN_KEY_BY_LABEL[stripped] ?? PLUGIN_KEY_BY_LABEL[stripped.toLowerCase()] ?? stripped.toLowerCase()
+
+  if (mapped === 'feishu' || mapped === 'wecom' || mapped === 'dingtalk')
+    return mapped
+
+  return fallback
+}
+
+function containsSecretMask(value: string): boolean {
+  return value.includes('***') || value.includes('****') || value.includes('•••')
+}
+
+function extractApprovalAmountMinor(approval: Record<string, unknown>): number {
+  const resolution = isRecord(approval.resolution) ? approval.resolution : {}
+  const effect = isRecord(resolution.effect) ? resolution.effect : {}
+  const effectPayload = isRecord(effect.payload) ? effect.payload : {}
+  const resPayload = isRecord(resolution.payload) ? resolution.payload : {}
+
+  for (const container of [effectPayload, effect, resPayload, resolution, approval]) {
+    if (container.amountMinor !== undefined && container.amountMinor !== null)
+      return toNum(container.amountMinor, 0)
+
+    if (container.amount !== undefined && container.amount !== null)
+      return toMinorAmount(container.amount)
+  }
+
+  return 0
+}
+
+function buildW08CardEntry(
+  approvalId: string,
+  approval: Record<string, unknown>,
+  preview: Record<string, unknown>,
+  defaultChannel: ImChannelKey,
+  settingsThresholdStr: string,
+  settingsThresholdMinor: number,
+): { row: GapBRow; cache: ImCardCacheEntry } {
+  const previewChannel = resolveImChannelKey(preview.channel, defaultChannel)
+  const card = isRecord(preview.card) ? preview.card : {}
+  const currency = toStr(preview.currency ?? card.currency, 'CNY')
+  const rawThresholdStr = toStr(settingsThresholdStr || preview.webOnlyThresholdAmount || card.webOnlyThresholdAmount, '50000')
+  const thresholdMinor = settingsThresholdMinor > 0 ? settingsThresholdMinor : toMinorAmount(rawThresholdStr)
+
+  const amount = preview.amountMinor !== null && preview.amountMinor !== undefined
+    ? toNum(preview.amountMinor, 0)
+    : preview.amount !== null && preview.amount !== undefined
+      ? toMinorAmount(preview.amount)
+      : extractApprovalAmountMinor(approval)
+
+  const webOnly = Boolean(preview.webOnly) || (thresholdMinor > 0 && amount > thresholdMinor)
+  const contentHash = toStr(preview.contentHash ?? preview.payloadHash ?? approval.payloadHash)
+  const payloadHash = toStr(preview.payloadHash ?? approval.payloadHash ?? contentHash)
+  const submitterId = toStr(approval.submitter ?? card.requestedBy)
+  const onBehalfOf = toStr(approval.onBehalfOf)
+  const expectedVersion = toNum(approval.version ?? preview.version, 0)
+  const rawState = toStr(preview.state ?? approval.status, 'pending')
+  const isTampered = tamperedImIds.has(approvalId)
+  const status = isTampered ? 'tampered' : (webOnly && rawState === 'pending' ? 'web_required' : rawState)
+
+  const thresholdText = webOnly
+    ? toStr(card.notice, `超过 ${rawThresholdStr} ${currency}，去网页确认`)
+    : '可在 IM 批准'
+
+  const title = toStr(
+    card.title,
+    `${toStr(approval.targetType, toStr(approval.title, '审批单'))} (${toStr(approval.targetId, approvalId.slice(0, 8))})`,
+  )
+
+  const cache: ImCardCacheEntry = {
+    approvalId,
+    channel: previewChannel,
+    amountMinor: amount,
+    thresholdMinor,
+    contentHash,
+    payloadHash,
+    submitterId,
+    onBehalfOf,
+    status,
+    expectedVersion,
+  }
+
+  const row: GapBRow = {
+    id: approvalId,
+    channel: toStr(card.channelName, IM_CHANNEL_LABELS[previewChannel]),
+    channelKey: previewChannel,
+    title,
+    amount,
+    currency,
+    threshold: thresholdText,
+    thresholdMinor,
+    contentHash,
+    submitterId,
+    status,
+    expectedVersion,
+  }
+
+  return { row, cache }
+}
+
+async function ensureImSettingsSnapshot(): Promise<Record<string, unknown>> {
+  if (imSettingsSnapshot !== null && imSettingsVersion !== null)
+    return imSettingsSnapshot
+
+  const fresh = await httpRequest<Record<string, unknown>>('GET', '/api/v1/im/approval-settings')
+
+  imSettingsSnapshot = fresh
+  imSettingsVersion = toNum(fresh.version, 0)
+
+  return fresh
+}
+
+async function fetchChannelsPage(
+  key: 'W08' | 'SYS19' | 'SYS20',
+  id?: string,
+): Promise<GapBPageData> {
+  if (key === 'SYS19') {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/im/bindings/me')
+    const byChannel = new Map<string, Record<string, unknown>>()
+
+    for (const item of extractItems(payload)) {
+      const ch = toStr(item.channel).trim().toLowerCase()
+      if (ch)
+        byChannel.set(ch, item)
+    }
+
+    const rows: GapBRow[] = IM_BUILT_IN_CHANNELS.map(ch => {
+      const item = byChannel.get(ch)
+      const externalUserId = toStr(item?.externalUserId).trim()
+      const status: 'bound' | 'unbound' = toStr(item?.status) === 'bound' ? 'bound' : 'unbound'
+      const rawBoundAt = toStr(item?.boundAt).trim()
+      const boundAt = status === 'bound' && rawBoundAt ? rawBoundAt.slice(0, 19).replace('T', ' ') : '-'
+
+      return {
+        id: `binding-${ch}`,
+        channel: toStr(item?.channelName, IM_CHANNEL_LABELS[ch]),
+        channelKey: ch,
+        account: status === 'bound' && externalUserId ? externalUserId : '未绑定',
+        boundAt,
+        status,
+      }
+    })
+
+    return basePage('SYS19', { rows })
+  }
+
+  if (key === 'SYS20') {
+    const settings = await httpRequest<Record<string, unknown>>('GET', '/api/v1/im/approval-settings')
+
+    imSettingsSnapshot = settings
+    imSettingsVersion = toNum(settings.version, 0)
+
+    const globalEnabled = Boolean(settings.enabled)
+    const enabledChannels = parseStringArray(settings.channels).map(ch => resolveImChannelKey(ch))
+    const allowedTypes = parseStringArray(settings.allowedTypes)
+
+    const approvalTypes = allowedTypes.length > 0
+      ? allowedTypes.map(t => IM_APPROVAL_TYPE_LABELS[t] ?? t).join(' / ')
+      : '全部类型'
+
+    const threshold = toNum(settings.webOnlyThresholdAmount, 50000)
+    const maskedSecrets = isRecord(settings.maskedCallbackSecrets) ? settings.maskedCallbackSecrets : {}
+    const configuredChannels = parseStringArray(settings.configuredChannels).map(ch => resolveImChannelKey(ch))
+    const hasExplicitChannelSecrets = configuredChannels.length > 0 || Object.keys(maskedSecrets).length > 0
+    const plugins = Array.isArray(settings.plugins) ? settings.plugins.filter(isRecord) : []
+
+    const channelList: ImChannelKey[] = plugins.length > 0
+      ? Array.from(new Set(plugins.map(p => resolveImChannelKey(p.key))))
+      : [...IM_BUILT_IN_CHANNELS]
+
+    const rows: GapBRow[] = channelList.map(ch => {
+      const plugin = plugins.find(p => resolveImChannelKey(p.key) === ch)
+      const channelEnabled = globalEnabled && enabledChannels.includes(ch)
+
+      const secretConfigured = hasExplicitChannelSecrets
+        ? configuredChannels.includes(ch) || Boolean(maskedSecrets[ch])
+        : Boolean(settings.signatureConfigured)
+
+      const schema = isRecord(plugin?.configSchema) ? plugin.configSchema : {}
+      const schemaProps = isRecord(schema.properties) ? schema.properties : {}
+      const webhookProp = isRecord(schemaProps.webhookBaseUrl) ? schemaProps.webhookBaseUrl : {}
+      const defaultCallback = toStr(webhookProp.default, `/api/v1/im/callbacks/${ch}`)
+      const callback = channelEnabled ? defaultCallback : `${defaultCallback}（未启用）`
+
+      return {
+        id: `im-${ch}`,
+        channel: toStr(plugin?.name, IM_CHANNEL_LABELS[ch]),
+        channelKey: ch,
+        enabled: channelEnabled,
+        approvalTypes,
+        threshold,
+        callback,
+        signature: secretConfigured ? '已配置' : '未配置',
+        status: channelEnabled ? 'active' : 'inactive',
+        version: imSettingsVersion,
+      }
+    })
+
+    return basePage('SYS20', { kind: 'form', rows })
+  }
+
+  const [approvalsPayload, settings] = await Promise.all([
+    httpRequest<unknown>('GET', '/api/v1/approvals', { query: { state: 'pending', page: 1, pageSize: 100 } }),
+    httpRequest<Record<string, unknown>>('GET', '/api/v1/im/approval-settings').catch(() => null),
+  ])
+
+  if (settings) {
+    imSettingsSnapshot = settings
+    imSettingsVersion = toNum(settings.version, 0)
+  }
+
+  const targetId = id?.trim()
+
+  const pendingApprovals = extractItems(approvalsPayload)
+    .filter(item => toStr(item.status) === 'pending')
+    .filter(item => !targetId || toStr(item.id) === targetId)
+
+  if (pendingApprovals.length === 0)
+    return basePage('W08', { rows: [] })
+
+  const configuredChannels = settings ? parseStringArray(settings.channels) : []
+
+  const defaultChannel: ImChannelKey = configuredChannels.length > 0
+    ? resolveImChannelKey(configuredChannels[0])
+    : 'feishu'
+
+  const settingsThresholdStr = settings ? toStr(settings.webOnlyThresholdAmount, '').trim() : ''
+  const settingsThresholdMinor = settingsThresholdStr ? toMinorAmount(settingsThresholdStr) : 0
+
+  const previews = await Promise.all(
+    pendingApprovals.map(item =>
+      httpRequest<Record<string, unknown>>(
+        'GET',
+        `/api/v1/im/approval-cards/${encodeURIComponent(toStr(item.id))}/preview`,
+        { query: { channel: defaultChannel } },
+      ),
+    ),
+  )
+
+  const rows: GapBRow[] = pendingApprovals.map((approval, index) => {
+    const approvalId = toStr(approval.id)
+
+    const { row, cache } = buildW08CardEntry(
+      approvalId,
+      approval,
+      previews[index] ?? {},
+      defaultChannel,
+      settingsThresholdStr,
+      settingsThresholdMinor,
+    )
+
+    w08CardCache.set(approvalId, cache)
+
+    return row
+  })
+
+  return basePage('W08', { rows })
+}
+
+async function submitChannelsAction(
+  key: 'W08' | 'SYS19' | 'SYS20',
+  action: string,
+  payload: Record<string, string | number | boolean>,
+): Promise<string> {
+  if (action === 'bind-channel') {
+    const channel = resolveImChannelKey(payload.channelKey ?? payload.channel ?? payload.id)
+    const externalUserId = toStr(payload.externalUserId ?? payload.account).trim()
+
+    if (!externalUserId)
+      throw new FlowError('外部账号不能为空', { code: 'VALIDATION_ERROR', status: 422 })
+
+    const started = await httpRequest<Record<string, unknown>>(
+      'POST',
+      `/api/v1/im/bindings/${encodeURIComponent(channel)}/start`,
+      { body: {} },
+    )
+
+    const state = toStr(started.state).trim()
+    if (!state)
+      throw new FlowError('发起绑定未返回有效 OAuth state')
+
+    let callbackPath = `/api/v1/im/bindings/${encodeURIComponent(channel)}/oauth-callback`
+    const authorizeUrl = toStr(started.authorizeUrl).trim()
+
+    if (authorizeUrl) {
+      try {
+        const parsed = new URL(authorizeUrl, 'https://sandbox.im.local')
+        const redirectUri = parsed.searchParams.get('redirect_uri')
+
+        if (redirectUri && redirectUri.startsWith('/'))
+          callbackPath = redirectUri
+      }
+      catch {
+        // 非标准授权 URL 时回退默认同源回调路径
+      }
+    }
+
+    try {
+      await httpRequest<unknown>('GET', callbackPath, {
+        query: { state, externalUserId },
+        skipAuthRedirect: true,
+      })
+    }
+    catch (err) {
+      // 后端 OAuth 回调完成后返回 302 跳转；无 SPA 回退的服务端下跟随跳转可能返回 404，需复查绑定状态确认
+      if (!(err instanceof FlowError && err.status === 404))
+        throw err
+
+      const bindingsPayload = await httpRequest<unknown>('GET', '/api/v1/im/bindings/me')
+
+      const boundItem = extractItems(bindingsPayload).find(
+        item => toStr(item.channel) === channel && toStr(item.status) === 'bound',
+      )
+
+      if (!boundItem)
+        throw err
+    }
+
+    return `${IM_CHANNEL_LABELS[channel]}身份（${externalUserId}）已绑定。`
+  }
+
+  if (action === 'unbind-channel') {
+    const channel = resolveImChannelKey(payload.channelKey ?? payload.channel ?? payload.id)
+
+    await httpRequest<Record<string, unknown>>(
+      'DELETE',
+      `/api/v1/im/bindings/${encodeURIComponent(channel)}`,
+      { idempotencyKey: `im-unbind-${channel}-${Date.now()}` },
+    )
+
+    return `${IM_CHANNEL_LABELS[channel]}渠道已解绑。`
+  }
+
+  if (action === 'save-settings') {
+    const unknownPayload = payload as Record<string, unknown>
+    const incomingSecrets: Record<string, string> = {}
+
+    const rawCallbackSecrets = parseJsonStringOrNull(unknownPayload.callbackSecrets)
+    if (isRecord(rawCallbackSecrets)) {
+      for (const [rawCh, rawVal] of Object.entries(rawCallbackSecrets)) {
+        const secretVal = toStr(rawVal).trim()
+        if (!secretVal)
+          continue
+
+        if (containsSecretMask(secretVal)) {
+          throw new FlowError('签名密钥不能提交脱敏掩码（*** / •••），请留空保留原值或输入完整新密钥', {
+            code: 'VALIDATION_ERROR',
+            status: 422,
+          })
+        }
+
+        incomingSecrets[resolveImChannelKey(rawCh)] = secretVal
+      }
+    }
+
+    for (const secretField of ['callbackSecret', 'secret', 'signatureSecret']) {
+      const candidate = unknownPayload[secretField]
+      if (candidate === undefined || candidate === null)
+        continue
+
+      const secretVal = toStr(candidate).trim()
+      if (!secretVal)
+        continue
+
+      if (containsSecretMask(secretVal)) {
+        throw new FlowError('签名密钥不能提交脱敏掩码（*** / •••），请留空保留原值或输入完整新密钥', {
+          code: 'VALIDATION_ERROR',
+          status: 422,
+        })
+      }
+
+      const targetChannel = resolveImChannelKey(unknownPayload.channelKey ?? unknownPayload.channel ?? 'feishu')
+
+      incomingSecrets[targetChannel] = secretVal
+    }
+
+    const snapshot = await ensureImSettingsSnapshot()
+    const currentVersion = toNum(snapshot.version, imSettingsVersion ?? 0)
+
+    const expectedVersion = payload.expectedVersion !== undefined
+      ? toNum(payload.expectedVersion, currentVersion)
+      : (imSettingsVersion ?? currentVersion)
+
+    const rawThreshold = toStr(
+      payload.webOnlyThresholdAmount ?? payload.threshold ?? snapshot.webOnlyThresholdAmount ?? '50000',
+    ).trim()
+
+    if (!rawThreshold || Number.isNaN(Number(rawThreshold)) || Number(rawThreshold) <= 0) {
+      throw new FlowError('IM 审批门槛必须是正数', {
+        code: 'VALIDATION_ERROR',
+        status: 422,
+      })
+    }
+
+    const channels = unknownPayload.channels !== undefined
+      ? Array.from(new Set(parseStringArray(unknownPayload.channels).map(ch => resolveImChannelKey(ch))))
+      : parseStringArray(snapshot.channels).map(ch => resolveImChannelKey(ch))
+
+    const allowedTypes = unknownPayload.allowedTypes !== undefined
+      ? parseStringArray(unknownPayload.allowedTypes)
+      : unknownPayload.approvalTypes !== undefined
+        ? parseStringArray(unknownPayload.approvalTypes)
+        : parseStringArray(snapshot.allowedTypes)
+
+    const enabled = payload.enabled !== undefined
+      ? Boolean(payload.enabled)
+      : Boolean(snapshot.enabled)
+
+    const cardTtlMinutes = payload.cardTtlMinutes !== undefined
+      ? Math.min(43200, Math.max(1, Math.trunc(toNum(payload.cardTtlMinutes, 1440)) || 1440))
+      : toNum(snapshot.cardTtlMinutes, 1440)
+
+    const currency = toStr(payload.currency ?? snapshot.currency, 'CNY').trim().toUpperCase() || 'CNY'
+
+    const body: Record<string, unknown> = {
+      enabled,
+      allowedTypes,
+      channels,
+      cardTtlMinutes,
+      currency,
+      webOnlyThresholdAmount: rawThreshold,
+      expectedVersion,
+    }
+
+    if (Object.keys(incomingSecrets).length > 0)
+      body.callbackSecrets = incomingSecrets
+
+    const saved = await httpRequest<Record<string, unknown>>(
+      'PUT',
+      '/api/v1/im/approval-settings',
+      { body },
+    )
+
+    const nextVersion = toNum(saved.version, expectedVersion + 1)
+
+    imSettingsSnapshot = saved
+    imSettingsVersion = nextVersion
+
+    return `IM 审批设置已保存（v${nextVersion}），签名密钥仅加密存储不回显。`
+  }
+
+  if (action === 'tamper-im') {
+    const approvalId = toStr(payload.id).trim()
+    if (!approvalId)
+      throw new FlowError('缺少审批单 ID')
+
+    const cached = w08CardCache.get(approvalId)
+    const channel = cached?.channel ?? resolveImChannelKey(payload.channelKey ?? payload.channel, 'feishu')
+
+    await httpRequest<Record<string, unknown>>(
+      'GET',
+      `/api/v1/im/approval-cards/${encodeURIComponent(approvalId)}/preview`,
+      { query: { channel } },
+    )
+
+    tamperedImIds.add(approvalId)
+    if (cached)
+      cached.status = 'tampered'
+
+    return '内容哈希不一致，卡片已阻止操作。'
+  }
+
+  if (action === 'approve-im' || action === 'reject-im') {
+    const isApprove = action === 'approve-im'
+    const approvalId = toStr(payload.id).trim()
+
+    if (!approvalId)
+      throw new FlowError('缺少审批单 ID')
+
+    if (tamperedImIds.has(approvalId)) {
+      throw new FlowError('内容哈希不一致，卡片已阻止操作', {
+        code: 'PAYLOAD_HASH_MISMATCH',
+        status: 409,
+      })
+    }
+
+    let entry = w08CardCache.get(approvalId)
+
+    if (!entry) {
+      const defaultChannel = resolveImChannelKey(payload.channelKey ?? payload.channel, 'feishu')
+
+      const [approval, preview] = await Promise.all([
+        httpRequest<Record<string, unknown>>('GET', `/api/v1/approvals/${encodeURIComponent(approvalId)}`),
+        httpRequest<Record<string, unknown>>(
+          'GET',
+          `/api/v1/im/approval-cards/${encodeURIComponent(approvalId)}/preview`,
+          { query: { channel: defaultChannel } },
+        ),
+      ])
+
+      const settingsThresholdStr = imSettingsSnapshot ? toStr(imSettingsSnapshot.webOnlyThresholdAmount, '').trim() : ''
+      const settingsThresholdMinor = settingsThresholdStr ? toMinorAmount(settingsThresholdStr) : 0
+
+      entry = buildW08CardEntry(
+        approvalId,
+        approval,
+        preview,
+        defaultChannel,
+        settingsThresholdStr,
+        settingsThresholdMinor,
+      ).cache
+
+      w08CardCache.set(approvalId, entry)
+    }
+
+    if (entry.status !== 'pending') {
+      throw new FlowError(
+        isApprove ? '只有待处理且哈希有效的 IM 卡片可以审批' : '只有待处理且哈希有效的 IM 卡片可以驳回',
+        { code: 'CONFLICT_VERSION', status: 409 },
+      )
+    }
+
+    if (entry.thresholdMinor > 0 && entry.amountMinor > entry.thresholdMinor) {
+      throw new FlowError('金额超过 IM 门槛，只能去网页确认', {
+        code: 'AMOUNT_LIMIT_EXCEEDED',
+        status: 403,
+      })
+    }
+
+    const session = useSessionStore()
+    const currentUserId = session.realUserId ?? session.userId
+
+    if (currentUserId && (entry.submitterId === currentUserId || entry.onBehalfOf === currentUserId)) {
+      throw new FlowError(
+        isApprove ? 'IM 卡片提交人不能批准自己的事项' : 'IM 卡片提交人不能驳回自己的事项',
+        { code: 'FORBIDDEN', status: 403 },
+      )
+    }
+
+    const incomingHash = toStr(payload.contentHash).trim()
+    if (incomingHash && entry.contentHash && incomingHash !== entry.contentHash) {
+      tamperedImIds.add(approvalId)
+      entry.status = 'tampered'
+      throw new FlowError('内容哈希不一致，卡片已阻止操作', {
+        code: 'PAYLOAD_HASH_MISMATCH',
+        status: 409,
+      })
+    }
+
+    const body: Record<string, unknown> = {
+      decision: isApprove ? 'approve' : 'reject',
+      comment: toStr(payload.comment, isApprove ? '通过 IM 审批卡片批准' : '通过 IM 审批卡片驳回'),
+    }
+
+    if (entry.payloadHash)
+      body.payloadHash = entry.payloadHash
+
+    const decided = await httpRequest<Record<string, unknown>>(
+      'POST',
+      `/api/v1/approvals/${encodeURIComponent(approvalId)}/decide`,
+      { body },
+    )
+
+    const nextStatus = toStr(decided.status, isApprove ? 'approved' : 'rejected')
+
+    entry.status = nextStatus
+    entry.expectedVersion += 1
+
+    const channelLabel = IM_CHANNEL_LABELS[entry.channel]
+
+    return isApprove
+      ? `已通过 IM 审批，审计渠道记录为${channelLabel}。`
+      : `已驳回 IM 审批卡片，审计渠道记录为${channelLabel}。`
+  }
+
+  throw new FlowError(`未知操作 (${key}): ${action}`)
 }
 
 function normalizeImportPlatform(raw: unknown): 'lingxing' | 'sellfox' | 'amazon' | 'shopify' {
@@ -2225,7 +2941,7 @@ async function submitIntegAction(
   throw new FlowError(`未知操作 (${key}): ${action}`)
 }
 
-// 真实接口: P2 12 键与 P4 集成 5 键按模块开关接入 /api/v1/{procurement|inventory|documents|notify|integrations}/*，W08/SYS19/SYS20 保持 mock。
+// 真实接口: P2 12 键、P4 集成 5 键与 P5 IM 渠道 3 键按模块开关接入 /api/v1/{procurement|inventory|documents|notify|integrations|im}/*。
 export async function fetchGapBPage(key: GapBKey, id?: string): Promise<GapBPageData> {
   const moduleKey = gapBModuleForKey(key)
 
@@ -2244,6 +2960,9 @@ export async function fetchGapBPage(key: GapBKey, id?: string): Promise<GapBPage
 
     if (moduleKey === 'integ')
       return fetchIntegPage(key as 'INT01' | 'INT02' | 'INT03' | 'INT04' | 'INT05', id)
+
+    if (moduleKey === 'channels')
+      return fetchChannelsPage(key as 'W08' | 'SYS19' | 'SYS20', id)
   }
 
   await delay()
@@ -2251,7 +2970,7 @@ export async function fetchGapBPage(key: GapBKey, id?: string): Promise<GapBPage
   return getGapBPage(key, id)
 }
 
-// 真实接口: P2 与 P4 集成写操作路由到后端 /api/v1 并携带乐观锁与幂等头；未到期动作保留 mock 审计。
+// 真实接口: P2、P4 集成与 P5 IM 写操作路由到后端 /api/v1 并携带乐观锁与幂等头；未到期动作保留 mock 审计。
 export async function submitGapBAction(
   key: GapBKey,
   action: string,
@@ -2274,6 +2993,9 @@ export async function submitGapBAction(
 
     if (moduleKey === 'integ')
       return submitIntegAction(key as 'INT01' | 'INT02' | 'INT03' | 'INT04' | 'INT05', action, payload)
+
+    if (moduleKey === 'channels')
+      return submitChannelsAction(key as 'W08' | 'SYS19' | 'SYS20', action, payload)
   }
 
   await delay()
