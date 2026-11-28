@@ -65,6 +65,7 @@ _STATUS: dict[ErrorCode, int] = {
     ErrorCode.UNVERIFIED_RULE_VERSION: 422,
     ErrorCode.PAYLOAD_HASH_MISMATCH: 409,
     ErrorCode.RISK_BLOCKED: 403,
+    ErrorCode.AI_MODE_OFF: 409,
     ErrorCode.AI_AUTONOMY_CAPPED: 403,
     ErrorCode.DELEGATION_SCOPE_EXCEEDED: 404,
     ErrorCode.PERMISSIONS_CHANGED: 404,

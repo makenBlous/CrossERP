@@ -1,6 +1,6 @@
 # 自定义报表（P2-02-reports）
 
-- **状态：** 草稿，未开工
+- **状态：** 已实现（Stage 3C-2 / Task 35，commit `b408070c`，迁移 `0060_dash_reports` 新增 2 表、全库 120 表 / 累计 270 个 `/api/v1` 接口，实现闭集 `sourceEntity` 报表定义、运行与导出 5 接口；隔离 SQLite 单块验收与 P2 包级关账通过；MySQL 8.4 按路径 B 待专用服务器补验）
 - **功能包：** P2-02（见 [README](../README.md)）
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 - **依据：** 08 v4 第 5 节接口表、`08/openapi-draft.yaml`、`08/ontology-entities.yaml`；没有出处的一律标"设计缺口"，不自己编，也不从页面假数据推

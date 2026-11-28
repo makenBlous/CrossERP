@@ -9,7 +9,7 @@ from fastapi import Request
 
 from crosserp.api.errors import APIError, ErrorCode
 from crosserp.iam.scope import LegalEntityScope, PeriodScope, StoreScope, WarehouseScope
-from crosserp.iam.service import IAMService
+from crosserp.iam.service import LEGACY_PERMISSION_MAP, IAMService
 from crosserp.platform.principal import Principal
 
 
@@ -60,6 +60,14 @@ class DefaultPermissionService:
             if exc.code is ErrorCode.FORBIDDEN:
                 raise PermissionDenied(permission) from exc
             raise
+        requested = permission
+        if permission in LEGACY_PERMISSION_MAP:
+            requested = LEGACY_PERMISSION_MAP[permission]
+        if (
+            principal.represented_permissions is not None
+            and requested not in principal.represented_permissions
+        ):
+            raise PermissionDenied(permission)
 
     def data_scope_filter(self, principal: Principal, entity: str) -> Mapping[str, Any]:
         if self.iam is None:

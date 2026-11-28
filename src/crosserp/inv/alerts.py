@@ -21,6 +21,8 @@ from crosserp.db.schema import (
     EntityEvent,
     EntityVersion,
     InventoryAlert,
+    ReplenishmentPlan,
+    ReplenishmentPlanLine,
     StockBalance,
     Warehouse,
 )
@@ -400,7 +402,38 @@ def list_inventory_alerts(
             select(InventoryAlert), InventoryAlert.warehouse_id, scope
         )
 
-    evaluate_inventory_alerts(session, as_of=_utc_now(), ready_safety_targets=())
+    latest_plan_id = session.scalar(
+        select(ReplenishmentPlan.id)
+        .where(ReplenishmentPlan.status == "ready")
+        .order_by(ReplenishmentPlan.created_at.desc(), ReplenishmentPlan.id.desc())
+        .limit(1)
+    )
+    targets: list[ReadySafetyTarget] = []
+    if latest_plan_id is not None:
+        line_stmt = apply_warehouse_scope(
+            select(ReplenishmentPlanLine).where(ReplenishmentPlanLine.plan_id == latest_plan_id),
+            ReplenishmentPlanLine.warehouse_id,
+            scope,
+        )
+        plan_lines = list(
+            session.scalars(
+                line_stmt.order_by(
+                    ReplenishmentPlanLine.warehouse_id.asc(),
+                    ReplenishmentPlanLine.internal_sku.asc(),
+                )
+            )
+        )
+        targets = [
+            ReadySafetyTarget(
+                warehouse_id=line.warehouse_id,
+                internal_sku=line.internal_sku,
+                daily_scaled=int(line.daily_scaled),
+                safety_days=int(line.safety_days),
+            )
+            for line in plan_lines
+        ]
+
+    evaluate_inventory_alerts(session, as_of=_utc_now(), ready_safety_targets=targets)
     if kind is not None:
         statement = statement.where(InventoryAlert.kind == kind)
     if status is not None:

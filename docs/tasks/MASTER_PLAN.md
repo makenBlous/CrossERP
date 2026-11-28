@@ -266,9 +266,9 @@ Expected: PASS（exit code 0）。
   - [x] **微批次 3B-1（库存底座 5 块 23 接口，`0044`–`0048`）**：`P2-01-warehouse` → `P2-01-stockledger`（唯一 `post_stock_movement` 移动加权计算与负库存 `NEGATIVE_STOCK_DENIED`）→ `P2-01-invdoc`（入/出库与虚拟在途仓两段式调拨、全额红字冲销）→ `P2-01-count`（盘点 6 接口闭环）→ `P2-01-alert`（效期/安全库存预警）；已合入 `main @ 82d21b12`。
   - [x] **微批次 3B-2（订单与头程物流 8 块 29 接口，`0049`–`0052`）**：`3B-2a`（`order`/`orderexc`/`ship`/`return`，12 接口，迁移 `0049`–`0050`，已合入 `main @ d8fd20f9`）→ `3B-2b`（`carrier`/`shipment`/`tracking`/`freight`，17 接口，迁移 `0051`–`0052`，已合入 `main @ 34e15214`，`P2-01` 全包 13 块 52 接口闭环）。
 
-- [ ] **Task 10: Stage 3C — `P2-02` 补货、采购、通知与工作台（14 块，63 接口）**（串行，拆 2 个微批次合入 + P2 关账）
-  - [x] **微批次 3C-1（采购供应商 8 块 32 接口，`0053`–`0057`）**：`supplier`（税号/银行卡字段脱敏）→ `contract` → `po`（外币采购强传正数 `rate`）→ `rfq`（`Rfq.send` 仅记 `not_sent` 与站内通知）→ `receipt`（部分收货/超收 `OVER_RECEIPT`，`0057` 建齐收退评对账 6 表）→ `preturn`（07 A-5.1 扣库存）→ `score`（90 日纯有理数加权）→ `statement`（北京月对账单，不生成应付）；全部通过逐块独立验收与隔离 SQLite 阶段门禁待合入 `main`。
-  - [ ] **微批次 3C-2（补货通知工作台 6 块 31 接口 + P2 包级关账）**：`demand` → `plan`（规范化 JSON `inputHash` 异步试算 Job）→ `notify` & `notifyset`（打通 `P1-02-issue` 转交真实站内通知，`NotifyChannel.test` 仅记 `not_sent`）→ `dash`（过滤后计数）→ `reports`；叠加 P2 全 115 接口 `21角色×AI` 矩阵、三路径一致性、SQLite 迁移往返（及按路径 B 检测专用 MySQL）后合入 `main`。
+- [x] **Task 10: Stage 3C — `P2-02` 补货、采购、通知与工作台（14 块，63 接口）**（全库 **120 张业务表**、后端累计 **270 个 `/api/v1` 接口**，隔离 SQLite 包级关账通过；MySQL 8.4 按路径 B 挂账，下一步进入 `Task 11: Stage 4 (FE-P2)`）
+  - [x] **微批次 3C-1（采购供应商 8 块 32 接口，`0053`–`0057`）**：`supplier`（税号/银行卡字段脱敏）→ `contract` → `po`（外币采购强传正数 `rate`）→ `rfq`（`Rfq.send` 仅记 `not_sent` 与站内通知）→ `receipt`（部分收货/超收 `OVER_RECEIPT`，`0057` 建齐收退评对账 6 表）→ `preturn`（07 A-5.1 扣库存）→ `score`（90 日纯有理数加权）→ `statement`（北京月对账单，不生成应付）；已合入 `main @ 7de2c6ca`。
+  - [x] **微批次 3C-2（补货通知工作台 6 块 31 接口，`0058`–`0060` + P2 包级关账）**：`demand`（`edc2897b`，`0058` 补货 3 表）→ `plan`（`20b4eb0c`，规范化 JSON `inputHash` 异步试算 Job 与安全库存联动预警）→ `notify`（`e7bdc0bf`，打通 `P1-02-issue` 转交真实站内通知）→ `notifyset`（`1199db76`，`0059` 4 表，密钥脱敏与 `NotifyChannel.test` 记 `not_sent`）→ `dash`（`f175781f`，过滤后计数）→ `reports`（`b408070c`，`0060` 2 表）；叠加 P2 全 115 接口 `21角色×AI` 矩阵、三路径一致性、跨模块集成闭环与 SQLite 迁移往返（全库 **120 张业务表**、**270 个 `/api/v1` 接口**，MySQL 8.4 按路径 B 挂账待专用服务器补验）。
 
 - [ ] **Task 11: Stage 4 — `FE-P2` 前端供应链、通知与工作台切换（累计 109 页）**
   - 并行切换 `sales` / `inv` / `proc` / `logi` / `notify` / `dash` service 层；落地契约调整 `#3–#4`、`#15–#18`、`#22` 及 `gap-b.ts` 拆解；完成隔离端口 `mock / real` 双跑验收并合入 `main`。

@@ -1,6 +1,6 @@
 # 站内消息（P2-02-notify）
 
-- **状态：** 草稿，未开工
+- **状态：** 已实现（Stage 3C-2 / Task 32，commit `e7bdc0bf`，复用 `0056` `notification` 表，实现站内消息 3 接口并打通 `CleansingIssue.escalate` 真实站内通知与 24h 撤销清理；隔离 SQLite 单块验收与 P2 包级关账通过；MySQL 8.4 按路径 B 待专用服务器补验）
 - **功能包：** P2-02（见 [README](../README.md)）
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 - **依据：** 08 v4 第 5 节接口表、`08/openapi-draft.yaml`、`08/ontology-entities.yaml`；没有出处的一律标"设计缺口"，不自己编，也不从页面假数据推
