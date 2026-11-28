@@ -16,6 +16,8 @@ from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.catalog.bundles import bundle_in_store_scope, deactivate_bundle
 from crosserp.catalog.sku import ensure_store_allowed
 from crosserp.db.schema import (
+    AgentRun,
+    AgentSuggestion,
     Approval,
     Brand,
     Bundle,
@@ -1876,6 +1878,70 @@ def _reverse_report_cancel_draft(
     return dict(action_audit(before=before, after=None))
 
 
+def _agent_suggestion_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退 AgentSuggestion 的前态; 新建建议撤销由 reverseAction 处理."""
+    row = _load(session, AgentSuggestion, entity_id)
+    if "status" in before:
+        row.status = str(before["status"])
+    _touch(row, bump_version=True)
+    session.flush()
+
+
+def _agent_run_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退 AgentRun 的建议步骤计数; 新建建议由 reverseAction 处理."""
+    row = _load(session, AgentRun, entity_id)
+    if "status" in before:
+        row.status = str(before["status"])
+    _touch(row, bump_version=True)
+    session.flush()
+
+
+def _reverse_agent_suggestion_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 24h 内新建的智能体建议并同步标记已撤销."""
+    row = _load(session, AgentSuggestion, entity_id)
+    if row.status == "undone":
+        raise APIError(ErrorCode.UNDO_ALREADY_APPLIED, "建议已撤销", status_code=409)
+    before = {
+        "id": str(row.id),
+        "status": row.status,
+        "approvalId": str(row.approval_id) if row.approval_id else None,
+    }
+    row.status = "undone"
+    row.updated_at = datetime.now(UTC)
+    row.version = int(row.version) + 1
+    session.flush()
+    after = {"id": str(row.id), "status": row.status}
+    return dict(action_audit(before=before, after=after))
+
+
+def _reverse_agent_run_suggestion_step(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销智能体运行过程中记录的建议步骤."""
+    suggestion_id = str(payload["suggestionId"]) if "suggestionId" in payload else ""
+    before: dict[str, Any] = {"runId": entity_id, "suggestionId": suggestion_id}
+    if suggestion_id:
+        sug = session.get(AgentSuggestion, UUID(suggestion_id))
+        if sug is not None:
+            before["status"] = sug.status
+            sug.status = "undone"
+            sug.updated_at = datetime.now(UTC)
+            sug.version = int(sug.version) + 1
+            session.flush()
+    after = {"runId": entity_id, "suggestionId": suggestion_id, "status": "undone"}
+    return dict(action_audit(before=before, after=after))
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
@@ -1899,6 +1965,8 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ExportRebateCase": _export_rebate_case_restore,
     "TravelRequest": _travel_request_restore,
     "TwinDrift": _twin_drift_restore,
+    "AgentSuggestion": _agent_suggestion_restore,
+    "AgentRun": _agent_run_restore,
 }
 _MODEL = {
     "Brand": Brand,
@@ -1979,6 +2047,8 @@ _REVERSE = {
     "Rfq.cancel_draft": _reverse_rfq_cancel_draft,
     "Report.cancel_draft": _reverse_report_cancel_draft,
     "TravelRequest.cancel_draft": _reverse_travel_request_cancel_draft,
+    "AgentSuggestion.cancel_draft": _reverse_agent_suggestion_cancel_draft,
+    "AgentRun.revert_suggestion_step": _reverse_agent_run_suggestion_step,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)

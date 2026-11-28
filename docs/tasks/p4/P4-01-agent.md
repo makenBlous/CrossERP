@@ -1,7 +1,7 @@
 # 智能体中心与委托通行证（P4-01-agent 功能包）
 
 - **旧任务卡：** [backend-phases.md P4-01](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 未开工
+- **状态：** 进行中（Stage 8A 推进中，详见 [PLAN](PLAN.md)）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
@@ -27,12 +27,15 @@ P0-02、P0-03、P3-01；`P4-00-SPIKE`（Stage 7）已完成环境、安全守卫
 
 ## 功能拆分（每个功能一个文件、一个工作树）
 
-**待定。** 开工前从当时的 main 出发，按 08 第 5 节对应小节的接口表逐行拆成单功能文件（一个功能或一组必须耦合开发的功能一个文件、一个工作树），并在本节列出。下面只是按 08 小节划分的拆分方向，不是定稿：
+按 08 v4 第 5.22 节与第 10 节及 [09 探针实测报告](../../design/09-P4-DeerFlow-SDK-Worker探针实测报告.md) 拆分为底座 `S8A-0` 与 4 个并发单功能文件：
 
-- Agent worker 与 DeerFlow SDK 嵌入（08 第 10.1 节）
-- 委托通行证中间件（08 第 10.5 节）
-- 模型配置与密钥加密存储（08 第 10.8 节）
-- 会话、建议、工具注册表（08 第 5.22 节）
+- 串行底座 `S8A-0`（[PLAN](PLAN.md)）：`delegation` 5 列扩展 + 13 张核心表（迁移 `0063_p4_agent_core`）、`agent/crypto.py`（`AES-256-GCM` 密钥环）、`agent/guard.py`（词边界白名单 + 实时作废委托中间件）、`agent/worker_adapter.py`（`AgentRuntimeAdapter` + `DeterministicWorkerAdapter`）与 `FakeOpenAISSE` 测试桩。
+- [P4-01a 智能体治理与模型密钥（15 接口）](P4-01a-gov-model.md)
+- [P4-01b 工具注册表与外部 MCP 服务器（8 接口）](P4-01b-tools-mcp.md)
+- [P4-01c 会话、流式问答、运行步骤与建议（13 接口）](P4-01c-threads-runs-suggestions.md)
+- [P4-01d 后台任务、提示词、评测、用量与提醒（18 接口）](P4-01d-ops-eval-usage.md)
+
+*(注：另含 P0 `agent_undo.py` 已实现的 `GET /agent/daily-summary` 与 `POST /agent/suggestions/{id}/undo`，合计覆盖 `/agent/*` 全 56 个操作。)*
 
 ## 包级验收标准（全部功能合入后逐条验证）
 
