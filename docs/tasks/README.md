@@ -105,7 +105,7 @@ P5-01/02 ← P0、P2、P3；P5-03 ← 全部
 
 ### P2–P5
 
-P2 全部 27 个单功能（115 接口）与 P3 全部 10 个单功能（`Stage 5A` 41 接口 + `Stage 5B` 45 接口 = 86 接口，迁移 `0061`–`0062`，全库 **146 张业务表**，累计 **356 个 `/api/v1` 接口**）均已完成隔离 SQLite 包级关账（MySQL 8.4 待专用服务器补验）。P4–P5 仍未开工，功能拆分待定。
+P2 全部 27 个单功能（115 接口）、P3 全部 10 个单功能（86 接口，迁移 `0061`–`0062`）与 P4 全部 7 个拆分单功能（`Stage 8A` `P4-01` 54 新接口 + `Stage 8B` `P4-02` 35 + `P4-03` 13 = 102 新接口，迁移 `0063`–`0064`，全库 **174 张业务表**，累计 **458 个 `/api/v1` 接口**）均已完成隔离 SQLite 包级关账（MySQL 8.4 按 D4 路径 B 挂账待专用服务器补验）。P5 仍未开工，功能拆分待定。
 
 | 功能包 | 文件 | 08 v4 依据 | 状态 |
 |---|---|---|---|
@@ -114,14 +114,14 @@ P2 全部 27 个单功能（115 接口）与 P3 全部 10 个单功能（`Stage 
 | P2-02 补货、采购与站内通知 | [包](p2/P2-02-replenishment-procurement-notify.md) | 5.7、5.8、5.17、5.4；07 | Stage 3C-1（`0053`–`0057`，32 接口）与 Stage 3C-2（`0058`–`0060`，31 接口）全部完成并通过 P2 全 115 接口隔离 SQLite 包级关账（MySQL 8.4 待专用服务器补验） |
 | P3-01 资金、总账、核销与税务 | [包](p3/P3-01-finance-ledger-tax.md) | 5.10–5.13；07 | Stage 5A（5 块 41 接口，`0061`）与 Stage 5B（3 块 30 接口，`0062`）共 71 接口全部合入并通过 P3 包级隔离 SQLite 关账（MySQL 8.4 待专用服务器补验） |
 | P3-02 数字孪生与推演 | [包](p3/P3-02-twin.md) | 5.25、9.5 | Stage 5B（2 块 15 接口，`0062`）全部合入并通过 P3 包级隔离 SQLite 关账（MySQL 8.4 待专用服务器补验） |
-| P4-01 智能体中心与委托通行证 | [包](p4/P4-01-agent.md) | 5.22、10 | 未开工，拆分待定 |
-| P4-02 知识库与规则编译 | [包](p4/P4-02-knowledge.md) | 5.20、9.6 | 未开工，拆分待定 |
-| P4-03 平台适配器与外部账套 | [包](p4/P4-03-connectors-ledger-targets.md) | 5.21、4.11 | 未开工，拆分待定 |
+| P4-01 智能体中心与委托通行证 | [包](p4/P4-01-agent.md) | 5.22、10 | 已完成（4 卡 / 54 新接口，详见 [p4/PLAN](p4/PLAN.md)） |
+| P4-02 知识库与规则编译 | [包](p4/P4-02-knowledge.md) | 5.20、9.6 | 已完成（2 卡 / 35 接口，详见 [p4/PLAN](p4/PLAN.md)） |
+| P4-03 平台适配器与外部账套 | [包](p4/P4-03-connectors-ledger-targets.md) | 5.21、4.11 | 已完成（1 卡 / 13 接口，详见 [p4/PLAN](p4/PLAN.md)） |
 | P5-01 人事与薪资 | [包](p5/P5-01-hr-payroll.md) | 5.18 | 未开工，拆分待定 |
 | P5-02 行政、CRM 与广告 | [包](p5/P5-02-office-crm-ads.md) | 5.19、5.15、5.14 | 未开工，拆分待定 |
 | P5-03 IM 审批与全量回归 | [包](p5/P5-03-im-approval-regression.md) | 5.16、5.17、4.11 | 未开工，拆分待定 |
 
-P0-01、P0-02、P0-03、P1-01、P1-02、P1-03、P2-00、P2-01、P2-02、P3-01 与 P3-02（`Stage 5A`/`Stage 5B`）均已完成后端交付与隔离 SQLite 包级关账（全库 **146 张业务表**、后端累计 **356 个 `/api/v1` 接口** = P0+P1 155 + P2 115 + P3 86；MySQL 8.4 按路径 B 挂账待专用服务器就绪后补验）；`Stage 2 (FE-P0P1)`、`Stage 4 (FE-P2)`（[FE-P2-PLAN](p2/FE-P2-PLAN.md)）与 `Stage 6 (FE-P3)`（[FE-P3-PLAN](p3/FE-P3-PLAN.md)）已完成前端累计 **152 页 / 356 个 `/api/v1` 接口**双跑适配（默认仍保持 `mock` 零回归）；`Stage 7 (P4-00-SPIKE)` 已完成三路技术探针实测与架构选型（详见 [09 探针报告](../design/09-P4-DeerFlow-SDK-Worker探针实测报告.md)），下一步进入 `Stage 8 (P4-BACKEND)` 拆卡。P4–P5 仍拆分待定。
+P0-01 至 P4-03（含 `Stage 8A` `P4-01` 与 `Stage 8B` `P4-02`/`P4-03`）均已完成后端交付与隔离 SQLite 包级关账（全库 **174 张业务表**、后端累计 **458 个 `/api/v1` 接口** = P0+P1 155 + P2 115 + P3 86 + P4 102；MySQL 8.4 按 D4 路径 B 挂账待专用服务器就绪后补验）；`Stage 2 (FE-P0P1)`、`Stage 4 (FE-P2)`（[FE-P2-PLAN](p2/FE-P2-PLAN.md)）与 `Stage 6 (FE-P3)`（[FE-P3-PLAN](p3/FE-P3-PLAN.md)）已完成前端累计 **152 页 / 356 个 `/api/v1` 接口**双跑适配（默认仍保持 `mock` 零回归）；`Stage 7 (P4-00-SPIKE)`（[09 探针报告](../design/09-P4-DeerFlow-SDK-Worker探针实测报告.md)）与 `Stage 8 (P4-BACKEND)`（[p4/PLAN](p4/PLAN.md)）已收口，下一步进入 `Stage 9 (FE-P4)`。P5 仍未开工，拆分待定。
 
 P2-01 已完成单功能：[warehouse](p2/P2-01-warehouse.md)、[stockledger](p2/P2-01-stockledger.md)、[invdoc](p2/P2-01-invdoc.md)、[count](p2/P2-01-count.md)、[alert](p2/P2-01-alert.md)、[order](p2/P2-01-order.md)、[ship](p2/P2-01-ship.md)、[return](p2/P2-01-return.md)、[orderexc](p2/P2-01-orderexc.md)、[carrier](p2/P2-01-carrier.md)、[shipment](p2/P2-01-shipment.md)、[tracking](p2/P2-01-tracking.md)、[freight](p2/P2-01-freight.md)。
 

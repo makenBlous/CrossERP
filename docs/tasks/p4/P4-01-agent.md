@@ -1,7 +1,7 @@
 # 智能体中心与委托通行证（P4-01-agent 功能包）
 
 - **旧任务卡：** [backend-phases.md P4-01](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 已交付 54 新接口（Stage 8A 合流验收中，待 Stage 8B 补齐包级全矩阵关账）
+- **状态：** 已完成（已合入并完成隔离 SQLite 包级关账；MySQL 8.4 按 D4 路径 B 挂账）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 

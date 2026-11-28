@@ -1,6 +1,6 @@
 # Stage 8（P4-BACKEND）全域实施路线规划（PLAN）
 
-- **状态：** 进行中（Stage 8A `P4-01` 启动中；Stage 7 `P4-00-SPIKE` 探针定案已合入 `main @ 2cd87df`）
+- **状态：** 已完成（Stage 8A P4-01 与 Stage 8B P4-02/03 及包级安全/矩阵/三路径关账已全部交付；MySQL 8.4 按 D4 路径 B 挂账待专用服务器补验）
 - **依据：** [MASTER_PLAN.md](../MASTER_PLAN.md)、[SUBAGENT_SPEC.md](../SUBAGENT_SPEC.md)、[08 后端模块与 API 设计 v4](../../design/08-后端模块与API设计.md)（§5.20–§5.22、§8.1、§9.6、§10）、[09 P4 DeerFlow SDK Worker 探针实测报告](../../design/09-P4-DeerFlow-SDK-Worker探针实测报告.md)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)、[实体目录](../../design/08/ontology-entities.yaml)。
 - **工程规则：** [rules.md](../rules.md)、[acceptance.md](../acceptance.md)、[任务总览](../README.md)。
 
