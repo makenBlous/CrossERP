@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 import warnings
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, cast
 from uuid import UUID
@@ -224,7 +223,6 @@ def uuid_text_match(column: Any, raw_q: str) -> ColumnElement[bool]:
         compact = lowered.replace("-", "")
         if compact:
             if len(compact) == 32:
-                with suppress(ValueError):
-                    clauses.append(column == UUID(compact))
+                clauses.append(column == UUID(compact))
             clauses.append(func.replace(text_expr, "-", "").like(f"%{compact}%"))
     return clauses[0] if len(clauses) == 1 else or_(*clauses)
