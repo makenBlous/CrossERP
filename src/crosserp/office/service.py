@@ -13,6 +13,7 @@ from pydantic import ConfigDict, Field, StrictInt, StrictStr, field_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from crosserp.agent.guard import get_ai_mode
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel, Money
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
@@ -202,7 +203,14 @@ class SupplyRequestCreateBody(CamelModel):
 
 
 def _dispatcher(session: Session, permission_service: PermissionService) -> ActionDispatcher:
-    return make_action_dispatcher(session, permission_service, undo_restore=CATALOG_UNDO_RESTORE)
+    db_mode = get_ai_mode(session)
+    dispatcher = make_action_dispatcher(
+        session, permission_service, undo_restore=CATALOG_UNDO_RESTORE
+    )
+    if db_mode != "normal" and dispatcher.ai_mode == "normal":
+        dispatcher.ai_mode = db_mode
+        dispatcher.ai_enabled = False
+    return dispatcher
 
 
 def _parse_uuid(raw: str, *, message: str) -> UUID:

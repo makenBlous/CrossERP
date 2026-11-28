@@ -24,6 +24,7 @@ from crosserp.agent.crypto import (
     mask_secret_fingerprint,
     reject_masked_secret_input,
 )
+from crosserp.agent.guard import get_ai_mode
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel
 from crosserp.approval.gateway import ApprovalGatewayImpl
@@ -149,7 +150,14 @@ def _iso_utc(value: datetime | None) -> str | None:
 
 
 def _dispatcher(session: Session, permission_service: PermissionService) -> ActionDispatcher:
-    return make_action_dispatcher(session, permission_service, undo_restore=CATALOG_UNDO_RESTORE)
+    db_mode = get_ai_mode(session)
+    dispatcher = make_action_dispatcher(
+        session, permission_service, undo_restore=CATALOG_UNDO_RESTORE
+    )
+    if db_mode != "normal" and dispatcher.ai_mode == "normal":
+        dispatcher.ai_mode = db_mode
+        dispatcher.ai_enabled = False
+    return dispatcher
 
 
 def _require_human_user_id(principal: Principal) -> UUID:

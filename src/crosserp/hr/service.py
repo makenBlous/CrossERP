@@ -408,7 +408,14 @@ class PayrollRunActionBody(CamelModel):
 
 
 def _dispatcher(session: Session, permission_service: PermissionService) -> ActionDispatcher:
-    return make_action_dispatcher(session, permission_service, undo_restore=CATALOG_UNDO_RESTORE)
+    db_mode = get_ai_mode(session)
+    dispatcher = make_action_dispatcher(
+        session, permission_service, undo_restore=CATALOG_UNDO_RESTORE
+    )
+    if db_mode != "normal" and dispatcher.ai_mode == "normal":
+        dispatcher.ai_mode = db_mode
+        dispatcher.ai_enabled = False
+    return dispatcher
 
 
 def _guard_critical_human(session: Session, principal: Principal) -> None:
