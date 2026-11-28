@@ -50,10 +50,10 @@ def _engine(request: Request) -> Engine:
     return cast(Engine, request.app.state.database_engine)
 
 
-def _require_idempotency_key(idempotency_key: str | None) -> str:
-    if idempotency_key is None or idempotency_key.strip() == "":
+def _require_header_key(value: str | None) -> str:
+    if value is None or value.strip() == "":
         raise APIError(ErrorCode.VALIDATION_FAILED, "缺少 Idempotency-Key", status_code=422)
-    return idempotency_key
+    return value
 
 
 @router.get("/finance/vouchers")
@@ -155,7 +155,7 @@ def post_finance_voucher_submit(
     permission_service: PermissionService = Depends(get_permission_service),
 ) -> dict[str, Any]:
     _write_guard(request, principal, csrf)
-    key = _require_idempotency_key(idempotency_key)
+    key = _require_header_key(idempotency_key)
     with Session(_engine(request)) as session, session.begin():
         return submit_voucher(
             session,
@@ -185,7 +185,7 @@ def post_finance_vouchers_from_profit(
     permission_service: PermissionService = Depends(get_permission_service),
 ) -> dict[str, Any]:
     _write_guard(request, principal, csrf)
-    key = _require_idempotency_key(idempotency_key)
+    key = _require_header_key(idempotency_key)
     with Session(_engine(request)) as session, session.begin():
         return create_voucher_from_profit(
             session,
@@ -214,7 +214,7 @@ def post_finance_vouchers_from_order(
     permission_service: PermissionService = Depends(get_permission_service),
 ) -> dict[str, Any]:
     _write_guard(request, principal, csrf)
-    key = _require_idempotency_key(idempotency_key)
+    key = _require_header_key(idempotency_key)
     with Session(_engine(request)) as session, session.begin():
         return create_voucher_from_order(
             session,
@@ -269,7 +269,7 @@ def post_finance_voucher_exports(
     permission_service: PermissionService = Depends(get_permission_service),
 ) -> dict[str, Any]:
     _write_guard(request, principal, csrf)
-    key = _require_idempotency_key(idempotency_key)
+    key = _require_header_key(idempotency_key)
     with Session(_engine(request)) as session, session.begin():
         return export_voucher(
             session,
@@ -300,7 +300,7 @@ def post_finance_voucher_reverse(
     permission_service: PermissionService = Depends(get_permission_service),
 ) -> dict[str, Any]:
     _write_guard(request, principal, csrf)
-    key = _require_idempotency_key(idempotency_key)
+    key = _require_header_key(idempotency_key)
     with Session(_engine(request)) as session, session.begin():
         return reverse_voucher(
             session,
