@@ -1,7 +1,7 @@
 # P4-01d — 后台任务、提示词、评测、用量预算、收件箱、提醒与可信度（18 接口）
 
 - **所属功能包：** [P4-01-agent](P4-01-agent.md) | [Stage 8 总览](PLAN.md)
-- **状态：** 进行中（Stage 8A 窗口 4）
+- **状态：** 已完成（Stage 8A 合流）
 - **写集：** `src/crosserp/agent/ops_usage_service.py`、`src/crosserp/api/routers/agent_ops_usage.py`、`tests/api/test_p4_agent_ops_usage.py`
 
 ## 接口清单（18 个）

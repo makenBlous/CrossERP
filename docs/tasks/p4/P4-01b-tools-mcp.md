@@ -1,7 +1,7 @@
 # P4-01b — 工具注册表与外部 MCP 服务器（8 接口）
 
 - **所属功能包：** [P4-01-agent](P4-01-agent.md) | [Stage 8 总览](PLAN.md)
-- **状态：** 进行中（Stage 8A 窗口 2）
+- **状态：** 已完成（Stage 8A 合流）
 - **写集：** `src/crosserp/agent/tools_registry_service.py`、`src/crosserp/api/routers/agent_tools_mcp.py`、`tests/api/test_p4_agent_tools_mcp.py`
 
 ## 接口清单（8 个）

@@ -3455,9 +3455,9 @@ def _send(client: TestClient, method: str, req: PreparedRequest):
 
 
 def test_p2_operations_inventory_complete(api_database: str) -> None:
-    """精确断言 /api/v1/ 共 356 个接口且 P2 全部 115 个接口都有驱动覆盖。"""
+    """精确断言 /api/v1/ 共 410 个接口且 P2 全部 115 个接口都有驱动覆盖。"""
     total_v1, p2_routes = _discover_openapi_v1_and_p2(api_database)
-    assert total_v1 == 356
+    assert total_v1 == 410
     assert len(p2_routes) == 115
     assert len(_DRIVER_DEFS) == 115
     assert set(OPERATION_DRIVERS) == set(p2_routes)

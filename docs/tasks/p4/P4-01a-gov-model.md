@@ -1,7 +1,7 @@
 # P4-01a — 智能体治理、模型密钥、委托审计、范围收窄与定义（15 接口）
 
 - **所属功能包：** [P4-01-agent](P4-01-agent.md) | [Stage 8 总览](PLAN.md)
-- **状态：** 进行中（Stage 8A 窗口 1）
+- **状态：** 已完成（Stage 8A 合流）
 - **写集：** `src/crosserp/agent/governance_service.py`、`src/crosserp/api/routers/agent_governance.py`、`tests/api/test_p4_agent_governance.py`
 
 ## 接口清单（15 个）
