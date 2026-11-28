@@ -265,18 +265,248 @@ export async function fetchAdminUsers() {
   }))
 }
 
-// 未来(P4): GET /api/v1/admin/integrations
+export interface PlatformAuthConnectPayload {
+  accountAlias: string
+  credential: string
+  scopes?: string[]
+  reason?: string
+}
+
+function formatIntegrationTimestamp(raw: unknown): string {
+  if (typeof raw !== 'string' || raw.trim().length === 0)
+    return '未同步'
+
+  return raw.trim().slice(0, 19).replace('T', ' ')
+}
+
+function normalizeIntegrationStatus(rawStatus: unknown): AdminIntegration['status'] {
+  if (rawStatus === 'connected')
+    return 'connected'
+
+  if (rawStatus === 'disabled')
+    return 'disabled'
+
+  return 'needs_attention'
+}
+
+function buildConnectorMetaMap(rawItems: unknown[]): Map<string, Record<string, unknown>> {
+  const map = new Map<string, Record<string, unknown>>()
+
+  for (const raw of rawItems) {
+    if (!isRecord(raw))
+      continue
+
+    const key = String(raw.key ?? raw.id ?? '').trim()
+    if (key)
+      map.set(key, raw)
+  }
+
+  return map
+}
+
+function mapPlatformAuthIntegration(
+  raw: unknown,
+  connectorMap?: Map<string, Record<string, unknown>>,
+): AdminIntegration & Record<string, unknown> {
+  const item = isRecord(raw) ? raw : {}
+  const platform = String(item.platform ?? '')
+  const connector = connectorMap?.get(platform)
+  const rawStatus = String(item.status ?? 'disconnected')
+
+  const accountAlias = typeof item.accountAlias === 'string' && item.accountAlias.trim().length > 0
+    ? item.accountAlias.trim()
+    : ''
+
+  const maskedCredential = typeof item.maskedCredential === 'string' && item.maskedCredential.trim().length > 0
+    ? item.maskedCredential.trim()
+    : null
+
+  const scopes = Array.isArray(item.scopes) ? item.scopes.map(String) : []
+  const capabilities = Array.isArray(connector?.capabilities) ? connector.capabilities.map(String) : []
+  const formats = Array.isArray(connector?.formats) ? connector.formats.map(String) : []
+
+  return {
+    id: String(item.id ?? platform),
+    name: String(item.displayName ?? connector?.name ?? platform),
+    platform,
+    status: normalizeIntegrationStatus(rawStatus),
+    account: accountAlias || '未授权',
+    lastSync: formatIntegrationTimestamp(item.updatedAt ?? item.connectedAt),
+    authStatus: rawStatus,
+    accountAlias: accountAlias || null,
+    hasCredential: Boolean(item.hasCredential),
+    maskedCredential,
+    scopes,
+    capabilities,
+    formats,
+    connectorKind: typeof connector?.kind === 'string' ? connector.kind : 'api',
+    underlyingConnector: typeof connector?.underlyingConnector === 'string' ? connector.underlyingConnector : null,
+    connectedBy: typeof item.connectedBy === 'string' ? item.connectedBy : null,
+    connectedAt: typeof item.connectedAt === 'string' ? item.connectedAt : null,
+    updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : null,
+  }
+}
+
+// 真实接口(#19): GET /api/v1/integrations/platform-auths + GET /api/v1/integrations/connectors
 export async function fetchIntegrations(): Promise<Array<AdminIntegration & Record<string, unknown>>> {
   if (isRealModule('integ')) {
-    const payload = await httpRequest<unknown>('GET', '/api/v1/admin/integrations')
+    const [authsPayload, connectorsPayload] = await Promise.all([
+      httpRequest<unknown>('GET', '/api/v1/integrations/platform-auths', {
+        query: { page: 1, pageSize: 50 },
+      }),
+      httpRequest<unknown>('GET', '/api/v1/integrations/connectors', {
+        query: { page: 1, pageSize: 50 },
+      }).catch(() => null),
+    ])
 
-    return extractItems(payload) as Array<AdminIntegration & Record<string, unknown>>
+    const connectorMap = buildConnectorMetaMap(extractItems(connectorsPayload))
+
+    return extractItems(authsPayload).map(item => mapPlatformAuthIntegration(item, connectorMap))
   }
 
   await delay()
   assertPermission('integration:read')
 
   return (database().db.adminIntegrations ?? []) as Array<AdminIntegration & Record<string, unknown>>
+}
+
+// 真实接口: POST /api/v1/integrations/platform-auths/{platform}/connect
+export async function connectPlatformAuth(
+  platform: string,
+  body: PlatformAuthConnectPayload,
+): Promise<AdminIntegration & Record<string, unknown>> {
+  const cleanPlatform = platform.trim()
+  if (!cleanPlatform) {
+    throw new FlowError('平台标识不能为空', {
+      code: 'VALIDATION_ERROR',
+      status: 422,
+    })
+  }
+
+  const accountAlias = String(body.accountAlias ?? '').trim()
+  if (!accountAlias) {
+    throw new FlowError('账号别名不能为空', {
+      code: 'VALIDATION_ERROR',
+      status: 422,
+    })
+  }
+
+  const credential = String(body.credential ?? '').trim()
+  if (!credential || credential.includes('***')) {
+    throw new FlowError('请提供有效的新凭据，禁止提交脱敏占位符', {
+      code: 'VALIDATION_ERROR',
+      status: 422,
+    })
+  }
+
+  if (isRealModule('integ')) {
+    const requestBody: Record<string, unknown> = {
+      accountAlias,
+      credential,
+    }
+
+    if (Array.isArray(body.scopes)) {
+      const scopes = body.scopes.map(s => String(s).trim()).filter(Boolean)
+      if (scopes.length > 0)
+        requestBody.scopes = scopes
+    }
+
+    if (typeof body.reason === 'string' && body.reason.trim().length > 0)
+      requestBody.reason = body.reason.trim()
+
+    const updated = await httpRequest<unknown>(
+      'POST',
+      `/api/v1/integrations/platform-auths/${encodeURIComponent(cleanPlatform)}/connect`,
+      { body: requestBody },
+    )
+
+    return mapPlatformAuthIntegration(updated)
+  }
+
+  await delay()
+
+  const actor = assertPermission('integration:write')
+  const db = database().db
+  const list = db.adminIntegrations ?? []
+  const now = new Date().toISOString().slice(0, 16).replace('T', ' ')
+  const existing = list.find(item => item.platform.toLowerCase() === cleanPlatform.toLowerCase() || item.id === cleanPlatform)
+
+  if (existing) {
+    existing.status = 'connected'
+    existing.account = accountAlias
+    existing.lastSync = now
+    writeAudit(db, actor, 'platform_auth.connected', 'platform_auth', existing.id, `连接平台 ${existing.platform}（${accountAlias}）`)
+    database().persist()
+
+    return existing as AdminIntegration & Record<string, unknown>
+  }
+
+  const created: AdminIntegration = {
+    id: `int-${cleanPlatform}`,
+    name: cleanPlatform,
+    platform: cleanPlatform,
+    status: 'connected',
+    account: accountAlias,
+    lastSync: now,
+  }
+
+  list.push(created)
+  db.adminIntegrations = list
+  writeAudit(db, actor, 'platform_auth.connected', 'platform_auth', created.id, `连接平台 ${cleanPlatform}（${accountAlias}）`)
+  database().persist()
+
+  return created as AdminIntegration & Record<string, unknown>
+}
+
+// 真实接口: DELETE /api/v1/integrations/platform-auths/{platform}
+export async function disconnectPlatformAuth(
+  platform: string,
+  expectedVersion?: number,
+): Promise<AdminIntegration & Record<string, unknown>> {
+  const cleanPlatform = platform.trim()
+  if (!cleanPlatform) {
+    throw new FlowError('平台标识不能为空', {
+      code: 'VALIDATION_ERROR',
+      status: 422,
+    })
+  }
+
+  if (expectedVersion !== undefined && (!Number.isInteger(expectedVersion) || expectedVersion < 0)) {
+    throw new FlowError('expectedVersion 必须是非负整数', {
+      code: 'VALIDATION_ERROR',
+      status: 422,
+    })
+  }
+
+  if (isRealModule('integ')) {
+    const updated = await httpRequest<unknown>(
+      'DELETE',
+      `/api/v1/integrations/platform-auths/${encodeURIComponent(cleanPlatform)}`,
+    )
+
+    return mapPlatformAuthIntegration(updated)
+  }
+
+  await delay()
+
+  const actor = assertPermission('integration:write')
+  const db = database().db
+  const list = db.adminIntegrations ?? []
+  const existing = list.find(item => item.platform.toLowerCase() === cleanPlatform.toLowerCase() || item.id === cleanPlatform)
+
+  if (!existing) {
+    throw new FlowError(`平台 ${cleanPlatform} 尚未配置授权`, {
+      code: 'NOT_FOUND',
+      status: 404,
+    })
+  }
+
+  existing.status = 'disabled'
+  existing.lastSync = new Date().toISOString().slice(0, 16).replace('T', ' ')
+  writeAudit(db, actor, 'platform_auth.disconnected', 'platform_auth', existing.id, `断开平台 ${existing.platform} 授权`)
+  database().persist()
+
+  return existing as AdminIntegration & Record<string, unknown>
 }
 
 // 真实接口: GET /api/v1/admin/modules

@@ -24,6 +24,7 @@ const actionPermissions: Record<string, Parameters<typeof assertCan>[0]> = {
   'confirm-import': 'update',
   'start-sync': 'update',
   'save-settings': 'update',
+  'test-target': 'update',
   'save-attachment': 'update',
   'approve-im': 'approve',
   'reject-im': 'approve',
@@ -132,11 +133,29 @@ const GAP_B_COLUMNS: Record<GapBKey, GapBColumn[]> = {
     { key: 'configured', title: '配置' },
     { key: 'lastResult', title: '最近结果' },
   ],
-  INT01: [],
-  INT02: [],
+  INT01: [
+    { key: 'source', title: '来源' },
+    { key: 'fileName', title: '文件' },
+    { key: 'rows', title: '行数' },
+    { key: 'mapped', title: '列映射' },
+    { key: 'status', title: '状态' },
+  ],
+  INT02: [
+    { key: 'platform', title: '平台' },
+    { key: 'type', title: '同步内容' },
+    { key: 'progress', title: '进度' },
+    { key: 'status', title: '状态' },
+    { key: 'message', title: '结果' },
+  ],
   INT03: [],
   INT04: [],
-  INT05: [],
+  INT05: [
+    { key: 'operation', title: '操作' },
+    { key: 'target', title: '目标' },
+    { key: 'rows', title: '行数' },
+    { key: 'status', title: '状态' },
+    { key: 'at', title: '时间' },
+  ],
   W08: [],
   SYS19: [],
   SYS20: [],
@@ -146,11 +165,6 @@ const GAP_B_COLUMNS: Record<GapBKey, GapBColumn[]> = {
 }
 
 const MOCK_ONLY_ACTIONS = new Set([
-  'upload-import',
-  'preview-import',
-  'confirm-import',
-  'start-sync',
-  'save-settings',
   'save-attachment',
   'approve-im',
   'reject-im',
@@ -214,6 +228,38 @@ const DOC_TYPE_LABELS: Record<string, string> = {
 
 let lastChainQuery = ''
 let lastSelectedRfqId = ''
+let lastImportStagingId = ''
+let lastImportStagingVersion = 1
+
+const ledgerTargetVersions = new Map<string, number>()
+const ledgerTargetSnapshots = new Map<string, Record<string, unknown>>()
+
+const INTEG_IMPORT_PLATFORM_LABELS = new Map<string, string>([
+  ['lingxing', '领星'],
+  ['sellfox', '赛狐'],
+  ['amazon', 'Amazon'],
+  ['shopify', 'Shopify'],
+])
+
+const INTEG_SYNC_PLATFORM_LABELS = new Map<string, string>([
+  ['amazon_sp_api', 'Amazon SP-API'],
+  ['shopify', 'Shopify'],
+  ['lingxing', '领星 ERP'],
+])
+
+const INTEG_SYNC_KIND_LABELS = new Map<string, string>([
+  ['orders_settlements', '订单与结算'],
+  ['orders', '订单'],
+  ['settlements', '结算'],
+  ['payouts', '打款'],
+])
+
+const INTEG_LOG_CATEGORY_LABELS = new Map<string, string>([
+  ['platform_auth', '平台授权'],
+  ['import_wizard', '导入向导'],
+  ['sync_job', '平台同步'],
+  ['ledger_target', '账套目标'],
+])
 
 function gapBModuleForKey(key: GapBKey): RealModuleKey | null {
   if (key === 'S09' || key === 'S10' || key === 'S11' || key === 'S12' || key === 'S13')
@@ -227,6 +273,9 @@ function gapBModuleForKey(key: GapBKey): RealModuleKey | null {
 
   if (key === 'SYS25' || key === 'SYS26')
     return 'notify'
+
+  if (key === 'INT01' || key === 'INT02' || key === 'INT03' || key === 'INT04' || key === 'INT05')
+    return 'integ'
 
   return null
 }
@@ -1577,7 +1626,606 @@ async function submitNotifyAction(
   throw new FlowError(`未知操作: ${action}`)
 }
 
-// 真实接口: P2 12 键按模块开关接入 /api/v1/{procurement|inventory|documents|notify}/*，8 个 P4/P5 键保持 mock。
+function normalizeImportPlatform(raw: unknown): 'lingxing' | 'sellfox' | 'amazon' | 'shopify' {
+  const val = toStr(raw).trim().toLowerCase()
+
+  if (val === 'sellfox' || val === 'saihu' || raw === '赛狐')
+    return 'sellfox'
+
+  if (val === 'amazon' || val.startsWith('amazon'))
+    return 'amazon'
+
+  if (val === 'shopify')
+    return 'shopify'
+
+  return 'lingxing'
+}
+
+function normalizeImportKind(
+  raw: unknown,
+  platform: 'lingxing' | 'sellfox' | 'amazon' | 'shopify',
+): 'orders' | 'settlement' | 'payout' | 'costs' | 'fees' {
+  const val = toStr(raw).trim().toLowerCase()
+
+  if (val === 'orders' || val === 'settlement' || val === 'payout' || val === 'costs' || val === 'fees')
+    return val
+
+  if (platform === 'amazon')
+    return 'settlement'
+
+  if (platform === 'shopify')
+    return 'payout'
+
+  return 'orders'
+}
+
+function normalizeSyncPlatform(raw: unknown): 'amazon_sp_api' | 'shopify' | 'lingxing' {
+  const val = toStr(raw).trim().toLowerCase()
+
+  if (val === 'shopify')
+    return 'shopify'
+
+  if (val === 'lingxing' || raw === '领星' || raw === '领星 ERP')
+    return 'lingxing'
+
+  return 'amazon_sp_api'
+}
+
+function normalizeSyncKind(raw: unknown): 'orders_settlements' | 'orders' | 'settlements' | 'payouts' {
+  const val = toStr(raw).trim().toLowerCase()
+
+  if (val === 'orders' || val === 'settlements' || val === 'payouts' || val === 'orders_settlements')
+    return val
+
+  return 'orders_settlements'
+}
+
+function resolveLedgerTarget(
+  key: GapBKey,
+  explicitTarget?: unknown,
+): 'kingdee' | 'yonyou' | 'erpnext' {
+  const val = toStr(explicitTarget).trim().toLowerCase()
+
+  if (val === 'kingdee' || val === 'yonyou' || val === 'erpnext')
+    return val
+
+  return key === 'INT03' ? 'kingdee' : 'erpnext'
+}
+
+function parseJsonStringOrNull(raw: unknown): unknown {
+  if (typeof raw !== 'string')
+    return raw
+
+  const trimmed = raw.trim()
+  if (!trimmed)
+    return null
+
+  try {
+    return JSON.parse(trimmed)
+  }
+  catch {
+    return null
+  }
+}
+
+function parseStringArray(raw: unknown): string[] {
+  if (Array.isArray(raw))
+    return raw.map(item => toStr(item).trim()).filter(Boolean)
+
+  if (typeof raw === 'string') {
+    const parsed = parseJsonStringOrNull(raw)
+    if (Array.isArray(parsed))
+      return parsed.map(item => toStr(item).trim()).filter(Boolean)
+
+    return raw.split(',').map(item => item.trim()).filter(Boolean)
+  }
+
+  return []
+}
+
+function parseStringRows(raw: unknown): Array<Record<string, string>> {
+  const source = typeof raw === 'string' ? parseJsonStringOrNull(raw) : raw
+  if (!Array.isArray(source))
+    return []
+
+  const result: Array<Record<string, string>> = []
+  for (const row of source) {
+    if (!isRecord(row))
+      continue
+
+    const normalized: Record<string, string> = {}
+
+    for (const [col, val] of Object.entries(row))
+      normalized[col] = toStr(val)
+
+    result.push(normalized)
+  }
+
+  return result
+}
+
+function parseColumnMapping(raw: unknown): Record<string, string> | undefined {
+  const source = typeof raw === 'string' ? parseJsonStringOrNull(raw) : raw
+  if (!isRecord(source))
+    return undefined
+
+  const entries = Object.entries(source)
+    .map(([targetCol, srcCol]) => [targetCol.trim(), toStr(srcCol).trim()] as const)
+    .filter(([targetCol, srcCol]) => targetCol.length > 0 && srcCol.length > 0 && srcCol !== '忽略')
+
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined
+}
+
+function extractLogRowCount(detail: Record<string, unknown>): string | number {
+  if (isRecord(detail.counts) && detail.counts.landed !== undefined)
+    return toNum(detail.counts.landed, 0)
+
+  if (detail.simulatedRecords !== undefined)
+    return toNum(detail.simulatedRecords, 0)
+
+  return '-'
+}
+
+async function fetchIntegPage(
+  key: 'INT01' | 'INT02' | 'INT03' | 'INT04' | 'INT05',
+  id?: string,
+): Promise<GapBPageData> {
+  if (key === 'INT01') {
+    const [connectorsPayload, logsPayload] = await Promise.all([
+      httpRequest<unknown>('GET', '/api/v1/integrations/connectors', { query: { page: 1, pageSize: 20 } }),
+      httpRequest<unknown>('GET', '/api/v1/integrations/logs', { query: { page: 1, pageSize: 20 } }),
+    ])
+
+    const connectors = extractItems(connectorsPayload)
+
+    const rows: GapBRow[] = extractItems(logsPayload)
+      .filter(item => toStr(item.category) === 'import_wizard')
+      .map(item => {
+        const detail = isRecord(item.detail) ? item.detail : {}
+        const counts = isRecord(detail.counts) ? detail.counts : {}
+        const platform = toStr(detail.platform || item.targetKey)
+        const landed = toNum(counts.landed, 0)
+        const valid = toNum(counts.valid, 0)
+
+        return {
+          id: toStr(detail.stagingId || item.id),
+          source: INTEG_IMPORT_PLATFORM_LABELS.get(platform) ?? platform,
+          fileName: toStr(item.message).replace(/^导入批次已(?:上传|确认):\s*/, '') || toStr(detail.batchId),
+          rows: landed,
+          mapped: landed > 0 ? `${valid}/${landed}` : '-',
+          status: toStr(item.status, 'uploaded'),
+          importedAt: toStr(item.createdAt).slice(0, 19).replace('T', ' '),
+        }
+      })
+
+    return basePage('INT01', {
+      kind: 'form',
+      rows,
+      message: connectors.length > 0
+        ? `已就绪 ${connectors.length} 个连接器（含文件导入与映射模板）`
+        : undefined,
+    })
+  }
+
+  if (key === 'INT02') {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/integrations/sync-jobs', {
+      query: { page: 1, pageSize: 50 },
+    })
+
+    const rows: GapBRow[] = extractItems(payload).map(item => {
+      const platform = toStr(item.platform)
+      const syncKind = toStr(item.syncKind)
+      const status = toStr(item.status, 'sandbox_simulated')
+      const summary = isRecord(item.summary) ? item.summary : {}
+      const simulated = toNum(summary.simulatedRecords, 0)
+      const authStatus = toStr(summary.authStatus, 'disconnected')
+
+      return {
+        id: toStr(item.id),
+        platform: INTEG_SYNC_PLATFORM_LABELS.get(platform) ?? platform,
+        rawPlatform: platform,
+        type: INTEG_SYNC_KIND_LABELS.get(syncKind) ?? syncKind,
+        progress: status === 'sandbox_simulated' || status === 'succeeded' ? '100%' : '0%',
+        status,
+        startedAt: toStr(item.createdAt).slice(0, 19).replace('T', ' '),
+        message: summary.mode === 'sandbox_stub'
+          ? `沙盒模拟 ${simulated} 条（授权状态：${authStatus}，未调用公网）`
+          : `同步状态：${status}`,
+      }
+    })
+
+    return basePage('INT02', { rows })
+  }
+
+  if (key === 'INT03' || key === 'INT04') {
+    const target = resolveLedgerTarget(key, id)
+
+    const targetPayload = await httpRequest<Record<string, unknown>>(
+      'GET',
+      `/api/v1/integrations/ledger-targets/${encodeURIComponent(target)}`,
+    )
+
+    const version = toNum(targetPayload.version, 0)
+    const config = isRecord(targetPayload.config) ? targetPayload.config : {}
+
+    ledgerTargetVersions.set(target, version)
+    ledgerTargetSnapshots.set(target, targetPayload)
+
+    const row: GapBRow = {
+      id: toStr(targetPayload.id, target),
+      target: toStr(targetPayload.target, target),
+      displayName: toStr(targetPayload.displayName, target),
+      mode: toStr(targetPayload.mode),
+      enabled: Boolean(targetPayload.enabled),
+      hasSecret: Boolean(targetPayload.hasSecret),
+      maskedSecret: typeof targetPayload.maskedSecret === 'string' ? targetPayload.maskedSecret : null,
+      lastTestAt: typeof targetPayload.lastTestAt === 'string' ? targetPayload.lastTestAt : null,
+      lastTestOk: targetPayload.lastTestOk ?? null,
+      version,
+      approvalGated: Boolean(targetPayload.approvalGated),
+      exportTargetId: toStr(targetPayload.exportTargetId),
+      ...config,
+    }
+
+    return basePage(key, {
+      kind: 'form',
+      rows: [row],
+    })
+  }
+
+  const logsPayload = await httpRequest<unknown>('GET', '/api/v1/integrations/logs', {
+    query: { page: 1, pageSize: 50 },
+  })
+
+  const rows: GapBRow[] = extractItems(logsPayload).map(item => {
+    const category = toStr(item.category)
+    const categoryLabel = INTEG_LOG_CATEGORY_LABELS.get(category) ?? category
+    const detail = isRecord(item.detail) ? item.detail : {}
+    const msg = toStr(item.message)
+
+    return {
+      id: toStr(item.id),
+      category,
+      operation: msg ? `${categoryLabel} · ${msg}` : categoryLabel,
+      target: toStr(item.targetKey),
+      rows: extractLogRowCount(detail),
+      status: toStr(item.status),
+      level: toStr(item.level, 'info'),
+      at: toStr(item.createdAt).slice(0, 19).replace('T', ' '),
+    }
+  })
+
+  return basePage('INT05', { rows })
+}
+
+async function ensureLedgerTargetSnapshot(
+  target: 'kingdee' | 'yonyou' | 'erpnext',
+): Promise<Record<string, unknown>> {
+  const cached = ledgerTargetSnapshots.get(target)
+  if (cached)
+    return cached
+
+  const fresh = await httpRequest<Record<string, unknown>>(
+    'GET',
+    `/api/v1/integrations/ledger-targets/${encodeURIComponent(target)}`,
+  )
+
+  ledgerTargetVersions.set(target, toNum(fresh.version, 0))
+  ledgerTargetSnapshots.set(target, fresh)
+
+  return fresh
+}
+
+async function submitIntegAction(
+  key: 'INT01' | 'INT02' | 'INT03' | 'INT04' | 'INT05',
+  action: string,
+  payload: Record<string, string | number | boolean>,
+): Promise<string> {
+  if (action === 'upload-import') {
+    const platform = normalizeImportPlatform(payload.platform ?? payload.source)
+    const kind = normalizeImportKind(payload.kind, platform)
+    const rawSource = toStr(payload.sourceType).trim().toLowerCase()
+    const source = rawSource === 'api' || rawSource === 'sync' ? rawSource : 'file'
+    const fileName = toStr(payload.fileName).trim() || `${platform}_${kind}.csv`
+    const reason = toStr(payload.reason).trim()
+    const storeId = toStr(payload.storeId).trim()
+    const unknownPayload = payload as Record<string, unknown>
+    const rawFile = unknownPayload.file
+
+    const rawContent = typeof unknownPayload.csvContent === 'string'
+      ? unknownPayload.csvContent
+      : typeof unknownPayload.content === 'string'
+        ? unknownPayload.content
+        : ''
+
+    let created: Record<string, unknown>
+
+    if ((typeof Blob !== 'undefined' && rawFile instanceof Blob) || rawContent.length > 0) {
+      const formData = new FormData()
+
+      const fileBlob = typeof Blob !== 'undefined' && rawFile instanceof Blob
+        ? rawFile
+        : new Blob([rawContent], { type: 'text/csv;charset=utf-8' })
+
+      formData.append('file', fileBlob, fileName)
+
+      const meta: Record<string, string> = { platform, kind, source }
+
+      if (storeId)
+        meta.storeId = storeId
+
+      if (reason)
+        meta.reason = reason
+
+      formData.append('meta', JSON.stringify(meta))
+
+      created = await httpRequest<Record<string, unknown>>(
+        'POST',
+        '/api/v1/integrations/imports',
+        { formData },
+      )
+    }
+    else {
+      const body: Record<string, unknown> = {
+        platform,
+        kind,
+        source,
+        fileName,
+        headers: parseStringArray(unknownPayload.headers),
+        rows: parseStringRows(unknownPayload.rows),
+      }
+
+      if (storeId)
+        body.storeId = storeId
+
+      if (reason)
+        body.reason = reason
+
+      created = await httpRequest<Record<string, unknown>>(
+        'POST',
+        '/api/v1/integrations/imports',
+        { body },
+      )
+    }
+
+    const stagingId = toStr(created.stagingId || created.id)
+    if (stagingId) {
+      lastImportStagingId = stagingId
+      lastImportStagingVersion = 1
+    }
+
+    const counts = isRecord(created.counts) ? created.counts : {}
+    const landed = toNum(counts.landed, 0)
+
+    return `导入批次已上传（${stagingId || '已创建'}，共 ${landed} 行），请核对列映射后预览。`
+  }
+
+  if (action === 'preview-import') {
+    const stagingId = toStr(payload.stagingId || payload.id).trim() || lastImportStagingId
+    if (!stagingId)
+      throw new FlowError('请先上传导入文件后再生成预览')
+
+    const body: Record<string, unknown> = {}
+    const columnMapping = parseColumnMapping((payload as Record<string, unknown>).columnMapping)
+
+    if (columnMapping)
+      body.columnMapping = columnMapping
+
+    if (payload.maxSampleRows !== undefined)
+      body.maxSampleRows = Math.min(100, Math.max(1, Math.trunc(toNum(payload.maxSampleRows, 10)) || 10))
+
+    const reason = toStr(payload.reason).trim()
+    if (reason)
+      body.reason = reason
+
+    const previewed = await httpRequest<Record<string, unknown>>(
+      'POST',
+      `/api/v1/integrations/imports/${encodeURIComponent(stagingId)}/preview`,
+      { body },
+    )
+
+    lastImportStagingId = toStr(previewed.stagingId || stagingId)
+    lastImportStagingVersion = toNum(previewed.version, lastImportStagingVersion)
+
+    const counts = isRecord(previewed.counts) ? previewed.counts : {}
+    const landed = toNum(counts.landed, 0)
+    const valid = toNum(counts.valid, 0)
+
+    return `预览已生成（有效 ${valid}/${landed} 行），请人工确认后导入。`
+  }
+
+  if (action === 'confirm-import') {
+    const stagingId = toStr(payload.stagingId || payload.id).trim() || lastImportStagingId
+    if (!stagingId)
+      throw new FlowError('缺少导入批次 ID，请先上传并预览导入文件')
+
+    const body: Record<string, unknown> = {}
+
+    if (payload.expectedVersion !== undefined)
+      body.expectedVersion = toNum(payload.expectedVersion, lastImportStagingVersion)
+    else if (lastImportStagingVersion >= 0)
+      body.expectedVersion = lastImportStagingVersion
+
+    const comment = toStr(payload.comment).trim()
+    if (comment)
+      body.comment = comment
+
+    const reason = toStr(payload.reason).trim()
+    if (reason)
+      body.reason = reason
+
+    const confirmed = await httpRequest<Record<string, unknown>>(
+      'POST',
+      `/api/v1/integrations/imports/${encodeURIComponent(stagingId)}/confirm`,
+      { body },
+    )
+
+    lastImportStagingId = toStr(confirmed.stagingId || stagingId)
+    lastImportStagingVersion = toNum(confirmed.stagingVersion, lastImportStagingVersion + 1)
+
+    return `导入已确认并生效（批次 ${lastImportStagingId}），结果已写入集成日志。`
+  }
+
+  if (action === 'start-sync') {
+    const platform = normalizeSyncPlatform(payload.platform)
+    const syncKind = normalizeSyncKind(payload.syncKind)
+
+    const body: Record<string, unknown> = {
+      platform,
+      syncKind,
+    }
+
+    if (payload.windowDays !== undefined)
+      body.windowDays = Math.min(90, Math.max(1, Math.trunc(toNum(payload.windowDays, 7)) || 7))
+
+    const storeId = toStr(payload.storeId).trim()
+    if (storeId)
+      body.storeId = storeId
+
+    const reason = toStr(payload.reason).trim()
+    if (reason)
+      body.reason = reason
+
+    const created = await httpRequest<Record<string, unknown>>(
+      'POST',
+      '/api/v1/integrations/sync-jobs',
+      { body },
+    )
+
+    const summary = isRecord(created.summary) ? created.summary : {}
+    const simulated = toNum(summary.simulatedRecords, 0)
+
+    return `沙盒同步任务已创建（${toStr(created.id)}，模拟 ${simulated} 条，未发起公网请求）。`
+  }
+
+  if (action === 'save-settings') {
+    const target = resolveLedgerTarget(key, payload.target ?? payload.id)
+    const snapshot = await ensureLedgerTargetSnapshot(target)
+    const currentVersion = toNum(snapshot.version, ledgerTargetVersions.get(target) ?? 0)
+
+    const expectedVersion = payload.expectedVersion !== undefined
+      ? toNum(payload.expectedVersion, currentVersion)
+      : (ledgerTargetVersions.get(target) ?? currentVersion)
+
+    const rawSecret = payload.secret !== undefined
+      ? toStr(payload.secret)
+      : payload.apiSecret !== undefined
+        ? toStr(payload.apiSecret)
+        : ''
+
+    if (rawSecret.includes('***')) {
+      throw new FlowError('密钥字段不能提交脱敏占位符（***），如需更新请输入完整密钥', {
+        code: 'VALIDATION_ERROR',
+        status: 422,
+      })
+    }
+
+    const rawMode = toStr(payload.mode).trim()
+    const defaultMode = toStr(snapshot.mode, target === 'erpnext' ? 'api_sandbox' : 'xlsx_template')
+
+    const mode = rawMode === 'xlsx_template' || rawMode === 'api_sandbox' || rawMode === 'webhook_disabled'
+      ? rawMode
+      : defaultMode
+
+    const enabled = payload.enabled !== undefined
+      ? Boolean(payload.enabled)
+      : Boolean(snapshot.enabled ?? target === 'kingdee')
+
+    const existingConfig = isRecord(snapshot.config) ? snapshot.config : {}
+    const nextConfig: Record<string, unknown> = { ...existingConfig }
+    const explicitConfig = parseJsonStringOrNull((payload as Record<string, unknown>).config)
+
+    if (isRecord(explicitConfig)) {
+      for (const [cfgKey, cfgVal] of Object.entries(explicitConfig)) {
+        if (typeof cfgVal === 'string' && cfgVal.includes('***'))
+          continue
+
+        nextConfig[cfgKey] = cfgVal
+      }
+    }
+
+    const configFieldKeys = [
+      'endpoint',
+      'ledgerAccount',
+      'voucherType',
+      'exportFormat',
+      'accountMapping',
+      'erpnextSite',
+      'pushMode',
+      'bookCode',
+      'voucherWord',
+    ]
+
+    for (const cfgKey of configFieldKeys) {
+      if (payload[cfgKey] !== undefined)
+        nextConfig[cfgKey] = payload[cfgKey]
+    }
+
+    const body: Record<string, unknown> = {
+      mode,
+      enabled,
+      config: nextConfig,
+      expectedVersion,
+    }
+
+    if (rawSecret.trim().length > 0)
+      body.secret = rawSecret.trim()
+
+    const saved = await httpRequest<Record<string, unknown>>(
+      'PUT',
+      `/api/v1/integrations/ledger-targets/${encodeURIComponent(target)}`,
+      { body },
+    )
+
+    const nextVersion = toNum(saved.version, expectedVersion + 1)
+
+    ledgerTargetVersions.set(target, nextVersion)
+    ledgerTargetSnapshots.set(target, saved)
+
+    return `账套目标（${toStr(saved.displayName, target)}）设置已保存，密钥仅加密存储不回显（v${nextVersion}）。`
+  }
+
+  if (action === 'test-target') {
+    const target = resolveLedgerTarget(key, payload.target ?? payload.id)
+    const snapshot = await ensureLedgerTargetSnapshot(target)
+    const currentVersion = toNum(snapshot.version, ledgerTargetVersions.get(target) ?? 0)
+
+    const expectedVersion = payload.expectedVersion !== undefined
+      ? toNum(payload.expectedVersion, currentVersion)
+      : (ledgerTargetVersions.get(target) ?? currentVersion)
+
+    const body: Record<string, unknown> = { expectedVersion }
+
+    const comment = toStr(payload.comment).trim()
+    if (comment)
+      body.comment = comment
+
+    const reason = toStr(payload.reason).trim()
+    if (reason)
+      body.reason = reason
+
+    const tested = await httpRequest<Record<string, unknown>>(
+      'POST',
+      `/api/v1/integrations/ledger-targets/${encodeURIComponent(target)}/test`,
+      { body },
+    )
+
+    const nextVersion = toNum(tested.version, currentVersion)
+
+    ledgerTargetVersions.set(target, nextVersion)
+
+    const ok = Boolean(tested.ok)
+    const detailMsg = toStr(tested.message)
+
+    return ok
+      ? `账套连通性测试通过：${detailMsg || '配置校验成功'}`
+      : `账套连通性测试未通过：${detailMsg || '请检查配置与启用状态'}`
+  }
+
+  throw new FlowError(`未知操作 (${key}): ${action}`)
+}
+
+// 真实接口: P2 12 键与 P4 集成 5 键按模块开关接入 /api/v1/{procurement|inventory|documents|notify|integrations}/*，W08/SYS19/SYS20 保持 mock。
 export async function fetchGapBPage(key: GapBKey, id?: string): Promise<GapBPageData> {
   const moduleKey = gapBModuleForKey(key)
 
@@ -1593,6 +2241,9 @@ export async function fetchGapBPage(key: GapBKey, id?: string): Promise<GapBPage
 
     if (moduleKey === 'notify')
       return fetchNotifyPage(key as 'SYS25' | 'SYS26')
+
+    if (moduleKey === 'integ')
+      return fetchIntegPage(key as 'INT01' | 'INT02' | 'INT03' | 'INT04' | 'INT05', id)
   }
 
   await delay()
@@ -1600,7 +2251,7 @@ export async function fetchGapBPage(key: GapBKey, id?: string): Promise<GapBPage
   return getGapBPage(key, id)
 }
 
-// 真实接口: P2 写操作路由到后端 /api/v1 并携带乐观锁与幂等头；未到期 P4/P5 动作保留 mock 审计。
+// 真实接口: P2 与 P4 集成写操作路由到后端 /api/v1 并携带乐观锁与幂等头；未到期动作保留 mock 审计。
 export async function submitGapBAction(
   key: GapBKey,
   action: string,
@@ -1620,6 +2271,9 @@ export async function submitGapBAction(
 
     if (moduleKey === 'notify')
       return submitNotifyAction(action, payload)
+
+    if (moduleKey === 'integ')
+      return submitIntegAction(key as 'INT01' | 'INT02' | 'INT03' | 'INT04' | 'INT05', action, payload)
   }
 
   await delay()
