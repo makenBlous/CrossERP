@@ -1164,6 +1164,103 @@ class PurchaseOrderLine(Base):
     base_line_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
 
 
+class Rfq(Base):
+    """询价单主表。"""
+
+    __tablename__ = "rfq"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'sent', 'quoted', 'awarded')",
+            name="status",
+        ),
+        CheckConstraint(
+            "delivery IN ('not_applicable', 'not_sent')",
+            name="delivery",
+        ),
+        Index("ix_rfq_status", "status"),
+        Index("ix_rfq_due_at", "due_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
+    delivery: Mapped[str] = mapped_column(String(32), nullable=False, default="not_applicable")
+    due_at: Mapped[date] = mapped_column(Date(), nullable=False)
+    supplier_ids_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    awarded_supplier_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    awarded_po_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class RfqLine(Base):
+    """询价单明细行。"""
+
+    __tablename__ = "rfq_line"
+    __table_args__ = (Index("ix_rfq_line_rfq_id", "rfq_id"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    rfq_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("rfq.id"), nullable=False)
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    internal_sku: Mapped[str] = mapped_column(String(64), nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class RfqQuote(Base):
+    """询价单供应商报价。"""
+
+    __tablename__ = "rfq_quote"
+    __table_args__ = (
+        UniqueConstraint("rfq_id", "supplier_id", name="uq_rfq_quote_rfq_supplier"),
+        Index("ix_rfq_quote_rfq_id", "rfq_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    rfq_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("rfq.id"), nullable=False)
+    supplier_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("supplier.id"), nullable=False
+    )
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    lines_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class Notification(Base):
+    """站内通知消息表。"""
+
+    __tablename__ = "notification"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('inventory_alert', 'order_exception', 'approval', 'shipment', "
+            "'rfq_recorded', 'channel_test', 'replenishment')",
+            name="kind",
+        ),
+        CheckConstraint(
+            "status IN ('unread', 'read')",
+            name="status",
+        ),
+        Index(
+            "ix_notification_recipient_status_created",
+            "recipient_user_id",
+            "status",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    recipient_user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="unread")
+    ref_entity: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ref_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payload_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    read_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
 class Settlement(Base):
     """一次结算或一次打款。"""
 
