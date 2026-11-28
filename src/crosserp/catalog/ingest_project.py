@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, ValidationError
 from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.catalog.cost import create_cost, require_sku_store
@@ -27,12 +28,19 @@ from crosserp.db.schema import (
     RawRow,
     SalesOrder,
     SalesOrderLine,
+    Shipment,
     Sku,
     SkuMapping,
+    TrackingEvent,
     Warehouse,
 )
 from crosserp.iam.scope import AllStores, store_contains, warehouse_contains
 from crosserp.inv.warehouse import TRANSIT_WAREHOUSE_ID
+from crosserp.logi.tracking import (
+    ensure_tracking_baseline_version,
+    normalize_tracking_tags,
+    tracking_event_dict,
+)
 from crosserp.ontology.catalog import OntologyCatalog, load_catalog
 from crosserp.platform.dispatcher import RiskTier, action_audit
 from crosserp.platform.factory import make_action_dispatcher
@@ -143,6 +151,17 @@ class _SalesOrderProjectionPayload(BaseModel):
     exception_codes: list[StrictStr] = Field(default_factory=list, alias="exceptionCodes")
 
 
+class _TrackingEventProjectionPayload(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    id: StrictStr | None = Field(default=None)
+    shipment_id: StrictStr = Field(alias="shipmentId", min_length=1)
+    at: StrictStr = Field(min_length=1)
+    status: StrictStr = Field(min_length=1, max_length=64)
+    location: StrictStr = Field(default="", max_length=255)
+    tags: list[StrictStr] = Field(default_factory=list, max_length=20)
+
+
 class _ProjectionResult(BaseModel):
     model_config = ConfigDict(strict=True, extra="allow")
 
@@ -160,7 +179,7 @@ class _ActionDefinition:
 
 
 def _build_action_definitions(catalog: OntologyCatalog) -> dict[tuple[str, str], _ActionDefinition]:
-    """从本体目录自动读取所有命令动作, 并追加 SalesOrder 导入投射动作定义."""
+    """从本体目录自动读取所有命令动作, 并追加 SalesOrder 与 TrackingEvent 导入投射动作定义."""
     definitions: dict[tuple[str, str], _ActionDefinition] = {}
     for action_def in catalog.actions:
         if action_def.kind != "命令":
@@ -186,6 +205,15 @@ def _build_action_definitions(catalog: OntologyCatalog) -> dict[tuple[str, str],
     )
     definitions[("SalesOrder", "IngestBatch.project")] = sales_order_def
     definitions[("SalesOrder", "SalesOrder.ingest")] = sales_order_def
+    tracking_def = _ActionDefinition(
+        permission="shipment:write",
+        risk_tier=RiskTier.MEDIUM,
+        money=False,
+        dispatch_action="IngestBatch.project",
+        dispatch_permission="integration:import",
+    )
+    definitions[("TrackingEvent", "IngestBatch.project")] = tracking_def
+    definitions[("TrackingEvent", "TrackingEvent.ingest")] = tracking_def
     return definitions
 
 
@@ -536,6 +564,60 @@ def _require_sales_order_scope(
             )
 
 
+def _require_tracking_event_scope(
+    session: Session,
+    permission_service: Any,
+    principal: Principal,
+    entity_id: str,
+    data: dict[str, Any],
+) -> None:
+    """TrackingEvent 投射范围检验: 校验双仓 warehouse_scope 与目标 Shipment 存在性."""
+    wh_scope = permission_service.warehouse_scope(principal, "TrackingEvent")
+    try:
+        event_uuid = UUID(entity_id)
+    except ValueError as exc:
+        raise APIError(ErrorCode.VALIDATION_ERROR, "TrackingEvent id 无效") from exc
+    if "shipmentId" not in data or type(data["shipmentId"]) is not str or data["shipmentId"] == "":
+        raise APIError(ErrorCode.VALIDATION_ERROR, "TrackingEvent 投射缺少 shipmentId")
+    try:
+        shipment_id = UUID(data["shipmentId"])
+    except ValueError as exc:
+        raise APIError(ErrorCode.VALIDATION_ERROR, "shipmentId 无效") from exc
+    shipment = session.get(Shipment, shipment_id)
+    if shipment is None:
+        raise not_found(message="头程运单不存在")
+    if not (
+        warehouse_contains(wh_scope, shipment.origin_warehouse_id)
+        and warehouse_contains(wh_scope, shipment.destination_warehouse_id)
+    ):
+        raise APIError(
+            ErrorCode.DATA_SCOPE_DENIED,
+            "超出仓库数据范围",
+            details={
+                "entity": "TrackingEvent",
+                "originWarehouseId": str(shipment.origin_warehouse_id),
+                "destinationWarehouseId": str(shipment.destination_warehouse_id),
+            },
+        )
+    existing_event = session.get(TrackingEvent, event_uuid)
+    if existing_event is not None:
+        existing_shipment = session.get(Shipment, existing_event.shipment_id)
+        if existing_shipment is not None and not (
+            warehouse_contains(wh_scope, existing_shipment.origin_warehouse_id)
+            and warehouse_contains(wh_scope, existing_shipment.destination_warehouse_id)
+        ):
+            raise APIError(
+                ErrorCode.DATA_SCOPE_DENIED,
+                "超出仓库数据范围",
+                details={
+                    "entity": "TrackingEvent",
+                    "originWarehouseId": str(existing_shipment.origin_warehouse_id),
+                    "destinationWarehouseId": str(existing_shipment.destination_warehouse_id),
+                },
+            )
+        ensure_tracking_baseline_version(session, existing_event)
+
+
 def _require_projection_scope(
     session: Session,
     permission_service: Any,
@@ -548,6 +630,9 @@ def _require_projection_scope(
     scope = permission_service.store_scope(principal, entity)
     if entity == "SalesOrder":
         _require_sales_order_scope(session, permission_service, principal, scope, entity_id, data)
+        return
+    if entity == "TrackingEvent":
+        _require_tracking_event_scope(session, permission_service, principal, entity_id, data)
         return
     missing_store = (
         "storeId" not in data or type(data["storeId"]) is not str or data["storeId"] == ""
@@ -875,6 +960,118 @@ def _apply_sales_order_projection(
     }
 
 
+def _apply_tracking_event_projection(
+    session: Session,
+    principal: Principal,
+    action: str,
+    entity_id: str,
+    data: dict[str, Any],
+) -> dict[str, Any]:
+    try:
+        payload = _TrackingEventProjectionPayload.model_validate(data)
+        entity_uuid = UUID(entity_id)
+        shipment_uuid = UUID(payload.shipment_id)
+    except (ValidationError, ValueError) as exc:
+        raise APIError(ErrorCode.VALIDATION_ERROR, "TrackingEvent 投射数据无效") from exc
+
+    if payload.id is not None and payload.id != entity_id:
+        raise APIError(ErrorCode.VALIDATION_ERROR, "TrackingEvent id 与目标标识不一致")
+    cleaned_status = payload.status.strip()
+    if not cleaned_status:
+        raise APIError(ErrorCode.VALIDATION_ERROR, "TrackingEvent status 不能为空")
+    occurred_at = _parse_iso_datetime(payload.at, "at")
+    normalized_tags = normalize_tracking_tags(list(payload.tags))
+
+    shipment = session.get(Shipment, shipment_uuid)
+    if shipment is None:
+        raise not_found(message="头程运单不存在")
+
+    old_last_tracking = (
+        None
+        if shipment.last_tracking_at is None
+        else shipment.last_tracking_at.astimezone(UTC).isoformat()
+    )
+    old_shipment_version = int(shipment.version)
+    now = datetime.now(UTC)
+    provenance = {
+        "actionId": action,
+        "actorType": "agent" if principal.is_agent else "human",
+        "actorId": str(principal.user_id) if principal.user_id else None,
+        "onBehalfOf": str(principal.on_behalf_of) if principal.on_behalf_of else None,
+    }
+
+    row = session.get(TrackingEvent, entity_uuid)
+    if row is None:
+        before: dict[str, Any] = {
+            "exists": False,
+            "shipmentId": str(shipment.id),
+            "shipmentLastTrackingAt": old_last_tracking,
+            "shipmentVersion": old_shipment_version,
+        }
+        row = TrackingEvent(
+            id=entity_uuid,
+            shipment_id=shipment.id,
+            occurred_at=occurred_at,
+            status=cleaned_status,
+            location=payload.location.strip(),
+            tags_json=normalized_tags,
+            provenance_json=provenance,
+            version=1,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(row)
+        result_status = "created"
+    else:
+        before = {
+            **tracking_event_dict(row),
+            "exists": True,
+            "shipmentLastTrackingAt": old_last_tracking,
+            "shipmentVersion": old_shipment_version,
+        }
+        row.shipment_id = shipment.id
+        row.occurred_at = occurred_at
+        row.status = cleaned_status
+        row.location = payload.location.strip()
+        row.tags_json = normalized_tags
+        flag_modified(row, "tags_json")
+        row.provenance_json = provenance
+        row.version += 1
+        row.updated_at = now
+        result_status = "succeeded"
+
+    if shipment.last_tracking_at is None or occurred_at > shipment.last_tracking_at.astimezone(UTC):
+        shipment.last_tracking_at = occurred_at
+        shipment.version += 1
+        shipment.updated_at = now
+    session.flush()
+
+    after = {
+        **tracking_event_dict(row),
+        "shipmentLastTrackingAt": (
+            None
+            if shipment.last_tracking_at is None
+            else shipment.last_tracking_at.astimezone(UTC).isoformat()
+        ),
+        "shipmentVersion": int(shipment.version),
+    }
+    return {
+        "id": str(row.id),
+        "status": result_status,
+        "shipmentId": str(row.shipment_id),
+        "version": int(row.version),
+        "undo": {
+            "action": "TrackingEvent.revert_projection",
+            "entityId": str(row.id),
+            "payload": {
+                "permission": "shipment:write",
+                "before": before,
+            },
+        },
+        **action_audit(before=before, after=after),
+    }
+
+
 def _apply_projection(
     session: Session,
     principal: Principal,
@@ -887,6 +1084,8 @@ def _apply_projection(
 ) -> dict[str, Any]:
     if entity == "SalesOrder" and action in {"IngestBatch.project", "SalesOrder.ingest"}:
         return _apply_sales_order_projection(session, principal, action, entity_id, data)
+    if entity == "TrackingEvent" and action in {"IngestBatch.project", "TrackingEvent.ingest"}:
+        return _apply_tracking_event_projection(session, principal, action, entity_id, data)
     if entity == "SkuCost" and action == "SkuCost.create":
         try:
             cost_payload = _SkuCostCreatePayload.model_validate(data)

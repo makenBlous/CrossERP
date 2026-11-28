@@ -56,6 +56,7 @@ from crosserp.inv.warehouse import (
     WRITABLE_WAREHOUSE_KINDS,
 )
 from crosserp.logi.carriers import CARRIER_STATUSES, RATE_CARD_CHARGE_BASES
+from crosserp.logi.tracking import tracking_event_dict
 from crosserp.platform.approval_effect import bind_undo_restore
 from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.permissions import PermissionService
@@ -80,6 +81,8 @@ class CatalogUndoRestore:
             return frozenset({"chargeBasis", "currency", "zone", "bands"})
         if entity_type == "Shipment":
             return frozenset({"exists"})
+        if entity_type == "TrackingEvent":
+            return frozenset({"_reverse"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -558,11 +561,7 @@ def _reverse_shipment_cancel_planned(
             {
                 "internalSku": line.internal_sku,
                 "qty": line.qty,
-                **(
-                    {}
-                    if line.batch_id is None
-                    else {"batchId": str(line.batch_id)}
-                ),
+                **({} if line.batch_id is None else {"batchId": str(line.batch_id)}),
             }
             for line in lines
         ],
@@ -821,6 +820,75 @@ def _shipment_restore(session: Session, entity_id: str, before: dict[str, Any]) 
     raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
 
 
+def _tracking_event_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退 TrackingEvent 投射或归类: 新建则删除并还原 Shipment.last_tracking_at, 否则还原旧字段."""
+    row = session.get(TrackingEvent, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+
+    shipment_id_raw = before["shipmentId"] if "shipmentId" in before else str(row.shipment_id)
+    shipment = session.get(Shipment, UUID(str(shipment_id_raw)))
+    if shipment is not None and "shipmentLastTrackingAt" in before:
+        raw_last = before["shipmentLastTrackingAt"]
+        restored_last = (
+            None if raw_last is None else datetime.fromisoformat(str(raw_last)).astimezone(UTC)
+        )
+        current_last = (
+            None if shipment.last_tracking_at is None else shipment.last_tracking_at.astimezone(UTC)
+        )
+        if current_last != restored_last:
+            shipment.last_tracking_at = restored_last
+            shipment.version += 1
+            shipment.updated_at = datetime.now(UTC)
+
+    if "exists" in before and before["exists"] is False:
+        session.delete(row)
+        session.flush()
+        return
+
+    if "occurredAt" in before:
+        row.occurred_at = datetime.fromisoformat(str(before["occurredAt"])).astimezone(UTC)
+    if "status" in before:
+        row.status = str(before["status"])
+    if "location" in before:
+        row.location = str(before["location"])
+    if "tags" in before:
+        row.tags_json = list(before["tags"])
+        flag_modified(row, "tags_json")
+    _touch(row, bump_version=True)
+    session.flush()
+
+
+def _reverse_tracking_event(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 TrackingEvent 投射或归类前校验双仓 warehouse_scope, 再委托 _CUSTOM 还原."""
+    row = _load(session, TrackingEvent, entity_id)
+    permission_service.store_scope(principal, "TrackingEvent")
+    w_scope = permission_service.warehouse_scope(principal, "TrackingEvent")
+    shipment = session.get(Shipment, row.shipment_id)
+    if shipment is None:
+        raise not_found(message="关联头程运单不存在")
+    if not (
+        warehouse_contains(w_scope, shipment.origin_warehouse_id)
+        and warehouse_contains(w_scope, shipment.destination_warehouse_id)
+    ):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
+    if "before" not in payload:
+        raise APIError(ErrorCode.VALIDATION_FAILED, EMPTY_BEFORE)
+    before = dict(payload["before"])
+    current_snapshot = tracking_event_dict(row)
+    _tracking_event_restore(session, entity_id, before)
+    after_snapshot: dict[str, Any] | None = (
+        None if "exists" in before and before["exists"] is False else tracking_event_dict(row)
+    )
+    return dict(action_audit(before=current_snapshot, after=after_snapshot))
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
@@ -828,6 +896,7 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "SalesOrder": _sales_order_restore,
     "RateCard": _rate_card_restore,
     "Shipment": _shipment_restore,
+    "TrackingEvent": _tracking_event_restore,
 }
 _MODEL = {
     "Brand": Brand,
@@ -895,6 +964,8 @@ _REVERSE = {
     "InventoryDoc.cancel_draft": _reverse_inventory_doc_cancel_draft,
     "StockCount.cancel_draft": _reverse_stock_count_cancel_draft,
     "SalesReturn.cancel": _reverse_sales_return_cancel,
+    "TrackingEvent.revert_projection": _reverse_tracking_event,
+    "TrackingEvent.revert_classify": _reverse_tracking_event,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)
