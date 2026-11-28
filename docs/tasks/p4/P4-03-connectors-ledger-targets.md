@@ -1,7 +1,7 @@
 # 平台适配器与外部账套（P4-03-connectors-ledger-targets 功能包）
 
 - **旧任务卡：** [backend-phases.md P4-03](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 未开工
+- **状态：** 已完成（已合入并完成隔离 SQLite 包级关账；MySQL 8.4 按 D4 路径 B 挂账）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 

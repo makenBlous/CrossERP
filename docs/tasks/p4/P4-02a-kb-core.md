@@ -1,7 +1,7 @@
 # P4-02a — 知识空间、ACL、文档版本、附件与发布审核（16 接口）
 
 - **所属功能包：** [P4-02-knowledge](P4-02-knowledge.md) | [Stage 8 总览](PLAN.md)
-- **状态：** 待开工（Stage 8B 窗口 1）
+- **状态：** 已完成（已合入并完成隔离 SQLite 包级关账；MySQL 8.4 按 D4 路径 B 挂账）
 - **写集：** `src/crosserp/kb/space_doc_service.py`、`src/crosserp/api/routers/kb_core.py`、`tests/api/test_p4_kb_core.py`
 
 ## 接口清单（16 个）

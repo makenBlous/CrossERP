@@ -271,8 +271,9 @@ def _dispatcher(session: Session, permission_service: PermissionService) -> Acti
         undo_restore=CATALOG_UNDO_RESTORE,
     )
     db_mode = get_ai_mode(session)
-    dispatcher.ai_mode = db_mode
-    dispatcher.ai_enabled = db_mode == "normal"
+    if db_mode != "normal" and dispatcher.ai_mode == "normal":
+        dispatcher.ai_mode = db_mode
+        dispatcher.ai_enabled = False
     return dispatcher
 
 
