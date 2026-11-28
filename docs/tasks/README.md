@@ -110,7 +110,7 @@ P2 已拆单功能草案，未开工。P3–P5 仍未开工，功能拆分待定
 | 功能包 | 文件 | 08 v4 依据 | 状态 |
 |---|---|---|---|
 | P2-00 仓库数据范围 | [P2-00-whscope](p2/P2-00-whscope.md)（见 [PLAN](p2/PLAN.md)） | IAM 范围 | 已合入（Stage 3A 隔离 SQLite 与 21 角色矩阵验收通过；MySQL 待专用服务器补验） |
-| P2-01 订单、库存与物流 | [包](p2/P2-01-order-inventory-logistics.md)（见 [PLAN](p2/PLAN.md)） | 5.6、5.7、5.9 | 进行中：库存底座 5 块 23 接口（Stage 3B-1，`0044`–`0048`）已合入，订单与售后 4 块 12 接口（Stage 3B-2a，`order`/`orderexc`/`ship`/`return`，迁移 `0049`–`0050`）已完成隔离 SQLite 验收待合入 `main`；头程物流 4 块 17 接口待 `Stage 3B-2b` 推进 |
+| P2-01 订单、库存与物流 | [包](p2/P2-01-order-inventory-logistics.md)（见 [PLAN](p2/PLAN.md)） | 5.6、5.7、5.9 | 已合入（13 块 52 接口全部完成隔离 SQLite 包级验收，迁移 `0044`–`0052`；MySQL 8.4 待专用服务器补验） |
 | P2-02 补货、采购与站内通知 | [包](p2/P2-02-replenishment-procurement-notify.md) | 5.7、5.8、5.17、5.4；07 | 草案；FIX-1～5 和 DOC-P2 完成后开工 |
 | P3-01 资金、总账、核销与税务 | [包](p3/P3-01-finance-ledger-tax.md) | 5.10–5.13；07 | 未开工，拆分待定 |
 | P3-02 数字孪生与推演 | [包](p3/P3-02-twin.md) | 5.25、9.5 | 未开工，拆分待定 |

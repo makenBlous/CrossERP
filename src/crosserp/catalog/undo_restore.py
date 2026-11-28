@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -18,9 +19,11 @@ from crosserp.db.schema import (
     Approval,
     Brand,
     Bundle,
+    Carrier,
     Category,
     CleansingIssue,
     DedupCandidate,
+    FreightCheck,
     ImportBatch,
     InventoryAlert,
     InventoryDoc,
@@ -29,16 +32,22 @@ from crosserp.db.schema import (
     Match,
     OrderException,
     OrderLine,
+    RateCard,
     ReconRun,
     SalesOrder,
     SalesOrderLine,
     SalesReturn,
     Settlement,
+    Shipment,
+    ShipmentCharge,
+    ShipmentLine,
     Sku,
     SkuMapping,
     StockCount,
     StockCountLine,
+    StockMovement,
     Store,
+    TrackingEvent,
     Warehouse,
 )
 from crosserp.iam.scope import AllStores, AllWarehouses, store_contains, warehouse_contains
@@ -47,6 +56,9 @@ from crosserp.inv.warehouse import (
     WAREHOUSE_STATUSES,
     WRITABLE_WAREHOUSE_KINDS,
 )
+from crosserp.logi.carriers import CARRIER_STATUSES, RATE_CARD_CHARGE_BASES
+from crosserp.logi.freight import freight_check_dict
+from crosserp.logi.tracking import tracking_event_dict
 from crosserp.platform.approval_effect import bind_undo_restore
 from crosserp.platform.dispatcher import action_audit
 from crosserp.platform.permissions import PermissionService
@@ -67,6 +79,12 @@ class CatalogUndoRestore:
             return frozenset({"status", "lines"})
         if entity_type == "SalesOrder":
             return frozenset({"status", "exists"})
+        if entity_type == "RateCard":
+            return frozenset({"chargeBasis", "currency", "zone", "bands"})
+        if entity_type == "Shipment":
+            return frozenset({"exists"})
+        if entity_type == "TrackingEvent":
+            return frozenset({"_reverse"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -235,6 +253,16 @@ def _order_exception(row: OrderException, before: dict[str, Any]) -> None:
     if "resolutionNote" in before:
         note = before["resolutionNote"]
         row.resolution_note = None if note is None else str(note)
+
+
+def _carrier(row: Carrier, before: dict[str, Any]) -> None:
+    if "name" in before:
+        row.name = str(before["name"])
+    if "status" in before:
+        status = str(before["status"])
+        if status not in CARRIER_STATUSES:
+            raise APIError(ErrorCode.VALIDATION_FAILED, "承运商状态无效", status_code=422)
+        row.status = status
 
 
 def _snake(name: str) -> str:
@@ -414,6 +442,142 @@ def _reverse_warehouse_status(
     _touch(row, bump_version=True)
     session.flush()
     return dict(action_audit(before={"status": previous}, after={"status": row.status}))
+
+
+def _reverse_carrier_status(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    _principal: Principal,
+    _permission_service: PermissionService,
+) -> dict[str, Any]:
+    row = _load(session, Carrier, entity_id)
+    status = str(_require_key(payload, "status", "Carrier.status"))
+    if status not in CARRIER_STATUSES:
+        raise APIError(ErrorCode.VALIDATION_FAILED, "承运商状态无效", status_code=422)
+    previous = row.status
+    if previous == status:
+        raise APIError(ErrorCode.ILLEGAL_TRANSITION, "承运商已处于目标状态", status_code=409)
+    row.status = status
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(action_audit(before={"status": previous}, after={"status": row.status}))
+
+
+def _reverse_rate_card_delete_created(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    _principal: Principal,
+    _permission_service: PermissionService,
+) -> dict[str, Any]:
+    row = _load(session, RateCard, entity_id)
+    before = {
+        "id": str(row.id),
+        "carrierId": str(row.carrier_id),
+        "chargeBasis": row.charge_basis,
+        "currency": row.currency,
+        "zone": row.zone,
+        "bands": [dict(item) for item in row.bands_json],
+        "version": row.version,
+    }
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
+def _reverse_shipment_cancel_planned(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 Shipment.create 新建的 planned 状态头程运单 (需双仓范围且无审批或流水)."""
+    row = _load(session, Shipment, entity_id)
+    permission_service.store_scope(principal, "Shipment")
+    w_scope = permission_service.warehouse_scope(principal, "Shipment")
+    if not (
+        warehouse_contains(w_scope, row.origin_warehouse_id)
+        and warehouse_contains(w_scope, row.destination_warehouse_id)
+    ):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
+    if row.status != "planned":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅 planned 状态的头程运单可撤销",
+            status_code=409,
+        )
+    pending_approval = session.scalar(
+        select(Approval.id).where(
+            Approval.target_type == "Shipment",
+            Approval.target_id == str(row.id),
+            Approval.state.in_(("pending", "awaiting_initiator")),
+        )
+    )
+    if pending_approval is not None:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的头程动作, 不可撤销",
+            status_code=409,
+        )
+    has_charge = session.scalar(
+        select(ShipmentCharge.id).where(ShipmentCharge.shipment_id == row.id).limit(1)
+    )
+    has_event = session.scalar(
+        select(TrackingEvent.id).where(TrackingEvent.shipment_id == row.id).limit(1)
+    )
+    has_check = session.scalar(
+        select(FreightCheck.id).where(FreightCheck.shipment_id == row.id).limit(1)
+    )
+    has_stock_mv = session.scalar(
+        select(StockMovement.id).where(StockMovement.source_id == row.id).limit(1)
+    )
+    if (
+        has_charge is not None
+        or has_event is not None
+        or has_check is not None
+        or has_stock_mv is not None
+    ):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "头程运单已产生费用、轨迹或库存流水, 不可撤销",
+            status_code=409,
+        )
+
+    lines = list(
+        session.scalars(
+            select(ShipmentLine)
+            .where(ShipmentLine.shipment_id == row.id)
+            .order_by(ShipmentLine.line_no.asc(), ShipmentLine.id.asc())
+        )
+    )
+    before: dict[str, Any] = {
+        "id": str(row.id),
+        "carrierId": str(row.carrier_id),
+        "originWarehouseId": str(row.origin_warehouse_id),
+        "destinationWarehouseId": str(row.destination_warehouse_id),
+        "status": row.status,
+        "version": row.version,
+        "lines": [
+            {
+                "internalSku": line.internal_sku,
+                "qty": line.qty,
+                **({} if line.batch_id is None else {"batchId": str(line.batch_id)}),
+            }
+            for line in lines
+        ],
+    }
+    if row.eta is not None:
+        before["eta"] = row.eta.isoformat()
+
+    session.execute(delete(FreightCheck).where(FreightCheck.shipment_id == row.id))
+    session.execute(delete(ShipmentCharge).where(ShipmentCharge.shipment_id == row.id))
+    session.execute(delete(TrackingEvent).where(TrackingEvent.shipment_id == row.id))
+    session.execute(delete(ShipmentLine).where(ShipmentLine.shipment_id == row.id))
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
 
 
 def _reverse_inventory_doc_cancel_draft(
@@ -631,14 +795,184 @@ def _sales_order_restore(session: Session, entity_id: str, before: dict[str, Any
     session.flush()
 
 
+def _rate_card_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退 RateCard.update 写入的计费基准、币种、区域、价格带与版本号。"""
+    row = session.get(RateCard, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+    if not any(key in before for key in ("chargeBasis", "currency", "zone", "bands")):
+        raise APIError(ErrorCode.VALIDATION_FAILED, EMPTY_BEFORE)
+    if "chargeBasis" in before:
+        charge_basis = str(before["chargeBasis"])
+        if charge_basis not in RATE_CARD_CHARGE_BASES:
+            raise APIError(ErrorCode.VALIDATION_FAILED, "计费基准无效", status_code=422)
+        row.charge_basis = charge_basis
+    if "currency" in before:
+        row.currency = str(before["currency"])
+    if "zone" in before:
+        row.zone = str(before["zone"])
+    if "bands" in before:
+        row.bands_json = [dict(item) for item in before["bands"]]
+        flag_modified(row, "bands_json")
+    _touch(row, bump_version=True)
+    session.flush()
+
+
+def _shipment_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _tracking_event_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退 TrackingEvent 投射或归类: 新建则删除并还原 Shipment.last_tracking_at, 否则还原旧字段."""
+    row = session.get(TrackingEvent, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+
+    shipment_id_raw = before["shipmentId"] if "shipmentId" in before else str(row.shipment_id)
+    shipment = session.get(Shipment, UUID(str(shipment_id_raw)))
+    if shipment is not None and "shipmentLastTrackingAt" in before:
+        raw_last = before["shipmentLastTrackingAt"]
+        restored_last = (
+            None if raw_last is None else datetime.fromisoformat(str(raw_last)).astimezone(UTC)
+        )
+        current_last = (
+            None if shipment.last_tracking_at is None else shipment.last_tracking_at.astimezone(UTC)
+        )
+        if current_last != restored_last:
+            shipment.last_tracking_at = restored_last
+            shipment.version += 1
+            shipment.updated_at = datetime.now(UTC)
+
+    if "exists" in before and before["exists"] is False:
+        session.delete(row)
+        session.flush()
+        return
+
+    if "occurredAt" in before:
+        row.occurred_at = datetime.fromisoformat(str(before["occurredAt"])).astimezone(UTC)
+    if "status" in before:
+        row.status = str(before["status"])
+    if "location" in before:
+        row.location = str(before["location"])
+    if "tags" in before:
+        row.tags_json = list(before["tags"])
+        flag_modified(row, "tags_json")
+    _touch(row, bump_version=True)
+    session.flush()
+
+
+def _reverse_tracking_event(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 TrackingEvent 投射或归类前校验双仓 warehouse_scope, 再委托 _CUSTOM 还原."""
+    row = _load(session, TrackingEvent, entity_id)
+    permission_service.store_scope(principal, "TrackingEvent")
+    w_scope = permission_service.warehouse_scope(principal, "TrackingEvent")
+    shipment = session.get(Shipment, row.shipment_id)
+    if shipment is None:
+        raise not_found(message="关联头程运单不存在")
+    if not (
+        warehouse_contains(w_scope, shipment.origin_warehouse_id)
+        and warehouse_contains(w_scope, shipment.destination_warehouse_id)
+    ):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
+    if "before" not in payload:
+        raise APIError(ErrorCode.VALIDATION_FAILED, EMPTY_BEFORE)
+    before = dict(payload["before"])
+    current_snapshot = tracking_event_dict(row)
+    _tracking_event_restore(session, entity_id, before)
+    after_snapshot: dict[str, Any] | None = (
+        None if "exists" in before and before["exists"] is False else tracking_event_dict(row)
+    )
+    return dict(action_audit(before=current_snapshot, after=after_snapshot))
+
+
+def _freight_check_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退 FreightCheck 外部账单投射: 新建则删除, 否则还原旧账单金额/币种与版本号."""
+    row = session.get(FreightCheck, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+    if row.status != "open":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅 open 状态的运费核对单可撤销投射",
+            status_code=409,
+        )
+    pending_approval = session.scalar(
+        select(Approval.id).where(
+            Approval.target_type == "FreightCheck",
+            Approval.target_id == str(row.id),
+            Approval.state.in_(("pending", "awaiting_initiator")),
+        )
+    )
+    if pending_approval is not None:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的运费核对动作, 不可撤销",
+            status_code=409,
+        )
+    if "exists" in before and before["exists"] is False:
+        session.delete(row)
+        session.flush()
+        return
+    if "billedAmountMinor" not in before or "billedCurrency" not in before:
+        raise APIError(ErrorCode.VALIDATION_FAILED, EMPTY_BEFORE)
+    row.billed_amount = Decimal(int(before["billedAmountMinor"])).scaleb(-4)
+    row.billed_currency = str(before["billedCurrency"])
+    if "expectedAmountMinor" in before and "expectedCurrency" in before:
+        row.expected_amount = Decimal(int(before["expectedAmountMinor"])).scaleb(-4)
+        row.expected_currency = str(before["expectedCurrency"])
+    _touch(row, bump_version=True)
+    session.flush()
+
+
+def _reverse_freight_check(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 FreightCheck 投射前校验双仓 warehouse_scope, 再委托 _freight_check_restore."""
+    row = _load(session, FreightCheck, entity_id)
+    permission_service.store_scope(principal, "FreightCheck")
+    w_scope = permission_service.warehouse_scope(principal, "FreightCheck")
+    shipment = session.get(Shipment, row.shipment_id)
+    if shipment is None:
+        raise not_found(message="关联头程运单不存在")
+    if not (
+        warehouse_contains(w_scope, shipment.origin_warehouse_id)
+        and warehouse_contains(w_scope, shipment.destination_warehouse_id)
+    ):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
+    if "before" not in payload:
+        raise APIError(ErrorCode.VALIDATION_FAILED, EMPTY_BEFORE)
+    before = dict(payload["before"])
+    current_snapshot = freight_check_dict(row)
+    _freight_check_restore(session, entity_id, before)
+    after_snapshot: dict[str, Any] | None = (
+        None if "exists" in before and before["exists"] is False else freight_check_dict(row)
+    )
+    return dict(action_audit(before=current_snapshot, after=after_snapshot))
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
     "StockCount": _stock_count_restore,
     "SalesOrder": _sales_order_restore,
+    "RateCard": _rate_card_restore,
+    "Shipment": _shipment_restore,
+    "TrackingEvent": _tracking_event_restore,
+    "FreightCheck": _freight_check_restore,
 }
 _MODEL = {
     "Brand": Brand,
+    "Carrier": Carrier,
     "Category": Category,
     "Listing": Listing,
     "Sku": Sku,
@@ -656,6 +990,7 @@ _MODEL = {
 _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "Store": _store,
     "Warehouse": _warehouse,
+    "Carrier": _carrier,
     "InventoryDoc": _inventory_doc,
     "InventoryAlert": _inventory_alert,
     "OrderException": _order_exception,
@@ -672,6 +1007,7 @@ _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
 _RESTORABLE = {
     "Store": frozenset({"name", "platform", "marketplace", "currency", "legalEntity"}),
     "Warehouse": frozenset({"name", "kind", "country", "owner", "status", "version"}),
+    "Carrier": frozenset({"name", "status", "version"}),
     "InventoryDoc": frozenset({"status"}),
     "InventoryAlert": frozenset({"status", "ackedBy", "ackedAt"}),
     "OrderException": frozenset({"status", "tags", "resolutionNote", "version"}),
@@ -694,9 +1030,15 @@ _REVERSE = {
     "SkuMapping.delete": _reverse_mapping_delete,
     "IngestBatch.supersede": _reverse_ingest_supersede,
     "Warehouse.status": _reverse_warehouse_status,
+    "Carrier.status": _reverse_carrier_status,
+    "RateCard.delete_created": _reverse_rate_card_delete_created,
+    "Shipment.cancel_planned": _reverse_shipment_cancel_planned,
     "InventoryDoc.cancel_draft": _reverse_inventory_doc_cancel_draft,
     "StockCount.cancel_draft": _reverse_stock_count_cancel_draft,
     "SalesReturn.cancel": _reverse_sales_return_cancel,
+    "TrackingEvent.revert_projection": _reverse_tracking_event,
+    "TrackingEvent.revert_classify": _reverse_tracking_event,
+    "FreightCheck.revert_projection": _reverse_freight_check,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)

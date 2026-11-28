@@ -878,6 +878,175 @@ class SalesReturnLine(Base):
     qty: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class Carrier(Base):
+    """物流承运商主数据。"""
+
+    __tablename__ = "carrier"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'inactive')", name="status"),
+        Index("ix_carrier_status", "status"),
+        Index("ix_carrier_name", "name"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class RateCard(Base):
+    """承运商运价卡主数据。"""
+
+    __tablename__ = "rate_card"
+    __table_args__ = (
+        CheckConstraint(
+            "charge_basis IN ('chargeable_weight', 'actual_weight', 'volume', 'qty')",
+            name="charge_basis",
+        ),
+        Index("ix_rate_card_carrier_zone", "carrier_id", "zone"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    carrier_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("carrier.id"), nullable=False)
+    charge_basis: Mapped[str] = mapped_column(String(32), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    zone: Mapped[str] = mapped_column(String(64), nullable=False)
+    bands_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class Shipment(Base):
+    """头程运单(在途孪生)."""
+
+    __tablename__ = "shipment"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('planned', 'in_transit', 'arrived', 'closed')",
+            name="status",
+        ),
+        Index("ix_shipment_carrier_id", "carrier_id"),
+        Index("ix_shipment_origin_warehouse_id", "origin_warehouse_id"),
+        Index("ix_shipment_destination_warehouse_id", "destination_warehouse_id"),
+        Index("ix_shipment_status", "status"),
+        Index("ix_shipment_eta", "eta"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    carrier_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("carrier.id"), nullable=False)
+    origin_warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=False
+    )
+    destination_warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=False
+    )
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="planned")
+    eta: Mapped[date | None] = mapped_column(Date(), nullable=True)
+    last_tracking_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class ShipmentLine(Base):
+    """头程运单明细行。"""
+
+    __tablename__ = "shipment_line"
+    __table_args__ = (Index("ix_shipment_line_shipment_id", "shipment_id"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    shipment_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("shipment.id"), nullable=False
+    )
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    internal_sku: Mapped[str] = mapped_column(String(64), nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    move_amount_minor: Mapped[Decimal | None] = mapped_column(Money4(), nullable=True)
+
+
+class ShipmentCharge(Base):
+    """头程运单费用记录。"""
+
+    __tablename__ = "shipment_charge"
+    __table_args__ = (
+        CheckConstraint(
+            "charge_type IN ('freight', 'duty', 'customs', 'port', 'storage', 'accessory')",
+            name="charge_type",
+        ),
+        Index("ix_shipment_charge_shipment_id", "shipment_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    shipment_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("shipment.id"), nullable=False
+    )
+    charge_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    amount_minor: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    fx_rate: Mapped[Decimal | None] = mapped_column(FxRateColumn(), nullable=True)
+    base_amount_minor: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class TrackingEvent(Base):
+    """头程物流追踪事件。"""
+
+    __tablename__ = "tracking_event"
+    __table_args__ = (
+        Index("ix_tracking_event_shipment_id", "shipment_id"),
+        Index("ix_tracking_event_occurred_at", "occurred_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    shipment_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("shipment.id"), nullable=False
+    )
+    occurred_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    status: Mapped[str] = mapped_column(String(64), nullable=False)
+    location: Mapped[str] = mapped_column(String(255), nullable=False)
+    tags_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class FreightCheck(Base):
+    """头程运费核对单。"""
+
+    __tablename__ = "freight_check"
+    __table_args__ = (
+        UniqueConstraint("shipment_id", name="uq_freight_check_shipment_id"),
+        CheckConstraint(
+            "status IN ('open', 'matched', 'disputed')",
+            name="status",
+        ),
+        Index("ix_freight_check_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    shipment_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("shipment.id"), nullable=False
+    )
+    expected_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    expected_currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    billed_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    billed_currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open")
+    resolution_note: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
 class Settlement(Base):
     """一次结算或一次打款。"""
 
