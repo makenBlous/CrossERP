@@ -1,7 +1,7 @@
 # P5-02b — 行政合同、固定资产、折旧、公告用品与广告投放（21 接口）
 
 - **所属功能包：** [P5-02-office-crm-ads](P5-02-office-crm-ads.md) | [Stage 10 总览](PLAN.md)
-- **状态：** 待开工（等待底座 `S10-0` 合入后派发）
+- **状态：** 已完成（`S10-3` 交付 21 接口并对齐 `_dispatcher` `ai_mode` 联动，独立验收通过）
 - **写集：** `src/crosserp/office/`、`src/crosserp/ads/`、`src/crosserp/api/routers/office.py`、`src/crosserp/api/routers/ads.py`、`tests/api/test_p5_office_ads.py`
 
 ## 接口清单（21 个）

@@ -1,7 +1,7 @@
 # 行政、CRM 与广告（P5-02-office-crm-ads 功能包）
 
 - **旧任务卡：** [backend-phases.md P5-02](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 进行中（详见 [PLAN.md](PLAN.md)）
+- **状态：** 已完成（`S10-2` CRM 24 接口 + `S10-3` 行政广告 21 接口共 45 接口已完成开发、独立验收并合流通过隔离 SQLite 包级关账；MySQL 8.4 按 D4 路径 B 挂账待专用服务器补验）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
@@ -45,7 +45,7 @@ P0 权限、P2 工作台/通知、P3 财务。
 
 ## 进度
 
-进行中（详见 [PLAN.md](PLAN.md)）。
+已完成（详见 [PLAN.md](PLAN.md)、[P5-02a-crm.md](P5-02a-crm.md) 与 [P5-02b-office-ads.md](P5-02b-office-ads.md)）。
 
 ## 待定 / 需拍板
 

@@ -1,7 +1,7 @@
 # 人事与薪资（P5-01-hr-payroll 功能包）
 
 - **旧任务卡：** [backend-phases.md P5-01](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 进行中（详见 [PLAN.md](PLAN.md)）
+- **状态：** 已完成（`S10-1` / 24 接口已完成开发、独立验收并合流通过隔离 SQLite 包级关账；MySQL 8.4 按 D4 路径 B 挂账待专用服务器补验）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
@@ -44,7 +44,7 @@ P0 权限/审计、P3 财务写出口。
 
 ## 进度
 
-进行中（详见 [PLAN.md](PLAN.md)）。
+已完成（详见 [PLAN.md](PLAN.md) 与 [P5-01a-hr-payroll.md](P5-01a-hr-payroll.md)）。
 
 ## 待定 / 需拍板
 

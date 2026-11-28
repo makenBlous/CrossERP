@@ -1,7 +1,7 @@
 # P5-02a — CRM 客户、线索、商机、联系人、跟进与售后工单（24 接口）
 
 - **所属功能包：** [P5-02-office-crm-ads](P5-02-office-crm-ads.md) | [Stage 10 总览](PLAN.md)
-- **状态：** 待开工（等待底座 `S10-0` 合入后派发）
+- **状态：** 已完成（`S10-2` 交付 24 接口，独立验收通过）
 - **写集：** `src/crosserp/crm/`、`src/crosserp/api/routers/crm.py`、`tests/api/test_p5_crm.py`
 
 ## 接口清单（24 个）

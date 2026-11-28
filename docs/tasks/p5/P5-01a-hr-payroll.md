@@ -1,7 +1,7 @@
 # P5-01a — 人事组织、考勤请假与算薪发薪（24 接口）
 
 - **所属功能包：** [P5-01-hr-payroll](P5-01-hr-payroll.md) | [Stage 10 总览](PLAN.md)
-- **状态：** 待开工（等待底座 `S10-0` 合入后派发）
+- **状态：** 已完成（`S10-1` 交付 24 接口并对齐 `_dispatcher` `ai_mode` 联动，独立验收通过）
 - **写集：** `src/crosserp/hr/`、`src/crosserp/api/routers/hr.py`、`tests/api/test_p5_hr_payroll.py`
 
 ## 接口清单（24 个）

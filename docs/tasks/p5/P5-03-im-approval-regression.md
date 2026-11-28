@@ -1,7 +1,7 @@
 # IM 审批与全量回归（P5-03-im-approval-regression 功能包）
 
 - **旧任务卡：** [backend-phases.md P5-03](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 进行中（详见 [PLAN.md](PLAN.md)）
+- **状态：** 已完成（`S10-4` IM 审批 8 接口 + `S10-5A/B/C` 535 矩阵/三路径/安全守卫均已完成开发、独立验收并合流通过隔离 SQLite 包级关账；累计 237 页面双跑将在 `Stage 11 (FE-P5-FINAL)` 收官；MySQL 8.4 按 D4 路径 B 挂账）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
@@ -46,7 +46,7 @@ P0–P5 其他包、平台内审批、渠道适配器。
 
 ## 进度
 
-进行中（详见 [PLAN.md](PLAN.md)）。
+已完成（详见 [PLAN.md](PLAN.md) 与 [P5-03a-im-approvals.md](P5-03a-im-approvals.md)；237 页面双跑将在 Stage 11 收官）。
 
 ## 待定 / 需拍板
 

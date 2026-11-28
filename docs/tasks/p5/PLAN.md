@@ -1,6 +1,6 @@
 # Stage 10（P5-BACKEND）全域实施路线规划（PLAN）
 
-- **状态：** 进行中（串行底座 `S10-0` 已启动，完成后派发 4 个正交并发窗口与包级关账）
+- **状态：** 已完成（全库 `201` 表、`0065_p5_hr_office_crm_ads_im` 单链头、新增 `77` 接口累计 **`535`** 个 `/api/v1` 接口已通过隔离 SQLite 全套门禁；MySQL 8.4 按 D4 路径 B 挂账待专用服务器补验）
 - **依据：** [MASTER_PLAN.md](../MASTER_PLAN.md)、[SUBAGENT_SPEC.md](../SUBAGENT_SPEC.md)、[08 后端模块与 API 设计 v4](../../design/08-后端模块与API设计.md)（§4.11、§5.14、§5.15、§5.17、§5.18、§5.19、§8.1）、[OpenAPI 草案](../../design/08/openapi-draft.yaml)、[实体目录](../../design/08/ontology-entities.yaml)。
 - **工程规则：** [rules.md](../rules.md)、[acceptance.md](../acceptance.md)、[任务总览](../README.md)。
 

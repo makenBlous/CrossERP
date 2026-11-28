@@ -1,7 +1,7 @@
 # P5-03a — 可插拔 IM 审批渠道、OAuth 绑定与防重放回调（8 接口）
 
 - **所属功能包：** [P5-03-im-approval-regression](P5-03-im-approval-regression.md) | [Stage 10 总览](PLAN.md)
-- **状态：** 待开工（等待底座 `S10-0` 合入后派发）
+- **状态：** 已完成（`S10-4` 交付 8 接口并对齐 `_dispatcher` `ai_mode` 联动，独立验收通过）
 - **写集：** `src/crosserp/channels/`、`src/crosserp/api/routers/im.py`、`tests/api/test_p5_im_approvals.py`
 
 ## 接口清单（8 个）
