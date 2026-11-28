@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
@@ -16,6 +16,8 @@ from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.catalog.bundles import bundle_in_store_scope, deactivate_bundle
 from crosserp.catalog.sku import ensure_store_allowed
 from crosserp.db.schema import (
+    AdCampaign,
+    AdSpendDaily,
     AgentRun,
     AgentSuggestion,
     Approval,
@@ -25,10 +27,15 @@ from crosserp.db.schema import (
     Category,
     CleansingIssue,
     CleansingIssueTransfer,
+    CrmContact,
+    CrmCustomer,
+    CrmLead,
+    CrmOpportunity,
     DedupCandidate,
     DemandFactor,
     ExportRebateCase,
     FreightCheck,
+    HrLeaveRequest,
     ImportBatch,
     IntegrationImportStaging,
     InventoryAlert,
@@ -44,6 +51,11 @@ from crosserp.db.schema import (
     Match,
     Notification,
     NotifyChannel,
+    OfficeAnnouncement,
+    OfficeAsset,
+    OfficeContract,
+    OfficeSupply,
+    OfficeSupplyRequest,
     OrderException,
     OrderLine,
     PurchaseContract,
@@ -83,6 +95,7 @@ from crosserp.db.schema import (
     Warehouse,
 )
 from crosserp.exp.scope import ensure_exp_record_writable, resolve_exp_scope
+from crosserp.hr.scope import ensure_hr_record_writable, resolve_hr_scope
 from crosserp.iam.scope import AllStores, AllWarehouses, store_contains, warehouse_contains
 from crosserp.inv.warehouse import (
     TRANSIT_WAREHOUSE_ID,
@@ -151,7 +164,17 @@ class CatalogUndoRestore:
                     "validation_summary_json",
                 }
             )
-        if entity_type == "TravelRequest":
+        if entity_type in {
+            "TravelRequest",
+            "LeaveRequest",
+            "Customer",
+            "Lead",
+            "Opportunity",
+            "OfficeContract",
+            "Asset",
+            "Announcement",
+            "SupplyRequest",
+        }:
             return frozenset({"_reverse"})
         if entity_type == "TwinDrift":
             return frozenset(
@@ -2141,6 +2164,536 @@ def _reverse_integration_staging_cancel(
     )
 
 
+def _leave_request_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _customer_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _lead_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _opportunity_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _office_contract_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _office_asset_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _announcement_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _supply_request_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _reverse_leave_request_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 LeaveRequest.create 新建的请假单并同步撤回未决审批单."""
+    row = _load(session, HrLeaveRequest, entity_id)
+    scope = resolve_hr_scope(
+        permission_service, principal, "LeaveRequest", permission="leave_application:create"
+    )
+    ensure_hr_record_writable(
+        scope, employee_user_id=row.employee_user_id, department_code=row.department_code
+    )
+    if row.status not in {"draft", "pending"}:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅草稿或待审状态的请假单可撤销",
+            status_code=409,
+        )
+    approvals = list(
+        session.scalars(
+            select(Approval).where(
+                Approval.target_type == "LeaveRequest",
+                Approval.target_id == str(row.id),
+            )
+        )
+    )
+    for approval in approvals:
+        if approval.state in {"approved", "rejected"}:
+            raise APIError(
+                ErrorCode.ILLEGAL_TRANSITION,
+                "已审批完成的请假单不可撤销",
+                status_code=409,
+            )
+    for approval in approvals:
+        if approval.state in {"draft", "pending", "awaiting_initiator"}:
+            approval.state = "withdrawn"
+            approval.version = int(approval.version) + 1
+    before = {"id": str(row.id), "status": row.status, "version": row.version}
+    row.status = "cancelled"
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(action_audit(before=before, after={"id": str(row.id), "status": row.status}))
+
+
+def _reverse_customer_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 Customer.create 新建的客户(停用不物理删除)."""
+    row = _load(session, CrmCustomer, entity_id)
+    if row.status == "inactive":
+        raise APIError(ErrorCode.ILLEGAL_TRANSITION, "客户已停用, 无需重复撤销", status_code=409)
+    before = {"id": str(row.id), "status": row.status, "version": row.version}
+    row.status = "inactive"
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(action_audit(before=before, after={"id": str(row.id), "status": row.status}))
+
+
+def _reverse_customer_revert_deactivate(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 Customer.deactivate 恢复客户状态."""
+    row = _load(session, CrmCustomer, entity_id)
+    if row.status != "inactive":
+        raise APIError(ErrorCode.ILLEGAL_TRANSITION, "仅停用状态客户可恢复", status_code=409)
+    before = {"id": str(row.id), "status": row.status, "version": row.version}
+    target_status = "active"
+    if "previousStatus" in payload and payload["previousStatus"] is not None:
+        candidate = str(payload["previousStatus"]).strip()
+        if candidate != "":
+            target_status = candidate
+    row.status = target_status
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(action_audit(before=before, after={"id": str(row.id), "status": row.status}))
+
+
+def _reverse_lead_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 Lead.create 新建的初始线索."""
+    row = _load(session, CrmLead, entity_id)
+    if row.stage != "new" or row.opportunity_id is not None:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅未推进的初始线索可撤销删除",
+            status_code=409,
+        )
+    before = {
+        "id": str(row.id),
+        "name": row.name,
+        "stage": row.stage,
+        "version": row.version,
+    }
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
+def _reverse_lead_revert_convert(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 Lead.convert, 回退商机/新联系人并恢复线索阶段."""
+    row = _load(session, CrmLead, entity_id)
+    if row.stage != "converted":
+        raise APIError(ErrorCode.ILLEGAL_TRANSITION, "仅已转化线索可撤销转化", status_code=409)
+    opp_id: UUID | None = row.opportunity_id
+    if "opportunityId" in payload and payload["opportunityId"] is not None:
+        opp_id = UUID(str(payload["opportunityId"]))
+    if opp_id is not None:
+        opp = session.get(CrmOpportunity, opp_id)
+        if opp is not None:
+            if opp.stage != "open" or opp.sales_order_id is not None:
+                raise APIError(
+                    ErrorCode.ILLEGAL_TRANSITION,
+                    "转化生成的商机已推进或生成订单, 不可撤销转化",
+                    status_code=409,
+                )
+            session.delete(opp)
+    if "createdContactId" in payload and payload["createdContactId"] is not None:
+        contact = session.get(CrmContact, UUID(str(payload["createdContactId"])))
+        if contact is not None:
+            session.delete(contact)
+    if "createdCustomerId" in payload and payload["createdCustomerId"] is not None:
+        cust = session.get(CrmCustomer, UUID(str(payload["createdCustomerId"])))
+        if cust is not None:
+            has_other_opp = session.scalar(
+                select(CrmOpportunity.id).where(CrmOpportunity.customer_id == cust.id).limit(1)
+            )
+            if has_other_opp is None:
+                cust.status = "inactive"
+                _touch(cust, bump_version=True)
+    before = {
+        "id": str(row.id),
+        "stage": row.stage,
+        "customerId": str(row.customer_id) if row.customer_id is not None else None,
+        "contactId": str(row.contact_id) if row.contact_id is not None else None,
+        "opportunityId": str(row.opportunity_id) if row.opportunity_id is not None else None,
+    }
+    prev_stage = "qualified"
+    if "previousStage" in payload and payload["previousStage"] is not None:
+        candidate = str(payload["previousStage"]).strip()
+        if candidate != "":
+            prev_stage = candidate
+    row.stage = prev_stage
+    row.customer_id = None
+    row.contact_id = None
+    row.opportunity_id = None
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(action_audit(before=before, after={"id": str(row.id), "stage": row.stage}))
+
+
+def _reverse_opportunity_revert_win(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 Opportunity.win, 并同步作废仍为草稿状态的关联 SalesOrder."""
+    row = _load(session, CrmOpportunity, entity_id)
+    if row.stage != "won":
+        raise APIError(ErrorCode.ILLEGAL_TRANSITION, "仅已赢单商机可撤销赢单", status_code=409)
+    if row.store_id is not None:
+        s_scope = permission_service.store_scope(principal, "Opportunity")
+        if not isinstance(s_scope, AllStores) and not store_contains(s_scope, row.store_id):
+            raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出店铺数据范围", status_code=403)
+    order_id: UUID | None = row.sales_order_id
+    if order_id is None and "salesOrderId" in payload and payload["salesOrderId"] is not None:
+        order_id = UUID(str(payload["salesOrderId"]))
+    if order_id is not None:
+        order = session.get(SalesOrder, order_id)
+        if order is not None:
+            if order.status == "draft":
+                order.status = "cancelled"
+                _touch(order, bump_version=True)
+            elif order.status != "cancelled":
+                raise APIError(
+                    ErrorCode.ILLEGAL_TRANSITION,
+                    "关联销售订单已脱离草稿状态, 不可撤销赢单",
+                    status_code=409,
+                )
+    before = {
+        "id": str(row.id),
+        "stage": row.stage,
+        "salesOrderId": str(row.sales_order_id) if row.sales_order_id is not None else None,
+    }
+    prev_stage = "open"
+    if "previousStage" in payload and payload["previousStage"] is not None:
+        candidate = str(payload["previousStage"]).strip()
+        if candidate != "":
+            prev_stage = candidate
+    row.stage = prev_stage
+    row.sales_order_id = None
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(
+        action_audit(
+            before=before,
+            after={"id": str(row.id), "stage": row.stage, "salesOrderId": None},
+        )
+    )
+
+
+def _reverse_opportunity_revert_lose(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 Opportunity.lose, 恢复商机为开放阶段并清空输单原因."""
+    row = _load(session, CrmOpportunity, entity_id)
+    if row.stage != "lost":
+        raise APIError(ErrorCode.ILLEGAL_TRANSITION, "仅已输单商机可撤销输单", status_code=409)
+    before = {"id": str(row.id), "stage": row.stage, "loseReason": row.lose_reason}
+    prev_stage = "open"
+    if "previousStage" in payload and payload["previousStage"] is not None:
+        candidate = str(payload["previousStage"]).strip()
+        if candidate != "":
+            prev_stage = candidate
+    row.stage = prev_stage
+    row.lose_reason = None
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(action_audit(before=before, after={"id": str(row.id), "stage": row.stage}))
+
+
+def _reverse_office_contract_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 OfficeContract.create 新建的草稿行政合同."""
+    row = _load(session, OfficeContract, entity_id)
+    if row.status != "draft":
+        raise APIError(ErrorCode.ILLEGAL_TRANSITION, "仅草稿合同可撤销删除", status_code=409)
+    before = {"id": str(row.id), "title": row.title, "status": row.status, "version": row.version}
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
+def _reverse_office_contract_revert_update(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 OfficeContract.update 对合同字段的修改."""
+    row = _load(session, OfficeContract, entity_id)
+    snapshot = (
+        payload["before"] if "before" in payload and type(payload["before"]) is dict else payload
+    )
+    before = {
+        "id": str(row.id),
+        "title": row.title,
+        "counterparty": row.counterparty,
+        "expiresAt": row.expires_at.isoformat(),
+        "status": row.status,
+        "note": row.note,
+    }
+    if "title" in snapshot and snapshot["title"] is not None:
+        row.title = str(snapshot["title"])
+    if "counterparty" in snapshot and snapshot["counterparty"] is not None:
+        row.counterparty = str(snapshot["counterparty"])
+    if "effectiveFrom" in snapshot:
+        raw_eff = snapshot["effectiveFrom"]
+        row.effective_from = date.fromisoformat(str(raw_eff)) if raw_eff is not None else None
+    if "expiresAt" in snapshot and snapshot["expiresAt"] is not None:
+        row.expires_at = date.fromisoformat(str(snapshot["expiresAt"]))
+    if "contractAmountMinor" in snapshot and snapshot["contractAmountMinor"] is not None:
+        row.contract_amount = Decimal(int(snapshot["contractAmountMinor"])) / Decimal("10000")
+    if "status" in snapshot and snapshot["status"] is not None:
+        row.status = str(snapshot["status"])
+    if "note" in snapshot and snapshot["note"] is not None:
+        row.note = str(snapshot["note"])
+    _touch(row, bump_version=True)
+    session.flush()
+    after = {
+        "id": str(row.id),
+        "title": row.title,
+        "counterparty": row.counterparty,
+        "expiresAt": row.expires_at.isoformat(),
+        "status": row.status,
+        "note": row.note,
+    }
+    return dict(action_audit(before=before, after=after))
+
+
+def _reverse_asset_revert_checkout(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 Asset.checkout, 恢复资产为可领用状态并清空领用人."""
+    row = _load(session, OfficeAsset, entity_id)
+    if row.status != "assigned":
+        raise APIError(ErrorCode.ILLEGAL_TRANSITION, "仅已领用资产可撤销领用", status_code=409)
+    before = {
+        "id": str(row.id),
+        "status": row.status,
+        "holderEmployeeId": (
+            str(row.holder_employee_id) if row.holder_employee_id is not None else None
+        ),
+    }
+    prev_status = "idle"
+    if "previousStatus" in payload and payload["previousStatus"] is not None:
+        candidate = str(payload["previousStatus"]).strip()
+        if candidate != "":
+            prev_status = candidate
+    row.status = prev_status
+    row.holder_employee_id = None
+    row.checked_out_at = None
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(
+        action_audit(
+            before=before,
+            after={"id": str(row.id), "status": row.status, "holderEmployeeId": None},
+        )
+    )
+
+
+def _reverse_asset_revert_return(
+    session: Session,
+    entity_id: str,
+    payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 Asset.return, 恢复资产领用人与已领用状态."""
+    row = _load(session, OfficeAsset, entity_id)
+    if row.status != "idle":
+        raise APIError(ErrorCode.ILLEGAL_TRANSITION, "仅空闲状态资产可撤销归还", status_code=409)
+    holder_raw: Any = None
+    if "previousHolderEmployeeId" in payload and payload["previousHolderEmployeeId"] is not None:
+        holder_raw = payload["previousHolderEmployeeId"]
+    elif "holderEmployeeId" in payload and payload["holderEmployeeId"] is not None:
+        holder_raw = payload["holderEmployeeId"]
+    if holder_raw is None:
+        raise APIError(ErrorCode.VALIDATION_FAILED, "撤销资产归还缺少原领用人")
+    before = {
+        "id": str(row.id),
+        "status": row.status,
+        "holderEmployeeId": (
+            str(row.holder_employee_id) if row.holder_employee_id is not None else None
+        ),
+    }
+    row.status = "assigned"
+    row.holder_employee_id = UUID(str(holder_raw))
+    if "previousCheckedOutAt" in payload and payload["previousCheckedOutAt"] is not None:
+        row.checked_out_at = datetime.fromisoformat(str(payload["previousCheckedOutAt"]))
+    _touch(row, bump_version=True)
+    session.flush()
+    return dict(
+        action_audit(
+            before=before,
+            after={
+                "id": str(row.id),
+                "status": row.status,
+                "holderEmployeeId": str(row.holder_employee_id),
+            },
+        )
+    )
+
+
+def _reverse_announcement_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 Announcement.create 新建的公告草稿."""
+    row = _load(session, OfficeAnnouncement, entity_id)
+    if row.status != "draft":
+        raise APIError(ErrorCode.ILLEGAL_TRANSITION, "仅草稿公告可撤销删除", status_code=409)
+    before = {"id": str(row.id), "title": row.title, "status": row.status, "version": row.version}
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
+def _reverse_supply_request_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 SupplyRequest.create 领用申请并回加 OfficeSupply.on_hand_qty."""
+    row = _load(session, OfficeSupplyRequest, entity_id)
+    if row.status not in {"draft", "pending"}:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅草稿或待处理领用申请可撤销",
+            status_code=409,
+        )
+    supply = session.get(OfficeSupply, row.supply_id)
+    if supply is not None:
+        supply.on_hand_qty = int(supply.on_hand_qty) + int(row.requested_qty)
+        _touch(supply, bump_version=True)
+    before = {
+        "id": str(row.id),
+        "supplyId": str(row.supply_id),
+        "requestedQty": int(row.requested_qty),
+        "status": row.status,
+        "version": row.version,
+    }
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
+def _reverse_ingest_cancel_ad_import(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销广告花费导入批次: 清理对应 ad_spend_daily 记录并标记批次为 superseded."""
+    row = _load(session, ImportBatch, entity_id)
+    if row.status == "superseded":
+        raise APIError(ErrorCode.UNDO_ALREADY_APPLIED, "广告导入批次已撤销", status_code=409)
+    spend_rows = list(
+        session.scalars(select(AdSpendDaily).where(AdSpendDaily.import_batch_id == row.id))
+    )
+    s_scope = permission_service.store_scope(principal, "IngestBatch")
+    if not isinstance(s_scope, AllStores):
+        for spend_row in spend_rows:
+            if not store_contains(s_scope, spend_row.store_id):
+                raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出店铺数据范围", status_code=403)
+    campaign_deltas: dict[UUID, tuple[Decimal, Decimal, int, int]] = {}
+    for spend_row in spend_rows:
+        if spend_row.campaign_id in campaign_deltas:
+            cur_spend, cur_rev, cur_imp, cur_clk = campaign_deltas[spend_row.campaign_id]
+        else:
+            cur_spend, cur_rev, cur_imp, cur_clk = Decimal("0"), Decimal("0"), 0, 0
+        campaign_deltas[spend_row.campaign_id] = (
+            cur_spend + spend_row.spend_amount,
+            cur_rev + spend_row.sales_revenue_amount,
+            cur_imp + int(spend_row.impressions),
+            cur_clk + int(spend_row.clicks),
+        )
+    for camp_id, (d_spend, d_rev, d_imp, d_clk) in campaign_deltas.items():
+        camp = session.get(AdCampaign, camp_id)
+        if camp is not None:
+            camp.spend_amount = max(Decimal("0"), camp.spend_amount - d_spend)
+            camp.sales_revenue_amount = max(Decimal("0"), camp.sales_revenue_amount - d_rev)
+            camp.impressions = max(0, int(camp.impressions) - d_imp)
+            camp.clicks = max(0, int(camp.clicks) - d_clk)
+            _touch(camp, bump_version=True)
+    if spend_rows:
+        session.execute(delete(AdSpendDaily).where(AdSpendDaily.import_batch_id == row.id))
+    before = {
+        "id": str(row.id),
+        "status": row.status,
+        "deletedSpendRows": len(spend_rows),
+    }
+    row.status = "superseded"
+    row.version = int(row.version) + 1
+    row.updated_at = datetime.now(UTC)
+    session.flush()
+    return dict(
+        action_audit(
+            before=before,
+            after={"id": str(row.id), "status": row.status, "deletedSpendRows": len(spend_rows)},
+        )
+    )
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
@@ -2169,6 +2722,14 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "KbSpace": _kb_space_restore,
     "KnowledgePage": _kb_page_restore,
     "KnowledgeQa": _kb_qa_restore,
+    "LeaveRequest": _leave_request_restore,
+    "Customer": _customer_restore,
+    "Lead": _lead_restore,
+    "Opportunity": _opportunity_restore,
+    "OfficeContract": _office_contract_restore,
+    "Asset": _office_asset_restore,
+    "Announcement": _announcement_restore,
+    "SupplyRequest": _supply_request_restore,
 }
 _MODEL = {
     "Brand": Brand,
@@ -2259,6 +2820,20 @@ _REVERSE = {
     "KnowledgeQa.cancel_draft": _reverse_kb_qa_cancel_draft,
     "IngestBatch.cancel_staging": _reverse_integration_staging_cancel,
     "IngestBatch.revert_confirm": _reverse_integration_staging_cancel,
+    "LeaveRequest.cancel_draft": _reverse_leave_request_cancel_draft,
+    "Customer.cancel_draft": _reverse_customer_cancel_draft,
+    "Customer.revert_deactivate": _reverse_customer_revert_deactivate,
+    "Lead.cancel_draft": _reverse_lead_cancel_draft,
+    "Lead.revert_convert": _reverse_lead_revert_convert,
+    "Opportunity.revert_win": _reverse_opportunity_revert_win,
+    "Opportunity.revert_lose": _reverse_opportunity_revert_lose,
+    "OfficeContract.cancel_draft": _reverse_office_contract_cancel_draft,
+    "OfficeContract.revert_update": _reverse_office_contract_revert_update,
+    "Asset.revert_checkout": _reverse_asset_revert_checkout,
+    "Asset.revert_return": _reverse_asset_revert_return,
+    "Announcement.cancel_draft": _reverse_announcement_cancel_draft,
+    "SupplyRequest.cancel_draft": _reverse_supply_request_cancel_draft,
+    "IngestBatch.cancel_ad_import": _reverse_ingest_cancel_ad_import,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)

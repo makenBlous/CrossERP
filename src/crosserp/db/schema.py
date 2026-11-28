@@ -4087,4 +4087,794 @@ class IntegrationLog(Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
 
 
+class HrDepartment(Base):
+    """人事部门与组织架构树。"""
+
+    __tablename__ = "hr_department"
+    __table_args__ = (
+        Index("ix_hr_department_parent_id", "parent_id"),
+        Index("ix_hr_department_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    head_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class HrEmployee(Base):
+    """员工档案与敏感薪资证件信息(受字段权限与部门范围保护)."""
+
+    __tablename__ = "hr_employee"
+    __table_args__ = (
+        Index("ix_hr_employee_user_id", "user_id"),
+        Index("ix_hr_employee_department_id", "department_id"),
+        Index("ix_hr_employee_department_code", "department_code"),
+        Index("ix_hr_employee_status", "employment_status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    employee_no: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("hr_department.id"), nullable=True
+    )
+    department_code: Mapped[str] = mapped_column(String(64), nullable=False, default="dept_default")
+    position: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    manager_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    employment_status: Mapped[str] = mapped_column(String(24), nullable=False, default="onboarding")
+    hire_date: Mapped[date | None] = mapped_column(Date(), nullable=True)
+    offboard_date: Mapped[date | None] = mapped_column(Date(), nullable=True)
+    base_salary_amount: Mapped[Decimal] = mapped_column(
+        Money4(), nullable=False, default=Decimal("0")
+    )
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    id_number: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    bank_account: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    leave_balance_days: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    contract_meta_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class HrAttendanceRecord(Base):
+    """员工每日考勤记录。"""
+
+    __tablename__ = "hr_attendance_record"
+    __table_args__ = (
+        UniqueConstraint("employee_id", "work_date", name="uq_hr_attendance_emp_date"),
+        Index("ix_hr_attendance_user_id", "user_id"),
+        Index("ix_hr_attendance_dept_date", "department_code", "work_date"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("hr_employee.id"), nullable=False
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    department_code: Mapped[str] = mapped_column(String(64), nullable=False, default="dept_default")
+    work_date: Mapped[date] = mapped_column(Date(), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="present")
+    check_in_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    check_out_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    late_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    overtime_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    import_batch_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    source_file: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    row_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class HrLeaveRequest(Base):
+    """员工请假申请单。"""
+
+    __tablename__ = "hr_leave_request"
+    __table_args__ = (
+        Index("ix_hr_leave_request_employee_id", "employee_id"),
+        Index("ix_hr_leave_request_user_id", "employee_user_id"),
+        Index("ix_hr_leave_request_dept", "department_code"),
+        Index("ix_hr_leave_request_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("hr_employee.id"), nullable=False
+    )
+    employee_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    department_code: Mapped[str] = mapped_column(String(64), nullable=False, default="dept_default")
+    leave_type: Mapped[str] = mapped_column(String(32), nullable=False, default="annual")
+    start_date: Mapped[date] = mapped_column(Date(), nullable=False)
+    end_date: Mapped[date] = mapped_column(Date(), nullable=False)
+    leave_days: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    reason: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
+    approval_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class HrPayrollRule(Base):
+    """社保公积金与个税规则版本(未核实版本禁止用于正式算薪)."""
+
+    __tablename__ = "hr_payroll_rule"
+    __table_args__ = (Index("ix_hr_payroll_rule_city_status", "city", "status"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    city: Mapped[str] = mapped_column(String(64), nullable=False, default="SH")
+    rule_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    effective_from: Mapped[date] = mapped_column(Date(), nullable=False)
+    pension_rate: Mapped[Decimal] = mapped_column(FxRateColumn(), nullable=False)
+    medical_rate: Mapped[Decimal] = mapped_column(FxRateColumn(), nullable=False)
+    unemployment_rate: Mapped[Decimal] = mapped_column(FxRateColumn(), nullable=False)
+    housing_fund_rate: Mapped[Decimal] = mapped_column(FxRateColumn(), nullable=False)
+    base_min_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    base_max_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    tax_threshold_amount: Mapped[Decimal] = mapped_column(
+        Money4(), nullable=False, default=Decimal("5000")
+    )
+    verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    verified_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    verified_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class HrTaxDeduction(Base):
+    """员工个税专项附加扣除登记。"""
+
+    __tablename__ = "hr_tax_deduction"
+    __table_args__ = (
+        Index("ix_hr_tax_deduction_employee_id", "employee_id"),
+        Index("ix_hr_tax_deduction_user_id", "employee_user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("hr_employee.id"), nullable=False
+    )
+    employee_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    department_code: Mapped[str] = mapped_column(String(64), nullable=False, default="dept_default")
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    monthly_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    effective_from: Mapped[date] = mapped_column(Date(), nullable=False)
+    effective_to: Mapped[date | None] = mapped_column(Date(), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class HrPayrollRun(Base):
+    """薪资计算批次(确定性计算、复核、提交审批与发薪凭证联动)."""
+
+    __tablename__ = "hr_payroll_run"
+    __table_args__ = (
+        Index("ix_hr_payroll_run_period", "period"),
+        Index("ix_hr_payroll_run_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    period: Mapped[str] = mapped_column(String(7), nullable=False)
+    rule_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("hr_payroll_rule.id"), nullable=False
+    )
+    rule_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="calculated")
+    employee_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    gross_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False, default=Decimal("0"))
+    net_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False, default=Decimal("0"))
+    tax_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False, default=Decimal("0"))
+    review_reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    submitted_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    approval_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    voucher_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("voucher.id"), nullable=True
+    )
+    published_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    adjustments_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class HrPayslip(Base):
+    """员工月度工资条明细。"""
+
+    __tablename__ = "hr_payslip"
+    __table_args__ = (
+        UniqueConstraint("payroll_run_id", "employee_id", name="uq_hr_payslip_run_emp"),
+        Index("ix_hr_payslip_user_id", "employee_user_id"),
+        Index("ix_hr_payslip_period", "period"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    payroll_run_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("hr_payroll_run.id"), nullable=False
+    )
+    employee_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("hr_employee.id"), nullable=False
+    )
+    employee_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    department_code: Mapped[str] = mapped_column(String(64), nullable=False, default="dept_default")
+    period: Mapped[str] = mapped_column(String(7), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    gross_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    social_personal_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    housing_fund_personal_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    taxable_cumulative_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    tax_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    net_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    rule_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="calculated")
+    adjustment_reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class CrmCustomer(Base):
+    """CRM 客户主档案。"""
+
+    __tablename__ = "crm_customer"
+    __table_args__ = (
+        Index("ix_crm_customer_status", "status"),
+        Index("ix_crm_customer_owner", "owner_user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, default="enterprise")
+    country: Mapped[str] = mapped_column(String(32), nullable=False, default="US")
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="USD")
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    website: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    phone: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    note: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    tags_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class CrmContact(Base):
+    """CRM 客户联系人(联系方式受字段权限脱敏)."""
+
+    __tablename__ = "crm_contact"
+    __table_args__ = (Index("ix_crm_contact_customer_id", "customer_id"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    customer_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("crm_customer.id"), nullable=False
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    phone: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    is_primary: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class CrmLead(Base):
+    """CRM 销售线索与转化记录。"""
+
+    __tablename__ = "crm_lead"
+    __table_args__ = (
+        Index("ix_crm_lead_stage", "stage"),
+        Index("ix_crm_lead_owner", "owner_user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    company: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    email: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    phone: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    source: Mapped[str] = mapped_column(String(64), nullable=False, default="website")
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    stage: Mapped[str] = mapped_column(String(24), nullable=False, default="new")
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("crm_customer.id"), nullable=True
+    )
+    contact_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("crm_contact.id"), nullable=True
+    )
+    opportunity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class CrmOpportunity(Base):
+    """CRM 商机与赢单销售订单草稿联动。"""
+
+    __tablename__ = "crm_opportunity"
+    __table_args__ = (
+        Index("ix_crm_opportunity_customer_id", "customer_id"),
+        Index("ix_crm_opportunity_store_id", "store_id"),
+        Index("ix_crm_opportunity_stage", "stage"),
+        Index("ix_crm_opportunity_sales_order_id", "sales_order_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    customer_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("crm_customer.id"), nullable=False
+    )
+    lead_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    store_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("store.id"), nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    expected_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False, default=Decimal("0"))
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="USD")
+    internal_sku: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    stage: Mapped[str] = mapped_column(String(24), nullable=False, default="open")
+    lose_reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    sales_order_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sales_order.id"), nullable=True
+    )
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class CrmActivity(Base):
+    """CRM 客户跟进提醒与日程记录。"""
+
+    __tablename__ = "crm_activity"
+    __table_args__ = (
+        Index("ix_crm_activity_customer_id", "customer_id"),
+        Index("ix_crm_activity_scheduled_at", "scheduled_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("crm_customer.id"), nullable=True
+    )
+    lead_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    opportunity_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, default="call")
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    scheduled_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="planned")
+    note: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class CrmTicket(Base):
+    """CRM 售后工单与对外回复记录。"""
+
+    __tablename__ = "crm_ticket"
+    __table_args__ = (
+        Index("ix_crm_ticket_customer_id", "customer_id"),
+        Index("ix_crm_ticket_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("crm_customer.id"), nullable=True
+    )
+    sales_order_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("sales_order.id"), nullable=True
+    )
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    category: Mapped[str] = mapped_column(String(64), nullable=False, default="after_sales")
+    priority: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="open")
+    replies_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    assignee_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class CrmCustomerReview(Base):
+    """CRM 平台商品客户评价。"""
+
+    __tablename__ = "crm_customer_review"
+    __table_args__ = (
+        Index("ix_crm_customer_review_store_id", "store_id"),
+        Index("ix_crm_customer_review_listing_id", "listing_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    store_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("store.id"), nullable=True
+    )
+    listing_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("listing.id"), nullable=True
+    )
+    internal_sku: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="amazon")
+    author: Mapped[str] = mapped_column(String(128), nullable=False)
+    rating: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    title: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    content: Mapped[str] = mapped_column(String(1000), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="published")
+    reviewed_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class OfficeContract(Base):
+    """行政合同管理表。"""
+
+    __tablename__ = "office_contract"
+    __table_args__ = (
+        Index("ix_office_contract_status", "status"),
+        Index("ix_office_contract_expires_at", "expires_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    contract_no: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    counterparty: Mapped[str] = mapped_column(String(128), nullable=False)
+    effective_from: Mapped[date | None] = mapped_column(Date(), nullable=True)
+    expires_at: Mapped[date] = mapped_column(Date(), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    contract_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False, default=Decimal("0"))
+    owner_employee_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
+    note: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class OfficeAsset(Base):
+    """行政固定资产与领用/折旧/处置状态表。"""
+
+    __tablename__ = "office_asset"
+    __table_args__ = (
+        Index("ix_office_asset_status", "status"),
+        Index("ix_office_asset_holder", "holder_employee_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    asset_code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    category: Mapped[str] = mapped_column(String(64), nullable=False, default="equipment")
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    purchase_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    salvage_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False, default=Decimal("0"))
+    accumulated_depreciation_amount: Mapped[Decimal] = mapped_column(
+        Money4(), nullable=False, default=Decimal("0")
+    )
+    monthly_depreciation_amount: Mapped[Decimal] = mapped_column(
+        Money4(), nullable=False, default=Decimal("0")
+    )
+    useful_life_months: Mapped[int] = mapped_column(Integer, nullable=False, default=36)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="idle")
+    holder_employee_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("hr_employee.id"), nullable=True
+    )
+    checked_out_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    dispose_voucher_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("voucher.id"), nullable=True
+    )
+    approval_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class OfficeDepreciationRun(Base):
+    """固定资产月度折旧运行与凭证草稿记录。"""
+
+    __tablename__ = "office_depreciation_run"
+    __table_args__ = (Index("ix_office_depreciation_run_period", "period"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    period: Mapped[str] = mapped_column(String(7), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    asset_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    depreciation_amount: Mapped[Decimal] = mapped_column(
+        Money4(), nullable=False, default=Decimal("0")
+    )
+    voucher_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("voucher.id"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="drafted")
+    details_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class OfficeAnnouncement(Base):
+    """行政公告草稿与发布表。"""
+
+    __tablename__ = "office_announcement"
+    __table_args__ = (Index("ix_office_announcement_status", "status"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    content: Mapped[str] = mapped_column(_LONG_TEXT, nullable=False, default="")
+    audience: Mapped[str] = mapped_column(String(64), nullable=False, default="all")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
+    published_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class OfficeSupply(Base):
+    """办公用品库存主表。"""
+
+    __tablename__ = "office_supply"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    unit: Mapped[str] = mapped_column(String(24), nullable=False, default="pcs")
+    on_hand_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    safety_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class OfficeSupplyRequest(Base):
+    """办公用品领用申请单。"""
+
+    __tablename__ = "office_supply_request"
+    __table_args__ = (
+        Index("ix_office_supply_request_supply_id", "supply_id"),
+        Index("ix_office_supply_request_requester", "requester_user_id"),
+        Index("ix_office_supply_request_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    supply_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("office_supply.id"), nullable=False
+    )
+    requester_user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), nullable=False
+    )
+    requested_qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class AdCampaign(Base):
+    """广告活动主表(按店铺隔离)."""
+
+    __tablename__ = "ad_campaign"
+    __table_args__ = (
+        UniqueConstraint("store_id", "campaign_code", name="uq_ad_campaign_store_code"),
+        Index("ix_ad_campaign_store_id", "store_id"),
+        Index("ix_ad_campaign_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    store_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("store.id"), nullable=False)
+    campaign_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    platform: Mapped[str] = mapped_column(String(32), nullable=False, default="amazon")
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="USD")
+    spend_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False, default=Decimal("0"))
+    sales_revenue_amount: Mapped[Decimal] = mapped_column(
+        Money4(), nullable=False, default=Decimal("0")
+    )
+    impressions: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    clicks: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class AdSpendDaily(Base):
+    """广告每日花费与效果导入明细。"""
+
+    __tablename__ = "ad_spend_daily"
+    __table_args__ = (
+        Index("ix_ad_spend_daily_campaign_date", "campaign_id", "spend_date"),
+        Index("ix_ad_spend_daily_store_id", "store_id"),
+        Index("ix_ad_spend_daily_batch_id", "import_batch_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    campaign_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("ad_campaign.id"), nullable=False
+    )
+    store_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("store.id"), nullable=False)
+    import_batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("import_batch.id"), nullable=True
+    )
+    spend_date: Mapped[date] = mapped_column(Date(), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="USD")
+    spend_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    sales_revenue_amount: Mapped[Decimal] = mapped_column(
+        Money4(), nullable=False, default=Decimal("0")
+    )
+    impressions: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    clicks: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    source_file: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    row_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class AdAllocation(Base):
+    """广告费按 SKU 分摊比例与金额。"""
+
+    __tablename__ = "ad_allocation"
+    __table_args__ = (
+        UniqueConstraint(
+            "campaign_id", "period", "internal_sku", name="uq_ad_allocation_camp_period_sku"
+        ),
+        Index("ix_ad_allocation_store_id", "store_id"),
+        Index("ix_ad_allocation_period", "period"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    campaign_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("ad_campaign.id"), nullable=False
+    )
+    store_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("store.id"), nullable=False)
+    period: Mapped[str] = mapped_column(String(7), nullable=False)
+    internal_sku: Mapped[str] = mapped_column(String(64), nullable=False)
+    ratio: Mapped[Decimal] = mapped_column(FxRateColumn(), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="USD")
+    allocated_spend_amount: Mapped[Decimal] = mapped_column(
+        Money4(), nullable=False, default=Decimal("0")
+    )
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="manual")
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class ImBinding(Base):
+    """用户与外部 IM 渠道身份绑定表。"""
+
+    __tablename__ = "im_binding"
+    __table_args__ = (
+        UniqueConstraint("user_id", "channel", name="uq_im_binding_user_channel"),
+        Index("ix_im_binding_channel_ext", "channel", "external_user_id"),
+        Index("ix_im_binding_state", "oauth_state"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("app_user.id"), nullable=False)
+    channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    external_user_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    oauth_state: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
+    bound_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    unbound_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class ImApprovalSetting(Base):
+    """IM 审批设置与加密回调密钥表, 严禁授予 crosserp_agent 读取权限."""
+
+    __tablename__ = "im_approval_setting"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    setting_key: Mapped[str] = mapped_column(
+        String(32), unique=True, nullable=False, default="default"
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    allowed_types_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    channels_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    card_ttl_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=1440)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False, default="CNY")
+    web_only_threshold_amount: Mapped[Decimal] = mapped_column(
+        Money4(), nullable=False, default=Decimal("50000")
+    )
+    callback_secrets_ciphertext: Mapped[str | None] = mapped_column(_LONG_TEXT, nullable=True)
+    masked_callback_secrets_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    key_version: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class ImCallbackReplay(Base):
+    """IM 审批卡片回调防重放登记表。"""
+
+    __tablename__ = "im_callback_replay"
+    __table_args__ = (
+        UniqueConstraint("channel", "nonce", name="uq_im_callback_channel_nonce"),
+        Index("ix_im_callback_replay_approval_id", "approval_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    nonce: Mapped[str] = mapped_column(String(128), nullable=False)
+    approval_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    external_user_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    decision: Mapped[str] = mapped_column(String(24), nullable=False)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
 V01_TABLES: frozenset[str] = frozenset(Base.metadata.tables)

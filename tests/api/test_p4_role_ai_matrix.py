@@ -3010,7 +3010,7 @@ def _send(client: TestClient, method: str, req: PreparedRequest) -> Any:
 def test_p4_operations_inventory_complete(api_database: str) -> None:
     """精确断言 /api/v1/ 共 458 个接口且 P4 全 104 个接口被完整覆盖且元数据精确匹配。"""
     total_v1, p4_routes = _discover_openapi_v1_and_p4(api_database)
-    assert total_v1 == 458
+    assert total_v1 == 535
     assert len(p4_routes) == 104
     assert len(_DRIVER_DEFS) == 104
     assert set(OPERATION_DRIVERS).isdisjoint(NON_APPLICABLE_OPERATIONS)

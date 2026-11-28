@@ -188,6 +188,33 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.integration_import_staging TO '
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.integration_sync_job TO 'crosserp_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.ledger_target_config TO 'crosserp_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.integration_log TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.hr_department TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.hr_employee TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.hr_attendance_record TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.hr_leave_request TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.hr_payroll_rule TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.hr_tax_deduction TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.hr_payroll_run TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.hr_payslip TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.crm_customer TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.crm_contact TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.crm_lead TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.crm_opportunity TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.crm_activity TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.crm_ticket TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.crm_customer_review TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.office_contract TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.office_asset TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.office_depreciation_run TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.office_announcement TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.office_supply TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.office_supply_request TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.ad_campaign TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.ad_spend_daily TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.ad_allocation TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.im_binding TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.im_approval_setting TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.im_callback_replay TO 'crosserp_app'@'%';
 # MySQL 没有“除三张表外全部 SELECT”的简写，逐表授权避免读到密码哈希、会话和 token。
 GRANT SELECT ON crosserp.* TO 'crosserp_agent'@'%';
 REVOKE ALL PRIVILEGES ON crosserp.* FROM 'crosserp_agent'@'%';
@@ -360,6 +387,33 @@ GRANT SELECT ON crosserp.integration_import_staging TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.integration_sync_job TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.integration_log TO 'crosserp_agent'@'%';
 -- 含加密密钥/凭证的 platform_auth、ledger_target_config 严禁授予 crosserp_agent 读取权限。
+GRANT SELECT ON crosserp.hr_department TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.hr_employee TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.hr_attendance_record TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.hr_leave_request TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.hr_payroll_rule TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.hr_tax_deduction TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.hr_payroll_run TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.hr_payslip TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.crm_customer TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.crm_contact TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.crm_lead TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.crm_opportunity TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.crm_activity TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.crm_ticket TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.crm_customer_review TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.office_contract TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.office_asset TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.office_depreciation_run TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.office_announcement TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.office_supply TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.office_supply_request TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.ad_campaign TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.ad_spend_daily TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.ad_allocation TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.im_binding TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.im_callback_replay TO 'crosserp_agent'@'%';
+-- 含加密回调密钥密文的 im_approval_setting 严禁授予 crosserp_agent 读取权限。
 
 -- security_event / audit_checkpoint / audit_export 在 W5/T31 创建。
 -- 建表后重跑本文件，并按同样原则给 app SELECT/INSERT、agent SELECT。

@@ -17,8 +17,8 @@ from crosserp.db.session import session_scope, sqlite_file_url
 
 pytestmark = pytest.mark.db
 
-# 159 张现有表加上 Stage 8B 知识库、上手与集成 15 张表
-_EXPECTED_COUNT = 174
+# 174 张现有表加上 Stage 10 HR/CRM/行政/广告/IM 27 张表
+_EXPECTED_COUNT = 201
 
 
 def _url(engine: Engine) -> str:

@@ -1,7 +1,7 @@
 # IM 审批与全量回归（P5-03-im-approval-regression 功能包）
 
 - **旧任务卡：** [backend-phases.md P5-03](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 未开工
+- **状态：** 已完成（`S10-4` IM 审批 8 接口 + `S10-5A/B/C` 535 矩阵/三路径/安全守卫均已完成开发、独立验收并合流通过隔离 SQLite 包级关账；累计 237 页面双跑将在 `Stage 11 (FE-P5-FINAL)` 收官；MySQL 8.4 按 D4 路径 B 挂账）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
@@ -27,10 +27,10 @@ P0–P5 其他包、平台内审批、渠道适配器。
 
 ## 功能拆分（每个功能一个文件、一个工作树）
 
-**待定。** 开工前从当时的 main 出发，按 08 第 5 节对应小节的接口表逐行拆成单功能文件（一个功能或一组必须耦合开发的功能一个文件、一个工作树），并在本节列出。下面只是按 08 小节划分的拆分方向，不是定稿：
+按 08 v4 第 5.17 节（IM 部分）、第 4.11 节及 [PLAN](PLAN.md) 拆分如下（Stage 10）：
 
-- IM 渠道适配器与回调校验
-- 全量回归（237 页）
+- [P5-03a 可插拔 IM 审批与渠道绑定（8 接口）](P5-03a-im-approvals.md)
+- P5 包级安全门禁、535 接口角色×AI 矩阵、三路径一致性及全量迁移往返关账（详见 [PLAN](PLAN.md)）
 
 ## 包级验收标准（全部功能合入后逐条验证）
 
@@ -46,7 +46,7 @@ P0–P5 其他包、平台内审批、渠道适配器。
 
 ## 进度
 
-未开工。
+已完成（详见 [PLAN.md](PLAN.md) 与 [P5-03a-im-approvals.md](P5-03a-im-approvals.md)；237 页面双跑将在 Stage 11 收官）。
 
 ## 待定 / 需拍板
 
