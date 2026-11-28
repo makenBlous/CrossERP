@@ -14,33 +14,42 @@ from crosserp.vouchers.model import VoucherDraft
 
 
 def save_draft(session: Session, draft: VoucherDraft) -> Voucher:
-    """保存一张平衡凭证。void 之外的同来源凭证只能有一张。"""
+    """保存一张平衡凭证。void/reversed 之外的同来源凭证只能有一张。"""
     draft.validate_balance()
+    store_filter = (
+        Voucher.store_id.is_(None) if draft.store_id is None else Voucher.store_id == draft.store_id
+    )
     existing = session.scalar(
         select(Voucher).where(
-            Voucher.store_id == draft.store_id,
+            store_filter,
             Voucher.period == draft.period,
             Voucher.source_type == draft.source_type,
             Voucher.source_id == draft.source_id,
-            Voucher.state != "void",
+            Voucher.state.notin_(("void", "reversed")),
         )
     )
     if existing is not None:
         raise ValueError("同一来源已有未作废凭证, 请先作废后再生成")
+    row_id = draft.id or uuid4()
+    now = datetime.now(UTC)
     row = Voucher(
-        id=draft.id or uuid4(),
+        id=row_id,
+        voucher_no=f"VCH-{draft.period.replace('-', '')}-{row_id.hex[:8].upper()}",
         store_id=draft.store_id,
         period=draft.period,
         source_type=draft.source_type,
         source_id=draft.source_id,
         state="draft",
+        docstatus=0,
+        origin="human",
         currency=draft.currency,
         total_debit=draft.total_debit,
         total_credit=draft.total_credit,
         inputs_hash=draft.inputs_hash,
         accounts_hash=draft.accounts_hash,
         created_by=draft.created_by,
-        created_at=datetime.now(UTC),
+        created_at=now,
+        updated_at=now,
     )
     session.add(row)
     session.flush()

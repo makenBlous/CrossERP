@@ -32,6 +32,8 @@ _NOT_MONEY = frozenset(
         "amount_type",
         "amount_description",
         "fee_category",
+        "fee_map_id",
+        "qty_total",
         "groups_total",
         "groups_matched",
         # eval_run.total/passed 是评测题数量, 不是金额。
@@ -56,6 +58,14 @@ _MONEY_COLUMNS = {
     ("profit_snapshot", "ads"),
     ("profit_snapshot", "profit"),
 }
+# OpenAPI 契约规定为高精度十进制单价文本(StrictStr)的列, 记账金额另存同行 Money4 列.
+_DECIMAL_TEXT_UNIT_PRICE_COLUMNS = frozenset(
+    {
+        ("stock_balance", "moving_avg_unit_cost"),
+        ("stock_movement", "moving_avg_unit_cost"),
+        ("purchase_order_line", "unit_price"),
+    }
+)
 _MIGRATION = (
     Path(__file__).resolve().parents[2]
     / "src"
@@ -163,9 +173,15 @@ def test_indexed_strings_fit_mysql_prefix() -> None:
 def test_money_named_columns_are_money4() -> None:
     bad: list[str] = []
     seen: set[tuple[str, str]] = set()
+    seen_unit_price: set[tuple[str, str]] = set()
     for table in Base.metadata.tables.values():
         for column in table.columns:
             key = (table.name, column.key)
+            if key in _DECIMAL_TEXT_UNIT_PRICE_COLUMNS:
+                seen_unit_price.add(key)
+                if not isinstance(column.type, String) or column.type.length != 32:
+                    bad.append(f"{table.name}.{column.key}={column.type!r}")
+                continue
             if key in _MONEY_COLUMNS or _expects_money(column.key):
                 seen.add(key)
                 if not isinstance(column.type, Money4):
@@ -175,6 +191,7 @@ def test_money_named_columns_are_money4() -> None:
     assert missing == []
     rate = Base.metadata.tables["fx_rate"].c.rate
     assert isinstance(rate.type, FxRate)
+    assert _DECIMAL_TEXT_UNIT_PRICE_COLUMNS - seen_unit_price == set()
 
 
 def test_enum_values_fit_string32() -> None:

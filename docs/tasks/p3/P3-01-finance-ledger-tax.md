@@ -1,7 +1,7 @@
 # 资金、总账、核销与税务（P3-01-finance-ledger-tax 功能包）
 
 - **旧任务卡：** [backend-phases.md P3-01](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 未开工
+- **状态：** 进行中（Stage 5A 前半包 5 块 41 接口及 `0061_p3_gl_fin_core` 已完成隔离 SQLite 验收；待 Stage 5B 交付税务与费用预算 3 块 30 接口及包级关账）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
@@ -27,12 +27,18 @@ P1-03、P2-01、P0-03；唯一写出口 `ledger/write_service.py`。
 
 ## 功能拆分（每个功能一个文件、一个工作树）
 
-**待定。** 开工前从当时的 main 出发，按 08 第 5 节对应小节的接口表逐行拆成单功能文件（一个功能或一组必须耦合开发的功能一个文件、一个工作树），并在本节列出。下面只是按 08 小节划分的拆分方向，不是定稿：
+已按 [Stage 5 实施路线规划](PLAN.md) 与 [08 v4](../../design/08-后端模块与API设计.md) §5.10–§5.13 拆分为 8 张单功能任务卡（共 71 个 `/api/v1` 接口；Stage 5A 先交付 5 块 41 接口，Stage 5B 交付税务与报销预算 3 块 30 接口）：
 
-- 应收应付、核销、清分（08 第 5.10 节其余部分）
-- 总账与凭证、成本核算（08 第 5.11 节 + 07 设计）
-- 税务（08 第 5.12 节）
-- 费用报销与预算（08 第 5.13 节）
+- **Stage 5A（总账与资金成本，41 接口，迁移 `0061_p3_gl_fin_core`）：**
+  - [P3-01-vouchers](P3-01-vouchers.md)（10 接口：凭证全链路、生成规则与红字冲销）
+  - [P3-01-funds](P3-01-funds.md)（10 接口：结算清分、AR/AP 账龄、核销与资金流水）
+  - [P3-01-cost](P3-01-cost.md)（8 接口：成本结转运行、到岸成本分摊、GRNI 与库存核对）
+  - [P3-01-statements-fx](P3-01-statements-fx.md)（5 接口：总账、科目余额表、三大报表与期末汇兑重估）
+  - [P3-01-period-opening](P3-01-period-opening.md)（8 接口：会计期间结账、反结账审批与期初建账）
+- **Stage 5B（税务与费用预算，30 接口，迁移 `0062`）：**
+  - [P3-01-tax](P3-01-tax.md)（6 接口：VAT 跟踪与出口退税单证）
+  - [P3-01-claims-policies](P3-01-claims-policies.md)（9 接口：报销单与费用标准）
+  - [P3-01-loans-trips-budgets](P3-01-loans-trips-budgets.md)（15 接口：员工借款、差旅与预算）
 
 ## 包级验收标准（全部功能合入后逐条验证）
 
@@ -48,7 +54,7 @@ P1-03、P2-01、P0-03；唯一写出口 `ledger/write_service.py`。
 
 ## 进度
 
-未开工。
+进行中（Stage 5A 前半包 5 块 41 接口及 `0061_p3_gl_fin_core` 已完成隔离 SQLite 验收；待 Stage 5B 交付税务与费用预算 3 块 30 接口及包级关账）。
 
 ## 待定 / 需拍板
 

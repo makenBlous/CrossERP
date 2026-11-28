@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-11-28（Asia/Shanghai） / Stage 4 (FE-P2) 收口 / 完成 `FE-P2` 前端供应链、通知、工作台报表与 `gap-b` 12 键切换（`STAGE4_REAL_MODULES` 15 模块，前端累计接入 **109 页 / 270 个 `/api/v1` 接口**，默认保持 `VITE_API_MODE=mock` 零回归），补齐三库通用 `uuid_text_match`（`8564816` / `245e8ec`）与 `procurement.ts` 空别名保护（`a9f91b6`），并通过 `scripts/verify_fe_real_p2.py` 隔离端口（`18111`/`18112`）`mock / real` 双跑端到端验收（D4 路径 B 本地 SQLite 放行，MySQL 8.4 待专用服务器补验挂账），下一步进入 `Stage 5: P3-BACKEND`。
+> **最后更新：** 2026-11-28（Asia/Shanghai） / Stage 5A (P3-GL-FIN) 收口 / 完成 P3 全 10 张单功能卡拆分、单链迁移 `0061_p3_gl_fin_core`（全库 134 张业务表）、`ledger/write_service.py` 唯一写账底座及 4 窗口滑动并发池交付 `vouchers`/`funds`/`cost`/`statements-fx`/`period-opening` 共 41 接口（后端累计 311 个 `/api/v1` 接口），通过隔离 SQLite 全套门禁与独立终审（MySQL 8.4 按 D4 路径 B 挂账），下一步进入 `Stage 5B`（税务/报销预算/数字孪生 45 接口 + P3 包级关账）。
 
 ## 1. 项目定位
 
@@ -99,15 +99,16 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 
 ## 6. 当前状态
 
-核实时间：2026-11-28（Asia/Shanghai）。命令：`git log -n 12 --oneline`、`verify_fe_real_p2.py`、`check_doc_links.py`、`check_api_contract.py`、`check_merge_guard.py`。
+核实时间：2026-11-28（Asia/Shanghai）。命令：`git log -n 12 --oneline`、`pytest`、`check_doc_links.py`、`check_api_contract.py`、`check_grants_cover_all_tables.py`、`check_merge_guard.py`。
 
-- **main 基线：** `5aacf66`（`Stage 3C-2` 与 `P2-CLOSE` 收口，全库 **120 张业务表**、单链头 `0060_dash_reports`、后端累计 **270 个 `/api/v1` 接口** = P0+P1 155 + P2 115）→ `Stage 4 (FE-P2)`（Task 37–44，含 `f986430`–`a9f91b6` + `verify_fe_real_p2.py` 收口）将前端累计真实接入推进至 **109 页 / 270 个 `/api/v1` 接口**。
+- **main 基线 + Stage 5A 收口：** `5a7d0e8`（`Stage 4 FE-P2`）→ `Stage 5A (P3-GL-FIN)` 完成（全库 **134 张业务表**、单链头 `0061_p3_gl_fin_core`、后端累计 **311 个 `/api/v1` 接口** = P0+P1 155 + P2 115 + Stage 5A 41；前端累计真实接入 **109 页**）。
   - **Stage 1 (`P1-CLOSE / FIX-6`)** & **Stage 2 (`FE-P0P1`)**：P0+P1 后端 **155 接口**（74 表 / 45 迁移）及前端首批 **61 页**双跑验收已合入。
-  - **Stage 3A (`P2-00`) & Stage 3B (`P2-01`) & Stage 3C (`P2-02`)**：P2 全部 27 块 **115 接口**（迁移 `0043`–`0060`，全库 **120 表**，累计 **270 接口**）已通过隔离 SQLite 包级关账。
-  - **Stage 4 (`FE-P2`)**：完成 `sales` / `inv` / `proc` / `logi` / `notify` / `dash` + `reports` 服务切换、契约 `#3–#4`/`#15–#18`/`#22`、`gap-b` 12 个 P2 键拆解、三库 `uuid_text_match`（`8564816`/`245e8ec`）与 `procurement.ts:303` 空别名修复（`a9f91b6`），经 `scripts/verify_fe_real_p2.py` 在隔离端口（`18111`/`18112`）与隔离 SQLite 上通过 `mock / real` 双跑端到端验收（累计 **109 页 / 270 接口**，默认保持 `mock` 零回归）。
-- **当前待执行队列**：进入 **`Stage 5: P3-BACKEND`**（`P3-01` 资金/总账/成本结转/核销/税务 71 接口与 `P3-02` 数字孪生 15 接口，共 86 接口）。
-- **MySQL 8.4 挂账项**：按 2026-11-27 拍板（D4 路径 B），本机 SQLite 放行推进，`Stage 1`–`Stage 4` MySQL 8.4 迁移往返与 `-m db` 实测继续记为「未验证（待专用服务器部署就绪后补验）」并在此挂账。
-- **工作树状态**：`stage4-fe-p2` 完成双跑验收与文档收口；不触碰 `~/.crosserp/`。
+  - **Stage 3A (`P2-00`) & Stage 3B (`P2-01`) & Stage 3C (`P2-02`)**：P2 全部 27 块 **115 接口**（迁移 `0043`–`0060`，全库 120 表，累计 270 接口）已通过隔离 SQLite 包级关账。
+  - **Stage 4 (`FE-P2`)**：完成 `sales` / `inv` / `proc` / `logi` / `notify` / `dash` + `reports` 服务切换、契约 `#3–#4`/`#15–#18`/`#22`、`gap-b` 12 键拆解与 `uuid_text_match`/`procurement.ts` 修复，经 `verify_fe_real_p2.py` 双跑全绿合入 `main @ 5a7d0e8`（累计 **109 页 / 270 接口**，默认保持 `mock` 零回归）。
+  - **Stage 5A (`P3-GL-FIN`)**：完成 P3 全 10 张单功能卡拆分、单链迁移 `0061_p3_gl_fin_core`（扩展 3 表 + 新增 14 表，全库 **134 表**）、`ledger/write_service.py` 唯一写账底座及 4 窗口滑动并发池交付 `vouchers`(10) / `funds`(10) / `cost`(8) / `statements-fx`(5) / `period-opening`(8) 共 **41 接口**（累计 **311 接口**），通过隔离 SQLite 全套门禁回归与独立终审。
+- **当前待执行队列**：进入 **`Stage 5B: P3-TAX-EXP-TWIN`**（税务 6 + 报销标准 9 + 借款差旅预算 15 + 数字孪生状态偏差 8 + 数字孪生推演 7 = **45 接口**，迁移 `0062` + P3 全 86 接口包级关账）。
+- **MySQL 8.4 挂账项**：按 2026-11-27 拍板（D4 路径 B），本机 SQLite 放行推进，`Stage 1`–`Stage 5A` MySQL 8.4 迁移往返与 `-m db` 实测继续记为「未验证（待专用服务器部署就绪后补验）」并在此挂账。
+- **工作树状态**：`stage5a-p3-gl-fin` 完成终审收口并合入 `main`；不触碰 `~/.crosserp/`。
 
 ## 7. 自主决策记录摘要
 
@@ -180,6 +181,7 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 65. Stage 3C-1（2026-11-28）：交付 `P2-02` 采购与供应商 8 块 32 接口（迁移 `0053`–`0057`，全仓 111 表，后端累计 `207 + 32 = 239` 个 `/api/v1` 接口）：按实体依赖调整实施顺序为 `supplier` → `contract` → `po` → `rfq`（含 `notification` 表，`Rfq.send` 仅记 `not_sent` 并写 `kind="rfq_recorded"` 站内通知）→ `receipt`（`0057` 一次性建齐收货/退货/评分/对账单 6 表）→ `preturn`（07 A-5.1 扣减与 `NEGATIVE_STOCK_DENIED` 回滚）→ `score`（90 UTC 日纯有理数加权，无数据不写 `score`）→ `statement`（北京月余额统计，`submit`/`dispute` 不生成应付）；全采购接口统一前置 `store_scope` + `warehouse_scope` 拦截未实现维度及空仓写动作 403；MySQL 8.4 继续按路径 B 挂账待专用服务器补验。
 66. Stage 3C-2（2026-11-28）：交付 `P2-02` 补货、站内通知与工作台报表 6 块 31 接口（迁移 `0058`–`0060`，全仓 120 表，单链头 `0060_dash_reports`，后端累计 `239 + 31 = 270` 个 `/api/v1` 接口，完成 `P2` 全 115 接口收口）：`0058` 建补货 3 表支持需求因子/规范化 JSON `inputHash` 试算 Job/安全库存预警联动与 `Notification(kind="replenishment")` 自动写入，`notify` 复用 `0056` 并打通 `CleansingIssue.escalate` 站内通知与 24h 撤销清理，`0059` 建通知订阅规则渠道 4 表并实现密钥只写不回显及 `NotifyChannel.test`（`not_sent`），`0060` 建报表 2 表并实现先滤后计工作台与闭集 `sourceEntity` 导出；在平台矩阵全量复核中发现并最小修复两项共享安全边界（`src/crosserp/api/errors.py` 补齐 `ErrorCode.AI_MODE_OFF: 409` 状态码映射；`src/crosserp/platform/permissions.py::DefaultPermissionService.require` 补齐 `principal.represented_permissions` 委托权限收窄拦截 `404`）；并行完成 P2 全 115 接口 `21角色×AI` 矩阵、三路径一致性与跨模块集成闭环，将 `docs/tasks/p2/PLAN.md` 实际迁移号修正为 `0043`–`0060`；并发调度升级为 **4 窗口滑动并发池**；MySQL 8.4 继续按路径 B 挂账待专用服务器补验。
 67. Stage 4（2026-11-28，`FE-P2` 收口）：启用 `STAGE4_REAL_MODULES`（15 模块）并切换 P2 6 大域（`sales`/`inv`/`proc`/`logi`/`notify`/`dash` + `reports`），落地契约 `#3–#4`/`#15–#18`/`#22` 与 `gap-b` 12 个 P2 键（`S09–S13`/`I12–I15`/`D05`/`SYS25–SYS26`），前端累计真实接入 **109 页 / 270 个 `/api/v1` 接口**（默认保持 `mock` 零回归）；双跑期间修复三库通用 `uuid_text_match`（`8564816`/`245e8ec`，解决 SQLite 下带连字符 UUID 列表 `q` 搜索空集）与 `procurement.ts:303` 空别名保护（`a9f91b6`）；经 `scripts/verify_fe_real_p2.py` 隔离端口 `mock / real` 双跑全绿收口（D4 路径 B 本地 SQLite 放行，MySQL 8.4 待专用服务器补验挂账），下一步进入 `Stage 5: P3-BACKEND`。
+68. Stage 5A（2026-11-28，P3 核心总账与资金成本 41 接口）：完成 P3 全 10 卡入库与单链迁移 `0061_p3_gl_fin_core`（新增 14 表并扩展 `voucher`/`settlement`/`issue`，全库 134 表，后端累计 `270 + 41 = 311` 个 `/api/v1` 接口）；所有凭证起草/修改/红字冲销/过账统一收敛至唯一出口 `src/crosserp/ledger/write_service.py`（07 A-5.2 到岸分摊尾差规则、方案 A 结算清分、07 B-5.3 结账 7 项清单及反结账申请人/原结账人双重职责分离）；经 4 窗口滑动并发池与独立只读验收闭环，MySQL 8.4 继续按路径 B 挂账待专用服务器补验。
 
 ## 8. 更新规则
 

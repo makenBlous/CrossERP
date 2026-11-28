@@ -134,6 +134,20 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.notify_rule TO 'crosserp_app'@'
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.notify_channel TO 'crosserp_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.report TO 'crosserp_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.report_run TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.fx_rate_daily TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.settlement_split_line TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.cash_transaction TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.clearing TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.accounting_period TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.period_reopen_request TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.cogs_run TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.fx_revaluation TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.landed_cost_voucher TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.landed_cost_charge TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.landed_cost_allocation TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.opening_batch TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.opening_stock_line TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.opening_invoice_line TO 'crosserp_app'@'%';
 # MySQL 没有“除三张表外全部 SELECT”的简写，逐表授权避免读到密码哈希、会话和 token。
 GRANT SELECT ON crosserp.* TO 'crosserp_agent'@'%';
 REVOKE ALL PRIVILEGES ON crosserp.* FROM 'crosserp_agent'@'%';
@@ -255,6 +269,20 @@ GRANT SELECT ON crosserp.notify_rule TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.notify_channel TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.report TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.report_run TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.fx_rate_daily TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.settlement_split_line TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.cash_transaction TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.clearing TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.accounting_period TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.period_reopen_request TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.cogs_run TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.fx_revaluation TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.landed_cost_voucher TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.landed_cost_charge TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.landed_cost_allocation TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.opening_batch TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.opening_stock_line TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.opening_invoice_line TO 'crosserp_agent'@'%';
 
 -- security_event / audit_checkpoint / audit_export 在 W5/T31 创建。
 -- 建表后重跑本文件，并按同样原则给 app SELECT/INSERT、agent SELECT。

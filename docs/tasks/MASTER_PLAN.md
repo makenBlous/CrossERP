@@ -275,6 +275,8 @@ Expected: PASS（exit code 0）。
 
 - [ ] **Task 12: Stage 5 — `P3-BACKEND` 资金、总账、税务与数字孪生（86 接口）**
   - 先按当时 `main` 拆出 `p3/` 单功能卡；微批次串行交付 `P3-01`（AR/AP/核销/资金流水/日汇率、07 到岸分摊/暂估 GRNI/COGS 结转/期末结账与反结账/负库存例外审批、VAT 与出口退税、费用报销与预算，71 接口，强制所有写账走 `ledger/write_service.py` 且借贷逐分平衡）与 `P3-02`（孪生快照/偏差/独立副本沙盘推演，15 接口，凡具推演权角色可发起转草稿并重新过权限与审批）；完成 P3 包级验收合入 `main`。
+  - [x] **微批次 Stage 5A（总账与资金成本 5 块 41 接口，`0061_p3_gl_fin_core`）**：完成 P3 全 10 卡入库、单链迁移 `0061`（全库 134 表）、`ledger/write_service.py` 唯一写账出口底座，并经 4 窗口滑动并发池交付 `vouchers`(10) / `funds`(10) / `cost`(8) / `statements-fx`(5) / `period-opening`(8) 共 41 接口（后端累计 311 接口，隔离 SQLite 全套门禁与独立验收通过；MySQL 8.4 按 D4 路径 B 挂账）。
+  - [ ] **微批次 Stage 5B（税务、报销预算与数字孪生 5 块 45 接口，`0062` + P3 包级关账）**：待推进 `tax`(6) / `claims-policies`(9) / `loans-trips-budgets`(15) / `twin-state-drifts`(8) / `twin-scenarios`(7) 及 P3 全 86 接口 21 角色×AI 矩阵与三路径关账。
 
 - [ ] **Task 13: Stage 6 — `FE-P3` 前端财务总账与数字孪生切换（累计 152 页）**
   - 切换财务深水区与孪生前端 service；落地契约调整 `#1–#2`、`#5–#6`（统一审批入口）；完成隔离端口 `mock / real` 双跑验收并合入 `main`。
