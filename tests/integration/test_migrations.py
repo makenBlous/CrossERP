@@ -17,8 +17,8 @@ from crosserp.db.session import session_scope, sqlite_file_url
 
 pytestmark = pytest.mark.db
 
-# 120 张现有表加上 Stage 5A P3 总账资金成本期初 14 张核心表
-_EXPECTED_COUNT = 134
+# 134 张现有表加上 Stage 5B 税务、报销预算与数字孪生 12 张表
+_EXPECTED_COUNT = 146
 
 
 def _url(engine: Engine) -> str:
