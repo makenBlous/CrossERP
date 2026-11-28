@@ -270,8 +270,8 @@ Expected: PASS（exit code 0）。
   - [x] **微批次 3C-1（采购供应商 8 块 32 接口，`0053`–`0057`）**：`supplier`（税号/银行卡字段脱敏）→ `contract` → `po`（外币采购强传正数 `rate`）→ `rfq`（`Rfq.send` 仅记 `not_sent` 与站内通知）→ `receipt`（部分收货/超收 `OVER_RECEIPT`，`0057` 建齐收退评对账 6 表）→ `preturn`（07 A-5.1 扣库存）→ `score`（90 日纯有理数加权）→ `statement`（北京月对账单，不生成应付）；已合入 `main @ 7de2c6ca`。
   - [x] **微批次 3C-2（补货通知工作台 6 块 31 接口，`0058`–`0060` + P2 包级关账）**：`demand`（`edc2897b`，`0058` 补货 3 表）→ `plan`（`20b4eb0c`，规范化 JSON `inputHash` 异步试算 Job 与安全库存联动预警）→ `notify`（`e7bdc0bf`，打通 `P1-02-issue` 转交真实站内通知）→ `notifyset`（`1199db76`，`0059` 4 表，密钥脱敏与 `NotifyChannel.test` 记 `not_sent`）→ `dash`（`f175781f`，过滤后计数）→ `reports`（`b408070c`，`0060` 2 表）；叠加 P2 全 115 接口 `21角色×AI` 矩阵、三路径一致性、跨模块集成闭环与 SQLite 迁移往返（全库 **120 张业务表**、**270 个 `/api/v1` 接口**，MySQL 8.4 按路径 B 挂账待专用服务器补验）。
 
-- [ ] **Task 11: Stage 4 — `FE-P2` 前端供应链、通知与工作台切换（累计 109 页）**
-  - 并行切换 `sales` / `inv` / `proc` / `logi` / `notify` / `dash` service 层；落地契约调整 `#3–#4`、`#15–#18`、`#22` 及 `gap-b.ts` 拆解；完成隔离端口 `mock / real` 双跑验收并合入 `main`。
+- [x] **Task 11: Stage 4 — `FE-P2` 前端供应链、通知与工作台切换（累计接入 109 页 / 270 个 `/api/v1` 接口，详见 [FE-P2-PLAN.md](p2/FE-P2-PLAN.md)）**
+  - 完成 `STAGE4_REAL_MODULES`（15 模块）及 `sales` / `inv` / `proc` / `logi` / `notify` / `dash` + `reports` 前端 service 层切换；落地契约调整 `#3–#4`、`#15–#18`、`#22` 及 `gap-b.ts` 12 键拆解；补齐三库通用 `uuid_text_match` 与 `buildSupplierContactSummary` 空别名保护；经 `scripts/verify_fe_real_p2.py` 隔离端口（`18111`/`18112`）`mock / real` 双跑端到端全绿收口（MySQL 8.4 按 D4 路径 B 挂账），下一步进入 `Task 12: Stage 5 (P3-BACKEND)`。
 
 - [ ] **Task 12: Stage 5 — `P3-BACKEND` 资金、总账、税务与数字孪生（86 接口）**
   - 先按当时 `main` 拆出 `p3/` 单功能卡；微批次串行交付 `P3-01`（AR/AP/核销/资金流水/日汇率、07 到岸分摊/暂估 GRNI/COGS 结转/期末结账与反结账/负库存例外审批、VAT 与出口退税、费用报销与预算，71 接口，强制所有写账走 `ledger/write_service.py` 且借贷逐分平衡）与 `P3-02`（孪生快照/偏差/独立副本沙盘推演，15 接口，凡具推演权角色可发起转草稿并重新过权限与审批）；完成 P3 包级验收合入 `main`。
