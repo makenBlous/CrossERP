@@ -1047,6 +1047,32 @@ class FreightCheck(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
 
 
+class Supplier(Base):
+    """供应商主数据。"""
+
+    __tablename__ = "supplier"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'active', 'blocked')",
+            name="status",
+        ),
+        Index("ix_supplier_status", "status"),
+        Index("ix_supplier_name", "name"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    tax_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    bank_account: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    aliases_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
 class Settlement(Base):
     """一次结算或一次打款。"""
 

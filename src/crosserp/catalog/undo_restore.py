@@ -47,6 +47,7 @@ from crosserp.db.schema import (
     StockCountLine,
     StockMovement,
     Store,
+    Supplier,
     TrackingEvent,
     Warehouse,
 )
@@ -262,6 +263,14 @@ def _carrier(row: Carrier, before: dict[str, Any]) -> None:
         status = str(before["status"])
         if status not in CARRIER_STATUSES:
             raise APIError(ErrorCode.VALIDATION_FAILED, "承运商状态无效", status_code=422)
+        row.status = status
+
+
+def _supplier(row: Supplier, before: dict[str, Any]) -> None:
+    if "status" in before:
+        status = str(before["status"])
+        if status not in {"active", "blocked"}:
+            raise APIError(ErrorCode.VALIDATION_FAILED, "供应商状态无效", status_code=422)
         row.status = status
 
 
@@ -973,6 +982,7 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
 _MODEL = {
     "Brand": Brand,
     "Carrier": Carrier,
+    "Supplier": Supplier,
     "Category": Category,
     "Listing": Listing,
     "Sku": Sku,
@@ -991,6 +1001,7 @@ _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "Store": _store,
     "Warehouse": _warehouse,
     "Carrier": _carrier,
+    "Supplier": _supplier,
     "InventoryDoc": _inventory_doc,
     "InventoryAlert": _inventory_alert,
     "OrderException": _order_exception,
@@ -1008,6 +1019,7 @@ _RESTORABLE = {
     "Store": frozenset({"name", "platform", "marketplace", "currency", "legalEntity"}),
     "Warehouse": frozenset({"name", "kind", "country", "owner", "status", "version"}),
     "Carrier": frozenset({"name", "status", "version"}),
+    "Supplier": frozenset({"status", "version"}),
     "InventoryDoc": frozenset({"status"}),
     "InventoryAlert": frozenset({"status", "ackedBy", "ackedAt"}),
     "OrderException": frozenset({"status", "tags", "resolutionNote", "version"}),

@@ -111,6 +111,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.cleansing_issue TO 'crosserp_ap
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.mapping_rule TO 'crosserp_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.ingest_projection TO 'crosserp_app'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.cleansing_issue_transfer TO 'crosserp_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON crosserp.supplier TO 'crosserp_app'@'%';
 # MySQL 没有“除三张表外全部 SELECT”的简写，逐表授权避免读到密码哈希、会话和 token。
 GRANT SELECT ON crosserp.* TO 'crosserp_agent'@'%';
 REVOKE ALL PRIVILEGES ON crosserp.* FROM 'crosserp_agent'@'%';
@@ -209,6 +210,7 @@ GRANT SELECT ON crosserp.cleansing_issue TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.mapping_rule TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.ingest_projection TO 'crosserp_agent'@'%';
 GRANT SELECT ON crosserp.cleansing_issue_transfer TO 'crosserp_agent'@'%';
+GRANT SELECT ON crosserp.supplier TO 'crosserp_agent'@'%';
 
 -- security_event / audit_checkpoint / audit_export 在 W5/T31 创建。
 -- 建表后重跑本文件，并按同样原则给 app SELECT/INSERT、agent SELECT。
