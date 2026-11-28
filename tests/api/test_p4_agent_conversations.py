@@ -560,9 +560,17 @@ def test_human_cancel_run_and_dismiss_suggestion(json_client: TestClient) -> Non
     assert step_resp.status_code == 200
     sug_id = step_resp.json()["suggestionId"]
 
+    # 乐观锁版本冲突返回 409，正确版本与 comment/reason 可通过
+    bad_dismiss = json_client.post(
+        f"/api/v1/agent/suggestions/{sug_id}/dismiss",
+        json={"comment": "忽略备注", "reason": "暂不处理", "expectedVersion": 99},
+    )
+    assert bad_dismiss.status_code == 409
+    assert bad_dismiss.json()["code"] == "CONFLICT_VERSION"
+
     dismiss_resp = json_client.post(
         f"/api/v1/agent/suggestions/{sug_id}/dismiss",
-        json={"reason": "暂不处理"},
+        json={"comment": "忽略备注", "reason": "暂不处理", "expectedVersion": 1},
     )
     assert dismiss_resp.status_code == 200
     assert dismiss_resp.json()["status"] == "dismissed"
@@ -570,3 +578,108 @@ def test_human_cancel_run_and_dismiss_suggestion(json_client: TestClient) -> Non
     list_sugs = json_client.get("/api/v1/agent/suggestions")
     assert list_sugs.status_code == 200
     assert list_sugs.json()["items"][0]["status"] == "dismissed"
+
+
+def test_strict_schema_rejects_extra_fields_and_invalid_sort(json_client: TestClient) -> None:
+    admin_user = _seed_user(json_client, "admin", username_prefix="strict")
+    json_client.app.dependency_overrides[get_principal] = lambda: admin_user
+
+    # 1. 多余未定义字段必须被严格 extra="forbid" 拦截返回 422
+    assert (
+        json_client.post(
+            "/api/v1/agent/threads",
+            json={"title": "正常标题", "unexpectedExtra": 123},
+        ).status_code
+        == 422
+    )
+    t_resp = json_client.post("/api/v1/agent/threads", json={"title": "严格校验会话"})
+    assert t_resp.status_code == 201
+    thread_id = t_resp.json()["id"]
+
+    assert (
+        json_client.post(
+            f"/api/v1/agent/threads/{thread_id}/messages",
+            json={
+                "content": "hi",
+                "initiator": {"userId": str(admin_user.user_id), "role": "admin", "extra": True},
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        json_client.post(
+            f"/api/v1/agent/threads/{thread_id}/messages",
+            json={
+                "content": "hi",
+                "initiator": {"userId": str(admin_user.user_id), "role": "admin"},
+                "unknownField": "nope",
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        json_client.post(
+            "/api/v1/agent/runs",
+            json={
+                "question": "hi",
+                "initiator": {"userId": str(admin_user.user_id), "role": "admin"},
+                "extraParam": "nope",
+            },
+        ).status_code
+        == 422
+    )
+    r_resp = json_client.post(
+        "/api/v1/agent/runs",
+        json={
+            "question": "hi",
+            "initiator": {"userId": str(admin_user.user_id), "role": "admin"},
+        },
+    )
+    assert r_resp.status_code == 200
+    run_id = r_resp.json()["runId"]
+
+    assert (
+        json_client.post(
+            f"/api/v1/agent/runs/{run_id}/suggestion-step",
+            json={"kind": "x", "extraKey": 1},
+        ).status_code
+        == 422
+    )
+    assert (
+        json_client.post(
+            f"/api/v1/agent/runs/{run_id}/cancel",
+            json={"reason": "cancel", "extraKey": 1},
+        ).status_code
+        == 422
+    )
+    assert (
+        json_client.post(
+            "/api/v1/agent/suggestions",
+            json={"kind": "voucher.draft", "module": "gl", "bogus": "bad"},
+        ).status_code
+        == 422
+    )
+    step_resp = json_client.post(
+        f"/api/v1/agent/runs/{run_id}/suggestion-step",
+        json={"kind": "voucher.draft", "module": "gl"},
+    )
+    assert step_resp.status_code == 200
+    sug_id = step_resp.json()["suggestionId"]
+    assert (
+        json_client.post(
+            f"/api/v1/agent/suggestions/{sug_id}/dismiss",
+            json={"comment": "ok", "extraKey": 1},
+        ).status_code
+        == 422
+    )
+
+    # 2. 未知 sort 字段不得静默回退，必须返回 422 VALIDATION_FAILED
+    for bad_url in (
+        "/api/v1/agent/threads?sort=unknownField",
+        "/api/v1/agent/runs?sort=-nonExistent",
+        f"/api/v1/agent/runs/{run_id}/steps?sort=badCol",
+        "/api/v1/agent/suggestions?sort=illegalSort",
+    ):
+        resp = json_client.get(bad_url)
+        assert resp.status_code == 422
+        assert resp.json()["code"] == "VALIDATION_FAILED"

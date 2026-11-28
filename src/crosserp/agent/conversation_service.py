@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
-from pydantic import ConfigDict, Field
+from pydantic import Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -29,7 +29,7 @@ from crosserp.agent.worker_adapter import (
     WorkerRunResult,
 )
 from crosserp.api.errors import APIError, ErrorCode, not_found
-from crosserp.api.schemas import CamelModel, PageParams, to_camel
+from crosserp.api.schemas import CamelModel, PageParams
 from crosserp.approval.gateway import ApprovalGatewayImpl
 from crosserp.auth.roles import Role
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
@@ -48,39 +48,31 @@ from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import ActorType, Principal
 
 
-class _PermissiveCamelModel(CamelModel):
-    model_config = ConfigDict(
-        alias_generator=to_camel,
-        populate_by_name=True,
-        extra="ignore",
-    )
-
-
-class InitiatorSnapshot(_PermissiveCamelModel):
+class InitiatorSnapshot(CamelModel):
     user_id: str = Field(min_length=1)
     role: str = Field(min_length=1)
 
 
-class ThreadCreateInput(_PermissiveCamelModel):
+class ThreadCreateInput(CamelModel):
     title: str | None = Field(default=None, max_length=255)
     agent_definition_id: UUID | None = Field(default=None)
     page_context: dict[str, Any] = Field(default_factory=dict)
 
 
-class ChatMessageCreateInput(_PermissiveCamelModel):
+class ChatMessageCreateInput(CamelModel):
     content: str = Field(min_length=1)
     initiator: InitiatorSnapshot
     stream: bool = True
 
 
-class AgentRunCreateInput(_PermissiveCamelModel):
+class AgentRunCreateInput(CamelModel):
     thread_id: str | None = Field(default=None)
     question: str = Field(min_length=1)
     initiator: InitiatorSnapshot
     page_context: dict[str, Any] = Field(default_factory=dict)
 
 
-class SuggestionStepInput(_PermissiveCamelModel):
+class SuggestionStepInput(CamelModel):
     kind: str = Field(default="agent.suggestion", min_length=1, max_length=64)
     module: str = Field(default="agent", min_length=1, max_length=32)
     autonomy_level: Literal["L1", "L2", "L3"] = Field(default="L2")
@@ -89,7 +81,7 @@ class SuggestionStepInput(_PermissiveCamelModel):
     evidence: list[dict[str, Any]] = Field(default_factory=list)
 
 
-class AgentSuggestionCreateInput(_PermissiveCamelModel):
+class AgentSuggestionCreateInput(CamelModel):
     agent_run_id: UUID | None = Field(default=None)
     kind: str = Field(min_length=1, max_length=64)
     module: str = Field(default="agent", min_length=1, max_length=32)
@@ -100,8 +92,10 @@ class AgentSuggestionCreateInput(_PermissiveCamelModel):
     on_behalf_of: UUID | None = Field(default=None)
 
 
-class ActionReasonInput(_PermissiveCamelModel):
+class ActionReasonInput(CamelModel):
+    comment: str | None = Field(default=None, max_length=2000)
     reason: str | None = Field(default=None, max_length=2000)
+    expected_version: int | None = Field(default=None, ge=0)
 
 
 def _utc_now() -> datetime:
@@ -280,10 +274,15 @@ def _apply_sort(stmt: Any, sort: str | None, mapping: dict[str, Any], default_co
     cleaned = sort.strip()
     desc = cleaned.startswith("-")
     field_name = cleaned[1:] if desc else cleaned
-    if field_name in mapping:
-        col = mapping[field_name]
-        return stmt.order_by(col.desc() if desc else col.asc())
-    return stmt.order_by(default_col.desc())
+    if field_name not in mapping:
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED,
+            f"不支持的排序字段: {field_name}",
+            details={"allowedFields": sorted(mapping)},
+            status_code=422,
+        )
+    col = mapping[field_name]
+    return stmt.order_by(col.desc() if desc else col.asc())
 
 
 def list_threads(
@@ -1027,9 +1026,24 @@ def cancel_run(
     permission_service.require(principal, "authenticated")
     run_row = _load_visible_run(session, run_id, principal, permission_service, owner_only=True)
     effective_id = run_row.user_id
-    payload_data = {"runId": str(run_row.id), "reason": body.reason}
+    payload_data = {
+        "runId": str(run_row.id),
+        "comment": body.comment,
+        "reason": body.reason,
+        "expectedVersion": body.expected_version,
+    }
 
     def business_action() -> dict[str, Any]:
+        if body.expected_version is not None and int(run_row.version) != body.expected_version:
+            raise APIError(
+                ErrorCode.CONFLICT_VERSION,
+                "运行记录版本已变化",
+                details={
+                    "expectedVersion": body.expected_version,
+                    "actualVersion": int(run_row.version),
+                },
+                status_code=409,
+            )
         now = _utc_now()
         before_snap = {"id": str(run_row.id), "status": run_row.status}
         if run_row.status != "cancelled":
@@ -1276,9 +1290,24 @@ def dismiss_suggestion(
     if row.on_behalf_of != user.id and not _can_view_all_suggestions(permission_service, principal):
         raise not_found()
 
-    payload_data = {"suggestionId": str(row.id), "reason": body.reason}
+    payload_data = {
+        "suggestionId": str(row.id),
+        "comment": body.comment,
+        "reason": body.reason,
+        "expectedVersion": body.expected_version,
+    }
 
     def business_action() -> dict[str, Any]:
+        if body.expected_version is not None and int(row.version) != body.expected_version:
+            raise APIError(
+                ErrorCode.CONFLICT_VERSION,
+                "建议记录版本已变化",
+                details={
+                    "expectedVersion": body.expected_version,
+                    "actualVersion": int(row.version),
+                },
+                status_code=409,
+            )
         if row.status in {"executed", "undone"}:
             raise APIError(
                 ErrorCode.ILLEGAL_TRANSITION,
