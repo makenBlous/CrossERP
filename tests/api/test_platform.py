@@ -13,6 +13,7 @@ from crosserp.api.errors import APIError, ErrorCode
 from crosserp.api.schemas import Money, PageParams
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.db.migrate import downgrade_base, upgrade_head
+from crosserp.db.repo.users import create_user
 from crosserp.db.session import make_engine, sqlite_file_url
 from crosserp.iam.service import IAMService
 from crosserp.platform.dispatcher import (
@@ -140,3 +141,37 @@ def test_agent_principal_keeps_human_identity() -> None:
         on_behalf_of=None,
     )
     assert principal.is_agent
+
+
+def test_ai_mode_off_error_status_is_409() -> None:
+    err = APIError(ErrorCode.AI_MODE_OFF, "off")
+    assert err.status_code == 409
+
+
+def test_permission_service_require_enforces_represented_permissions(engine) -> None:
+    url = engine.url.render_as_string(hide_password=False)
+    upgrade_head(url)
+    try:
+        with Session(engine) as session, session.begin():
+            admin_user = create_user(
+                session,
+                username=f"plat-{uuid4().hex[:10]}",
+                password="Platform-test-password-123",
+                roles=("admin",),
+            )
+            user_id = admin_user.id
+        service = DefaultPermissionService(IAMService(engine))
+        narrowed = Principal(
+            user_id=uuid4(),
+            actor_type=ActorType.AGENT,
+            agent_id="agent-narrowed",
+            on_behalf_of=user_id,
+            represented_permissions=frozenset({"sales_order:read", "report:read"}),
+        )
+        service.require(narrowed, "sales_order:read")
+        service.require(narrowed, "report.read")
+        with pytest.raises(PermissionDenied) as denied:
+            service.require(narrowed, "purchase_order:read")
+        assert denied.value.status_code == 404
+    finally:
+        downgrade_base(url)
