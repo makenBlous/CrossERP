@@ -36,13 +36,13 @@ P2 全域按 **115 个 `/api/v1` 接口**（对应 08 第 15.15 节追认口径�
 4. **`P2-01-count`（`0047`，6 接口）**：`StockCount` 盘点闭环（`draft → counting → submitted → approved → posted`），`post` 为 `critical` 仅真人并经 `post_stock_movement` 记账。
 5. **`P2-01-alert`（`0048`，2 接口）**：`InventoryAlert`（`below_safety`、`overstock`、`near_expiry`）按 `warehouse_scope` 过滤，`ack` 使用 `stock_ledger:read` + `low` 审计留痕。
 
-### 2.3 Stage 3B-2：订单与头程物流 8 块（迁移 `0049`–`0056`）
+### 2.3 Stage 3B-2：订单与头程物流 8 块（实际迁移 `0049`–`0052`）
 
 - **跨块硬依赖**：
   - 订单履约发货（`P2-01-ship`）、销售退货再入库（`P2-01-return`）与头程发运/到货（`P2-01-shipment`）**必须**调用 `post_stock_movement` 记账，且在写入与读取时校验 `store_scope` 与 `warehouse_scope` 双维交集（同时存在 `storeId` 与仓库键时两维均须满足；调拨与头程发出仓/目的仓均须在范围内）。
   - `P2-01-order` 迁出历史 `order_line` 至 `sales_order` / `sales_order_line`，并改写 `ingest_project.py` 读取本体目录替代手写 `_ACTION_DEFINITIONS`。
 - **实施顺序**：
-  - `P2-01-order`（`0049`）→ `P2-01-orderexc`（`0050`）→ `P2-01-ship`（`0051`，整批事务发货 + FBA 仓强扣 `WAREHOUSE_REQUIRED`）→ `P2-01-return`（`0052`，`restock` 回溯原出库流水成本）→ `P2-01-carrier`（`0053`，承运商与分段运价卡）→ `P2-01-shipment`（`0054`，两段式在途仓流转与费用记录）→ `P2-01-tracking`（`0055`）→ `P2-01-freight`（`0056`）。
+  - `P2-01-order` / `P2-01-orderexc` / `P2-01-ship`（`0049`，整批事务发货 + FBA 仓强扣 `WAREHOUSE_REQUIRED`）→ `P2-01-return`（`0050`，`restock` 回溯原出库流水成本）→ `P2-01-carrier`（`0051`，承运商与分段运价卡）→ `P2-01-shipment` / `P2-01-tracking` / `P2-01-freight`（`0052`，五表一次性迁出及两段式在途仓流转）。
 
 ### 2.4 Stage 3C：补货、采购、通知与工作台 14 块（实际迁移 `0053`–`0060`）
 
