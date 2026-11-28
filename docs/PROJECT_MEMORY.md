@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-11-28（Asia/Shanghai） / Stage 3C-1 收尾 / `P2-02` 采购与供应商 8 块（`supplier`、`contract`、`po`、`rfq`、`receipt`、`preturn`、`score`、`statement` 共 **32 接口**，迁移 `0053`–`0057`，全库 **111 张业务表**，后端累计已实现 **239 个 `/api/v1` 接口**）全部通过逐块独立验收与隔离 SQLite 阶段门禁待 `--no-ff` 合入 `main`（MySQL 8.4 探测未配置，继续按路径 B 挂账），下一步由规划制定 `Stage 3C-2`（补货、站内通知与工作台报表 6 块 31 接口 + `P2` 全 115 接口包级关账）。
+> **最后更新：** 2026-11-28（Asia/Shanghai） / Stage 3C-2 与 P2 关账收尾 / `P2-02` 补货、站内通知与工作台报表 6 块（`demand`、`plan`、`notify`、`notifyset`、`dash`、`reports` 共 **31 接口**，迁移 `0058`–`0060`，全库 **120 张业务表**、单链头 `0060_dash_reports`，后端累计已实现 **270 个 `/api/v1` 接口** = P0+P1 155 + P2 115）与 P2 全 115 接口包级关账（`21 角色×AI` 矩阵、三路径一致性、跨模块集成闭环）全部通过隔离 SQLite 验证（MySQL 8.4 探测未配置，继续按路径 B 挂账），下一步进入 `Task 11: Stage 4 (FE-P2)`。
 
 ## 1. 项目定位
 
@@ -98,15 +98,16 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 
 ## 6. 当前状态
 
-核实时间：2026-11-28（Asia/Shanghai）。命令：`git log -n 10 --oneline`、`git worktree list`、`check_api_contract.py`。
+核实时间：2026-11-28（Asia/Shanghai）。命令：`git log -n 8 --oneline`、`check_doc_links.py`、`check_merge_guard.py`。
 
-- **main 基线：** `34e15214`（`Stage 3B-2` 合入完成 `P2-01` 13 块 52 接口 / 97 表 / 207 接口）→ 本次 `Stage 3C-1` 工作树 `stage3c1-proc` 收口（达 **111 张业务表**、**239 个 `/api/v1` 接口**）待 `--no-ff` 合入 `main`。
+- **main 基线：** `7de2c6ca`（`Stage 3C-1` 合入完成 `P2-02` 采购 8 块 32 接口 / 111 表 / 239 接口）→ `Stage 3C-2`（迁移 `0058`–`0060`，commit `edc2897b`–`b408070c` + `P2-CLOSE`）收口，全库 **120 张业务表**、单链头 `0060_dash_reports`、后端累计 **270 个 `/api/v1` 接口**（P0+P1 155 + P2 115）。
   - **Stage 1 (`P1-CLOSE / FIX-6`)** & **Stage 2 (`FE-P0P1`)**：P0+P1 后端 **155 接口**（74 表 / 45 迁移）及前端首批 **61 页**双跑验收已合入。
-  - **Stage 3A (`P2-00`) & Stage 3B (`P2-01`)**：已合入 `main @ 34e15214`（`0043`–`0052`，97 表，新增 52 接口达 207 接口）。
-  - **Stage 3C-1 (`P2-02` 采购与供应商 8 块 32 接口，`0053`–`0057`)**：`supplier`、`contract`、`po`、`rfq`、`receipt`、`preturn`、`score`、`statement` 已全部通过独立验收与隔离 SQLite 联合回归（全库 **111 表**、**239 个 `/api/v1` 接口**）。
-- **当前待执行队列**：将 `Stage 3C-1` 合入本地 `main` 后，交回规划制定 **`Stage 3C-2`**（`P2-02` 补货、站内通知与工作台报表 6 块 31 接口 + `P2` 全 115 接口包级关账）。
-- **MySQL 8.4 挂账项**：按 2026-11-27 拍板（路径 B），探测 `CROSSERP_MYSQL_TEST_URL`、`$env:TEMP\cx-pw\backend\mysql84\test-url.txt` 及 `127.0.0.1:3418` 均未配置/未启动，`Stage 1`–`Stage 3C-1` MySQL 8.4 迁移往返与 `-m db` 实测继续记为「未验证（待专用服务器部署就绪后补验）」并在此挂账。
-- **工作树状态**：`stage3c1-proc` 准备终审合入并拆除；不触碰 `~/.crosserp/`。
+  - **Stage 3A (`P2-00`) & Stage 3B (`P2-01`)**：已合入 `main`（`0043`–`0052`，97 表，累计 207 接口）。
+  - **Stage 3C-1 (`P2-02` 采购与供应商 8 块 32 接口，`0053`–`0057`)**：已合入 `main @ 7de2c6ca`（111 表，累计 239 接口）。
+  - **Stage 3C-2 (`P2-02` 补货通知工作台 6 块 31 接口，`0058`–`0060` + `P2-CLOSE`)**：`demand` (`edc2897b`)、`plan` (`20b4eb0c`)、`notify` (`e7bdc0bf`)、`notifyset` (`1199db76`)、`dash` (`f175781f`)、`reports` (`b408070c`) 与 P2 全 115 接口 `21角色×AI` 矩阵、三路径一致性、跨模块闭环验收均已通过隔离 SQLite 验证（全库 **120 张业务表**、**270 个 `/api/v1` 接口**）。
+- **当前待执行队列**：进入 **`Task 11: Stage 4 (FE-P2)`**，并行切换 `sales` / `inv` / `proc` / `logi` / `notify` / `dash` 前端 service 层（累计 109 页）并完成 `mock/real` 双跑验收。
+- **MySQL 8.4 挂账项**：按 2026-11-27 拍板（路径 B），探测 `CROSSERP_MYSQL_TEST_URL`、`$env:TEMP\cx-pw\backend\mysql84\test-url.txt` 及 `127.0.0.1:3418` 均未配置/未启动，`Stage 1`–`Stage 3C-2` MySQL 8.4 迁移往返与 `-m db` 实测继续记为「未验证（待专用服务器部署就绪后补验）」并在此挂账。
+- **工作树状态**：`stage3c2-t36-*` 完成 P2 关账验收后合入；不触碰 `~/.crosserp/`。
 
 ## 7. 自主决策记录摘要
 
@@ -177,6 +178,7 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 63. Stage 3B-2a（2026-11-28）：交付 `P2-01` 订单与售后 4 块 12 接口（迁移 `0049`–`0050`，全仓 90 表，后端累计 `178 + 12 = 190` 个 `/api/v1` 接口）：`0049` 建 `sales_order`/`sales_order_line`/`order_exception` 并聚合回填 `order_line`（回填后 `order_line` 只读保留）、`ingest_project` 改由 `_CATALOG` 自动构建并投射至 `SalesOrder`；全写接口严格将存在性(404)与店铺/仓库双维范围(403)前置在 `find_action_replay` 之前并按需在 `replay is None` 后补齐基线 `EntityVersion`；`0050` 建 `sales_return`/`sales_return_line`，`restock` 按原 `sales_order_ship` 流水比例整数舍入追溯入库成本（缺原流水 `422 ORIGINAL_ISSUE_MISSING`），支持 `SalesReturn.cancel` 24h 撤销与 `SalesReturn.dispose` 高风险审批；MySQL 8.4 继续按路径 B 挂账待专用服务器补验。
 64. Stage 3B-2b（2026-11-28）：交付 `P2-01` 头程物流 4 块 17 接口（迁移 `0051`–`0052`，全仓 97 表，后端累计 `190 + 17 = 207` 个 `/api/v1` 接口，`P2-01` 全包 13 块 52 接口闭环）：`0051` 建 `carrier`/`rate_card`（5 个 medium 动作 24h 撤销）；`0052` 一次性建齐 `shipment`/`shipment_line`/`shipment_charge`/`tracking_event`/`freight_check` 五表，实现双仓(`originWarehouseId` ∩ `destinationWarehouseId`)范围前置、禁 `transit` 仓、两段 `TRANSIT_WAREHOUSE_ID` 在途库存等额结转、外币 `FX_RATE_REQUIRED` 与匹配 `RateCard` 自动生成 `FreightCheck`；`TrackingEvent.classify` 归类 `delay`/`lost`/`returned` 自动对关联 `SalesOrder` 幂等生成 `OrderException`；`ingest_project` 接入 `TrackingEvent` 与 `FreightCheck.billed` 投射，外部账单遇未知 `shipmentId` 于内层 `dispatch` 前写 `CleansingIssue(kind="unmatched_shipment")` 并跳过不新建运单；同步修订 `PLAN.md` 与 `MASTER_PLAN.md` 微批次接口账目为 `23 + 29 + 63 = 115`；MySQL 8.4 继续按路径 B 挂账待专用服务器补验。
 65. Stage 3C-1（2026-11-28）：交付 `P2-02` 采购与供应商 8 块 32 接口（迁移 `0053`–`0057`，全仓 111 表，后端累计 `207 + 32 = 239` 个 `/api/v1` 接口）：按实体依赖调整实施顺序为 `supplier` → `contract` → `po` → `rfq`（含 `notification` 表，`Rfq.send` 仅记 `not_sent` 并写 `kind="rfq_recorded"` 站内通知）→ `receipt`（`0057` 一次性建齐收货/退货/评分/对账单 6 表）→ `preturn`（07 A-5.1 扣减与 `NEGATIVE_STOCK_DENIED` 回滚）→ `score`（90 UTC 日纯有理数加权，无数据不写 `score`）→ `statement`（北京月余额统计，`submit`/`dispute` 不生成应付）；全采购接口统一前置 `store_scope` + `warehouse_scope` 拦截未实现维度及空仓写动作 403；MySQL 8.4 继续按路径 B 挂账待专用服务器补验。
+66. Stage 3C-2（2026-11-28）：交付 `P2-02` 补货、站内通知与工作台报表 6 块 31 接口（迁移 `0058`–`0060`，全仓 120 表，单链头 `0060_dash_reports`，后端累计 `239 + 31 = 270` 个 `/api/v1` 接口，完成 `P2` 全 115 接口收口）：`0058` 建补货 3 表支持需求因子/规范化 JSON `inputHash` 试算 Job/安全库存预警联动与 `Notification(kind="replenishment")` 自动写入，`notify` 复用 `0056` 并打通 `CleansingIssue.escalate` 站内通知与 24h 撤销清理，`0059` 建通知订阅规则渠道 4 表并实现密钥只写不回显及 `NotifyChannel.test`（`not_sent`），`0060` 建报表 2 表并实现先滤后计工作台与闭集 `sourceEntity` 导出；并行完成 P2 全 115 接口 `21角色×AI` 矩阵、三路径一致性与跨模块集成闭环，将 `docs/tasks/p2/PLAN.md` 实际迁移号修正为 `0043`–`0060`；MySQL 8.4 继续按路径 B 挂账待专用服务器补验。
 
 ## 8. 更新规则
 
