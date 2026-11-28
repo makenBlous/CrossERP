@@ -33,6 +33,7 @@ from crosserp.db.schema import (
     Listing,
     Match,
     Notification,
+    NotifyChannel,
     OrderException,
     OrderLine,
     PurchaseContract,
@@ -118,6 +119,8 @@ class CatalogUndoRestore:
             return frozenset({"status", "handler", "version"})
         if entity_type == "Notification":
             return frozenset({"status", "readAt"})
+        if entity_type == "NotifyChannel":
+            return frozenset({"lastTestedAt", "lastTestDelivery"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -289,6 +292,23 @@ def _notification_restore(session: Session, entity_id: str, before: dict[str, An
             if raw_read_at is None
             else datetime.fromisoformat(str(raw_read_at)).astimezone(UTC)
         )
+    session.flush()
+
+
+def _notify_channel_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退通知渠道最近测试状态."""
+    row = session.get(NotifyChannel, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+    if "lastTestedAt" in before and before["lastTestedAt"] is not None:
+        row.last_tested_at = datetime.fromisoformat(str(before["lastTestedAt"])).astimezone(UTC)
+    else:
+        row.last_tested_at = None
+    if "lastTestDelivery" in before and before["lastTestDelivery"] is not None:
+        row.last_test_delivery = str(before["lastTestDelivery"])
+    else:
+        row.last_test_delivery = None
+    _touch(row, bump_version=True)
     session.flush()
 
 
@@ -1543,6 +1563,7 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "Rfq": _rfq_restore,
     "CleansingIssue": _cleansing_issue_restore,
     "Notification": _notification_restore,
+    "NotifyChannel": _notify_channel_restore,
 }
 _MODEL = {
     "Brand": Brand,

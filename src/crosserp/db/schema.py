@@ -1373,6 +1373,95 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
 
 
+class NotifySubscriptionSet(Base):
+    """用户通知订阅集合版本表。"""
+
+    __tablename__ = "notify_subscription_set"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("app_user.id"), primary_key=True, nullable=False
+    )
+    list_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class NotifySubscription(Base):
+    """用户站内通知订阅明细表。"""
+
+    __tablename__ = "notify_subscription"
+    __table_args__ = (
+        CheckConstraint(
+            "channel IN ('in_app')",
+            name="channel",
+        ),
+        UniqueConstraint(
+            "user_id",
+            "event_type",
+            "channel",
+            name="uq_notify_subscription_user_event_channel",
+        ),
+        Index("ix_notify_subscription_user_id", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("app_user.id"), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class NotifyRule(Base):
+    """系统通知规则配置表。"""
+
+    __tablename__ = "notify_rule"
+    __table_args__ = (
+        CheckConstraint(
+            "min_severity IS NULL OR min_severity IN ('info', 'warning')",
+            name="min_severity",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    event_type: Mapped[str] = mapped_column(String(128), unique=True, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    min_severity: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class NotifyChannel(Base):
+    """通知渠道配置表 (密钥仅存 SHA-256 摘要 secret_digest)。"""
+
+    __tablename__ = "notify_channel"
+    __table_args__ = (
+        CheckConstraint(
+            "plugin IN ('feishu', 'wecom', 'dingtalk', 'email', 'webhook')",
+            name="plugin",
+        ),
+        Index("ix_notify_channel_plugin", "plugin"),
+        Index("ix_notify_channel_enabled", "enabled"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    plugin: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    endpoint_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    app_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    secret_digest: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    last_tested_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    last_test_delivery: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
 class PurchaseReceipt(Base):
     """采购收货单主表。"""
 
