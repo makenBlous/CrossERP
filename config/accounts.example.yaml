@@ -23,7 +23,7 @@ accounts:
   bank_deposit:
     code: "待会计核实-银行存款"
     name: "银行存款"
-    direction: debit
+    direction: either
   refund_revenue:
     code: "待会计核实-主营业务收入冲减"
     name: "主营业务收入冲减"
@@ -32,3 +32,67 @@ accounts:
     code: "待会计核实-平台费用冲回"
     name: "平台费用冲回"
     direction: credit
+  inventory:
+    code: "待会计核实-库存商品"
+    name: "库存商品"
+    direction: either
+  inventory_in_transit:
+    code: "待会计核实-在途物资"
+    name: "在途物资"
+    direction: either
+  grni:
+    code: "待会计核实-暂估应付"
+    name: "暂估应付"
+    direction: either
+  ap:
+    code: "待会计核实-应付账款"
+    name: "应付账款"
+    direction: either
+  landed_cost_clearing:
+    code: "待会计核实-计入存货的费用"
+    name: "计入存货的费用"
+    direction: either
+  cogs:
+    code: "待会计核实-主营业务成本"
+    name: "主营业务成本"
+    direction: either
+  fba_fee:
+    code: "待会计核实-FBA配送费"
+    name: "FBA配送费"
+    direction: debit
+  bank_charge:
+    code: "待会计核实-银行手续费"
+    name: "银行手续费"
+    direction: debit
+  platform_reserve:
+    code: "待会计核实-平台预留款"
+    name: "平台预留款"
+    direction: either
+  fx_unrealized:
+    code: "待会计核实-未实现汇兑损益"
+    name: "未实现汇兑损益"
+    direction: either
+  current_year_profit:
+    code: "待会计核实-本年利润"
+    name: "本年利润"
+    direction: either
+  opening_equity:
+    code: "待会计核实-期初余额对方"
+    name: "期初余额对方"
+    direction: either
+  inventory_gain:
+    code: "待会计核实-盘盈"
+    name: "盘盈"
+    direction: credit
+  inventory_loss:
+    code: "待会计核实-盘亏及报废"
+    name: "盘亏及报废"
+    direction: debit
+  vat_output:
+    code: "待会计核实-应交增值税销项"
+    name: "应交增值税销项"
+    direction: credit
+  vat_input:
+    code: "待会计核实-应交增值税进项"
+    name: "应交增值税进项"
+    direction: debit

@@ -1699,6 +1699,13 @@ class Settlement(Base):
     total: Mapped[Decimal] = mapped_column(Money4())
     currency: Mapped[str] = mapped_column(String(3))
     source_batch_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("import_batch.id"))
+    source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="file", server_default="file"
+    )
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="imported", server_default="imported"
+    )
+    voucher_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
 
 
 class SettlementLine(Base):
@@ -1801,6 +1808,7 @@ class Issue(Base):
     detail_json: Mapped[Any] = mapped_column(JSON())
     status: Mapped[str] = mapped_column(_KIND)
     resolution_note: Mapped[str | None] = mapped_column(String(2000))
+    tags_json: Mapped[Any | None] = mapped_column(JSON(), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UtcDateTime())
 
 
@@ -1994,6 +2002,7 @@ class Voucher(Base):
 
     __tablename__ = "voucher"
     __table_args__ = (
+        UniqueConstraint("voucher_no", name="uq_voucher_voucher_no"),
         Index("ix_voucher_store_period", "store_id", "period"),
         CheckConstraint(
             "total_debit >= 0 AND total_credit >= 0", name="voucher_totals_nonnegative"
@@ -2001,18 +2010,33 @@ class Voucher(Base):
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    store_id: Mapped[uuid.UUID] = mapped_column(Uuid(), ForeignKey("store.id"))
+    voucher_no: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    store_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("store.id"), nullable=True
+    )
     period: Mapped[str] = mapped_column(String(7))
     source_type: Mapped[str] = mapped_column(String(32))
     source_id: Mapped[str] = mapped_column(String(128))
     state: Mapped[str] = mapped_column(String(16))
+    docstatus: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    origin: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="human", server_default="human"
+    )
+    on_behalf_of: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    reverses_voucher_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    reversed_by_voucher_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    replaces_voucher_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    adjusts_voucher_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    company_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
     currency: Mapped[str] = mapped_column(String(3))
     total_debit: Mapped[Decimal] = mapped_column(Money4())
     total_credit: Mapped[Decimal] = mapped_column(Money4())
     inputs_hash: Mapped[str] = mapped_column(String(64))
     accounts_hash: Mapped[str] = mapped_column(String(64))
+    provenance_json: Mapped[Any | None] = mapped_column(JSON(), nullable=True)
     created_by: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime())
+    updated_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
 
 
 class VoucherLine(Base):
@@ -2701,6 +2725,396 @@ class IamSystemSetting(Base):
     value: Mapped[Any] = mapped_column(JSON(), default=dict)
     updated_by: Mapped[uuid.UUID | None] = mapped_column(Uuid())
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime())
+
+
+class FxRateDaily(Base):
+    """日汇率表。"""
+
+    __tablename__ = "fx_rate_daily"
+    __table_args__ = (
+        UniqueConstraint("rate_date", "from_ccy", "to_ccy", name="uq_fx_rate_daily_date_ccy"),
+        CheckConstraint("rate_num > 0 AND rate_den > 0", name="positive"),
+        Index("ix_fx_rate_daily_rate_date", "rate_date"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    rate_date: Mapped[date] = mapped_column(Date(), nullable=False)
+    from_ccy: Mapped[str] = mapped_column(String(8), nullable=False)
+    to_ccy: Mapped[str] = mapped_column(String(8), nullable=False)
+    rate_num: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    rate_den: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    source: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class SettlementSplitLine(Base):
+    """平台结算清分行。"""
+
+    __tablename__ = "settlement_split_line"
+    __table_args__ = (
+        Index("ix_settlement_split_line_settlement_id", "settlement_id"),
+        Index("ix_settlement_split_line_bucket", "bucket"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    settlement_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("settlement.id"), nullable=False
+    )
+    bucket: Mapped[str] = mapped_column(String(64), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    amount_fc: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    amount_cny: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    rate_text: Mapped[str] = mapped_column(String(32), nullable=False)
+    fee_map_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    raw_row_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("raw_row.id"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class CashTransaction(Base):
+    """资金流水。"""
+
+    __tablename__ = "cash_transaction"
+    __table_args__ = (
+        Index("ix_cash_transaction_store_id", "store_id"),
+        Index("ix_cash_transaction_value_date", "value_date"),
+        Index("ix_cash_transaction_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    store_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("store.id"), nullable=True
+    )
+    account_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    base_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    value_date: Mapped[date] = mapped_column(Date(), nullable=False)
+    counterparty: Mapped[str] = mapped_column(String(128), nullable=False)
+    reference_no: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    matched_ref: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class Clearing(Base):
+    """收付款核销单。"""
+
+    __tablename__ = "clearing"
+    __table_args__ = (
+        Index("ix_clearing_store_id", "store_id"),
+        Index("ix_clearing_settlement_id", "settlement_id"),
+        Index("ix_clearing_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    store_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("store.id"), nullable=True
+    )
+    settlement_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("settlement.id"), nullable=True
+    )
+    cash_txn_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("cash_transaction.id"), nullable=True
+    )
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    bank_charge: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    fx_diff: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    rule_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    queue_status: Mapped[str] = mapped_column(String(24), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    items_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    voucher_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("voucher.id"), nullable=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class AccountingPeriod(Base):
+    """会计期间。"""
+
+    __tablename__ = "accounting_period"
+    __table_args__ = (
+        UniqueConstraint("period", name="uq_accounting_period_period"),
+        CheckConstraint(
+            "status IN ('open', 'closing', 'closed', 'reopen_requested', 'reopened')",
+            name="status",
+        ),
+        Index("ix_accounting_period_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    period: Mapped[str] = mapped_column(String(7), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    checklist_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    closed_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), nullable=True)
+    closing_voucher_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    reopen_request_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class PeriodReopenRequest(Base):
+    """反结账申请。"""
+
+    __tablename__ = "period_reopen_request"
+    __table_args__ = (
+        Index("ix_period_reopen_request_period", "period"),
+        Index("ix_period_reopen_request_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    period: Mapped[str] = mapped_column(String(7), nullable=False)
+    reason: Mapped[str] = mapped_column(String(2000), nullable=False)
+    impact_text: Mapped[str] = mapped_column(String(2000), nullable=False)
+    affected_voucher_ids_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    requested_by: Mapped[uuid.UUID] = mapped_column(Uuid(), nullable=False)
+    closed_by_snapshot: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    reversal_voucher_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class CogsRun(Base):
+    """成本结转运行。"""
+
+    __tablename__ = "cogs_run"
+    __table_args__ = (
+        Index("ix_cogs_run_store_period", "store_id", "period"),
+        Index("ix_cogs_run_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    store_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("store.id"), nullable=True
+    )
+    period: Mapped[str] = mapped_column(String(7), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    voucher_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("voucher.id"), nullable=True
+    )
+    total_cost: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    lines_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class FxRevaluation(Base):
+    """期末未实现汇兑重估。"""
+
+    __tablename__ = "fx_revaluation"
+    __table_args__ = (
+        Index("ix_fx_revaluation_period", "period"),
+        Index("ix_fx_revaluation_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    period: Mapped[str] = mapped_column(String(7), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    base_currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    base_cny: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    revalued_cny: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    diff_cny: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    rate_text: Mapped[str] = mapped_column(String(32), nullable=False)
+    reversal_policy: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    voucher_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("voucher.id"), nullable=True
+    )
+    reversal_voucher_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("voucher.id"), nullable=True
+    )
+    details_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class LandedCostVoucher(Base):
+    """到岸成本分摊单。"""
+
+    __tablename__ = "landed_cost_voucher"
+    __table_args__ = (
+        Index("ix_landed_cost_voucher_shipment_id", "shipment_id"),
+        Index("ix_landed_cost_voucher_period", "period"),
+        Index("ix_landed_cost_voucher_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    shipment_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("shipment.id"), nullable=False
+    )
+    store_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("store.id"), nullable=True
+    )
+    period: Mapped[str] = mapped_column(String(7), nullable=False)
+    basis: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    docstatus: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    total_cost: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    tail_difference: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    voucher_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("voucher.id"), nullable=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class LandedCostCharge(Base):
+    """到岸成本费用项。"""
+
+    __tablename__ = "landed_cost_charge"
+    __table_args__ = (Index("ix_landed_cost_charge_lcv_id", "lcv_id"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    lcv_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("landed_cost_voucher.id"), nullable=False
+    )
+    charge_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    amount_fc: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    rate_text: Mapped[str] = mapped_column(String(32), nullable=False)
+    amount_cny: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    basis: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class LandedCostAllocation(Base):
+    """到岸成本分摊明细行。"""
+
+    __tablename__ = "landed_cost_allocation"
+    __table_args__ = (
+        Index("ix_landed_cost_allocation_lcv_id", "lcv_id"),
+        Index("ix_landed_cost_allocation_warehouse_sku", "warehouse_id", "internal_sku"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    lcv_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("landed_cost_voucher.id"), nullable=False
+    )
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("batch.id"), nullable=True
+    )
+    internal_sku: Mapped[str] = mapped_column(String(64), nullable=False)
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=False
+    )
+    weight: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    qty_total: Mapped[int] = mapped_column(Integer, nullable=False)
+    qty_sold: Mapped[int] = mapped_column(Integer, nullable=False)
+    qty_on_hand: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    to_stock: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    to_cogs: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    tail_flag: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class OpeningBatch(Base):
+    """期初批次。"""
+
+    __tablename__ = "opening_batch"
+    __table_args__ = (
+        Index("ix_opening_batch_period", "period"),
+        Index("ix_opening_batch_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    as_of: Mapped[date] = mapped_column(Date(), nullable=False)
+    period: Mapped[str] = mapped_column(String(7), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    trial_debit: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    trial_credit: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    stock_total: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    source_batch_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("import_batch.id"), nullable=True
+    )
+    voucher_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("voucher.id"), nullable=True
+    )
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    balances_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=list)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+
+
+class OpeningStockLine(Base):
+    """期初库存明细行。"""
+
+    __tablename__ = "opening_stock_line"
+    __table_args__ = (Index("ix_opening_stock_line_batch_id", "batch_id"),)
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    batch_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("opening_batch.id"), nullable=False
+    )
+    warehouse_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=False
+    )
+    internal_sku: Mapped[str] = mapped_column(String(64), nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    lot_no: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class OpeningInvoiceLine(Base):
+    """期初应收应付行。"""
+
+    __tablename__ = "opening_invoice_line"
+    __table_args__ = (
+        CheckConstraint("side IN ('ar', 'ap')", name="side"),
+        Index("ix_opening_invoice_line_batch_id", "batch_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    batch_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("opening_batch.id"), nullable=False
+    )
+    store_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("store.id"), nullable=True
+    )
+    side: Mapped[str] = mapped_column(String(8), nullable=False)
+    partner_ref: Mapped[str] = mapped_column(String(128), nullable=False)
+    doc_no: Mapped[str] = mapped_column(String(64), nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    amount_fc: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    amount_cny: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    due_on: Mapped[date | None] = mapped_column(Date(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
 
 
 V01_TABLES: frozenset[str] = frozenset(Base.metadata.tables)

@@ -34,7 +34,7 @@ class VoucherDraft:
     """借贷平衡的凭证草稿。"""
 
     id: UUID | None
-    store_id: UUID
+    store_id: UUID | None
     period: str
     source_type: str
     source_id: str

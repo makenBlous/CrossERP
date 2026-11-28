@@ -4,22 +4,33 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.approval.payload import compute as compute_payload
 from crosserp.approval.service import hash_token, mark_exported
 from crosserp.approval.state import ApprovalState
 from crosserp.audit.log import append
 from crosserp.core.errors import CrossErpError
-from crosserp.db.schema import Approval, ExportArtifact, Voucher
+from crosserp.db.schema import (
+    AccountingPeriod,
+    Approval,
+    EntityVersion,
+    ExportArtifact,
+    Voucher,
+    VoucherLine,
+)
 from crosserp.ledger.targets.base import LedgerTarget
-from crosserp.vouchers.accounts import AccountMapping
+from crosserp.vouchers.accounts import AccountMapping, is_placeholder_code, read_account_chart
 from crosserp.vouchers.model import VoucherDraft, VoucherLineDraft
 from crosserp.vouchers.service import save_draft
 
@@ -292,3 +303,522 @@ def _target(target_id: str) -> LedgerTarget:
 
         return GenericXlsxTarget()
     raise ApprovalRequired("UNKNOWN_TARGET", f"不支持的写出目标 {target_id}")
+
+
+# 07 §0.3.1 演示建议数字编码与中文名(真实使用前需会计核实)
+P3_DEMO_ACCOUNTS: dict[str, AccountMapping] = {
+    "bank_deposit": AccountMapping("bank_deposit", "1002", "银行存款", "either"),
+    "platform_receivable": AccountMapping("platform_receivable", "1122", "应收账款-平台", "either"),
+    "platform_reserve": AccountMapping("platform_reserve", "1231", "其他应收款-平台预留", "either"),
+    "inventory_in_transit": AccountMapping("inventory_in_transit", "1402", "在途物资", "either"),
+    "inventory": AccountMapping("inventory", "1405", "库存商品", "either"),
+    "landed_cost_clearing": AccountMapping(
+        "landed_cost_clearing", "1405.99", "计入存货的费用", "either"
+    ),
+    "inventory_gain": AccountMapping("inventory_gain", "1901.01", "待处理财产损溢-盘盈", "credit"),
+    "inventory_loss": AccountMapping(
+        "inventory_loss", "1901.02", "待处理财产损溢-盘亏及报废", "debit"
+    ),
+    "ap": AccountMapping("ap", "2202", "应付账款", "either"),
+    "grni": AccountMapping("grni", "2202.01", "应付账款-暂估", "either"),
+    "vat_output": AccountMapping("vat_output", "2221.01", "应交税费-应交增值税(销项)", "credit"),
+    "vat_input": AccountMapping("vat_input", "2221.02", "应交税费-应交增值税(进项)", "debit"),
+    "opening_equity": AccountMapping("opening_equity", "3103", "期初余额对方", "either"),
+    "current_year_profit": AccountMapping("current_year_profit", "4103", "本年利润", "either"),
+    "sales_revenue": AccountMapping("sales_revenue", "6001", "主营业务收入", "credit"),
+    "refund_revenue": AccountMapping("refund_revenue", "6001.01", "主营业务收入冲减", "debit"),
+    "cogs": AccountMapping("cogs", "6401", "主营业务成本", "either"),
+    "platform_fee": AccountMapping("platform_fee", "6601.01", "销售费用-平台佣金", "debit"),
+    "ad_cost": AccountMapping("ad_cost", "6601.02", "销售费用-广告费", "debit"),
+    "refund_fee": AccountMapping("refund_fee", "6601.03", "平台费用冲回", "credit"),
+    "fba_fee": AccountMapping("fba_fee", "6601.04", "销售费用-FBA配送费", "debit"),
+    "fx_diff": AccountMapping("fx_diff", "6603.01", "财务费用-已实现汇兑损益", "either"),
+    "bank_charge": AccountMapping("bank_charge", "6603.02", "财务费用-银行手续费", "debit"),
+    "fx_unrealized": AccountMapping(
+        "fx_unrealized", "6603.03", "财务费用-未实现汇兑损益", "either"
+    ),
+}
+
+
+def resolve_posting_accounts(*, allow_placeholder: bool = False) -> dict[str, AccountMapping]:
+    """解析过账科目映射; 若 CROSSERP_ACCOUNTS_FILE 存在则优先读取并在过账前拦截占位码."""
+    configured = (
+        os.environ["CROSSERP_ACCOUNTS_FILE"].strip()
+        if "CROSSERP_ACCOUNTS_FILE" in os.environ
+        else ""
+    )
+    if configured:
+        path = Path(configured).expanduser()
+        if path.is_file():
+            accounts, _digest = read_account_chart(path)
+            if not allow_placeholder:
+                for mapping in accounts.values():
+                    if is_placeholder_code(mapping.code):
+                        raise APIError(
+                            ErrorCode.PLACEHOLDER_ACCOUNT_CODE,
+                            f"科目 {mapping.key} 使用占位编码 {mapping.code}, 不能过账",
+                            details={"accountKey": mapping.key, "code": mapping.code},
+                            status_code=422,
+                        )
+            merged = dict(P3_DEMO_ACCOUNTS)
+            merged.update(accounts)
+            return merged
+    return dict(P3_DEMO_ACCOUNTS)
+
+
+def _validate_lines_balance(lines: Sequence[VoucherLineDraft]) -> tuple[Decimal, Decimal]:
+    if not lines:
+        raise APIError(ErrorCode.LEDGER_UNBALANCED, "凭证至少需要一条分录", status_code=422)
+    total_debit = Decimal("0")
+    total_credit = Decimal("0")
+    for line in lines:
+        if line.debit < 0 or line.credit < 0:
+            raise APIError(ErrorCode.LEDGER_UNBALANCED, "分录金额不能为负数", status_code=422)
+        if line.debit > 0 and line.credit > 0:
+            raise APIError(
+                ErrorCode.LEDGER_UNBALANCED, "一条分录不能同时有借方和贷方", status_code=422
+            )
+        if line.debit == 0 and line.credit == 0:
+            raise APIError(ErrorCode.LEDGER_UNBALANCED, "分录借贷不能同时为零", status_code=422)
+        total_debit += line.debit
+        total_credit += line.credit
+    if total_debit != total_credit:
+        raise APIError(
+            ErrorCode.LEDGER_UNBALANCED,
+            f"凭证借贷不平: 借方 {total_debit} != 贷方 {total_credit}",
+            details={"totalDebit": str(total_debit), "totalCredit": str(total_credit)},
+            status_code=422,
+        )
+    return total_debit, total_credit
+
+
+def _check_period_open(session: Session, period: str, *, allow_closed_period: bool) -> None:
+    period_row = session.scalar(select(AccountingPeriod).where(AccountingPeriod.period == period))
+    if period_row is not None and period_row.status == "closed" and not allow_closed_period:
+        raise APIError(
+            ErrorCode.PERIOD_CLOSED,
+            f"会计期间 {period} 已结账",
+            details={"period": period},
+            status_code=409,
+        )
+
+
+def _voucher_hashes(
+    *,
+    store_id: UUID | None,
+    period: str,
+    source_type: str,
+    source_id: str,
+    currency: str,
+    reverses_voucher_id: UUID | None,
+    adjusts_voucher_id: UUID | None,
+    lines: Sequence[VoucherLineDraft],
+) -> tuple[str, str]:
+    inputs_hash = _digest(
+        {
+            "storeId": None if store_id is None else str(store_id),
+            "period": period,
+            "sourceType": source_type,
+            "sourceId": source_id,
+            "currency": currency,
+            "reversesVoucherId": None if reverses_voucher_id is None else str(reverses_voucher_id),
+            "adjustsVoucherId": None if adjusts_voucher_id is None else str(adjusts_voucher_id),
+            "lines": [
+                {
+                    "lineNo": line.line_no,
+                    "accountKey": line.account_key,
+                    "accountCode": line.account_code,
+                    "debit": str(line.debit),
+                    "credit": str(line.credit),
+                    "summary": line.summary,
+                    "sourceRef": line.source_ref,
+                }
+                for line in lines
+            ],
+        }
+    )
+    accounts_hash = _digest(
+        {line.account_key: {"code": line.account_code, "name": line.account_name} for line in lines}
+    )
+    return inputs_hash, accounts_hash
+
+
+def _snapshot_voucher(row: Voucher, lines: Sequence[VoucherLine]) -> dict[str, Any]:
+    return {
+        "id": str(row.id),
+        "voucherNo": row.voucher_no,
+        "period": row.period,
+        "state": row.state,
+        "docstatus": row.docstatus,
+        "totalDebit": str(row.total_debit),
+        "totalCredit": str(row.total_credit),
+        "inputsHash": row.inputs_hash,
+        "accountsHash": row.accounts_hash,
+        "lines": [
+            {
+                "lineNo": line.line_no,
+                "accountKey": line.account_key,
+                "accountCode": line.account_code,
+                "debit": str(line.debit),
+                "credit": str(line.credit),
+                "summary": line.summary,
+                "sourceRef": line.source_ref,
+            }
+            for line in lines
+        ],
+    }
+
+
+def create_balanced_voucher_draft(
+    session: Session,
+    *,
+    store_id: UUID | None,
+    period: str,
+    source_type: str,
+    source_id: str,
+    currency: str,
+    origin: str,
+    created_by: str,
+    on_behalf_of: UUID | None,
+    reverses_voucher_id: UUID | None,
+    adjusts_voucher_id: UUID | None,
+    lines: Sequence[VoucherLineDraft],
+    allow_closed_period: bool,
+    provenance_json: dict[str, Any] | None,
+) -> Voucher:
+    """P3 唯一凭证草稿创建入口: 校验借贷平衡、期间开放与同来源去重, 并写初始 EntityVersion."""
+    total_debit, total_credit = _validate_lines_balance(lines)
+    _check_period_open(session, period, allow_closed_period=allow_closed_period)
+
+    store_clause = Voucher.store_id.is_(None) if store_id is None else Voucher.store_id == store_id
+    existing = session.scalar(
+        select(Voucher).where(
+            store_clause,
+            Voucher.period == period,
+            Voucher.source_type == source_type,
+            Voucher.source_id == source_id,
+            Voucher.state.notin_(("void", "reversed")),
+        )
+    )
+    if existing is not None:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "同一来源已有未作废或未冲销凭证",
+            details={
+                "sourceType": source_type,
+                "sourceId": source_id,
+                "existingId": str(existing.id),
+            },
+            status_code=409,
+        )
+
+    inputs_hash, accounts_hash = _voucher_hashes(
+        store_id=store_id,
+        period=period,
+        source_type=source_type,
+        source_id=source_id,
+        currency=currency,
+        reverses_voucher_id=reverses_voucher_id,
+        adjusts_voucher_id=adjusts_voucher_id,
+        lines=lines,
+    )
+    row_id = uuid4()
+    now = datetime.now(UTC)
+    voucher_no = f"VCH-{period.replace('-', '')}-{row_id.hex[:8].upper()}"
+    row = Voucher(
+        id=row_id,
+        voucher_no=voucher_no,
+        store_id=store_id,
+        period=period,
+        source_type=source_type,
+        source_id=source_id,
+        state="draft",
+        docstatus=0,
+        origin=origin,
+        on_behalf_of=on_behalf_of,
+        reverses_voucher_id=reverses_voucher_id,
+        reversed_by_voucher_id=None,
+        replaces_voucher_id=None,
+        adjusts_voucher_id=adjusts_voucher_id,
+        company_id=None,
+        currency=currency,
+        total_debit=total_debit,
+        total_credit=total_credit,
+        inputs_hash=inputs_hash,
+        accounts_hash=accounts_hash,
+        provenance_json=provenance_json,
+        created_by=created_by,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(row)
+    session.flush()
+
+    line_rows: list[VoucherLine] = []
+    for line in lines:
+        line_row = VoucherLine(
+            id=uuid4(),
+            voucher_id=row.id,
+            line_no=line.line_no,
+            account_key=line.account_key,
+            account_code=line.account_code,
+            account_name=line.account_name,
+            debit=line.debit,
+            credit=line.credit,
+            summary=line.summary,
+            source_ref=line.source_ref,
+        )
+        session.add(line_row)
+        line_rows.append(line_row)
+    session.flush()
+
+    snapshot = _snapshot_voucher(row, line_rows)
+    session.add(
+        EntityVersion(
+            id=uuid4(),
+            entity_type="Voucher",
+            entity_id=str(row.id),
+            version=1,
+            changed_at=now,
+            actor_type="agent" if origin == "agent" else "human",
+            actor_id=None,
+            on_behalf_of=on_behalf_of,
+            channel="web",
+            action_id="Voucher.create",
+            before_json=None,
+            after_json=snapshot,
+            diff_json=snapshot,
+        )
+    )
+    session.flush()
+    return row
+
+
+def revise_voucher_draft(
+    session: Session,
+    *,
+    voucher_id: UUID,
+    period: str,
+    lines: Sequence[VoucherLineDraft],
+    updated_by: str,
+) -> tuple[dict[str, Any], Voucher]:
+    """修改 draft 或 rejected 状态凭证分录并重置为 draft."""
+    row = session.get(Voucher, voucher_id)
+    if row is None:
+        raise not_found(message="凭证不存在")
+    if row.state not in {"draft", "rejected"}:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            f"凭证当前状态 {row.state} 不允许修改",
+            details={"state": row.state},
+            status_code=409,
+        )
+    _check_period_open(session, period, allow_closed_period=False)
+    total_debit, total_credit = _validate_lines_balance(lines)
+
+    old_lines = list(
+        session.scalars(
+            select(VoucherLine)
+            .where(VoucherLine.voucher_id == row.id)
+            .order_by(VoucherLine.line_no)
+        )
+    )
+    before_dict = _snapshot_voucher(row, old_lines)
+    before_dict["updatedBy"] = updated_by
+
+    session.execute(delete(VoucherLine).where(VoucherLine.voucher_id == row.id))
+    session.flush()
+
+    for line in lines:
+        session.add(
+            VoucherLine(
+                id=uuid4(),
+                voucher_id=row.id,
+                line_no=line.line_no,
+                account_key=line.account_key,
+                account_code=line.account_code,
+                account_name=line.account_name,
+                debit=line.debit,
+                credit=line.credit,
+                summary=line.summary,
+                source_ref=line.source_ref,
+            )
+        )
+
+    inputs_hash, accounts_hash = _voucher_hashes(
+        store_id=row.store_id,
+        period=period,
+        source_type=row.source_type,
+        source_id=row.source_id,
+        currency=row.currency,
+        reverses_voucher_id=row.reverses_voucher_id,
+        adjusts_voucher_id=row.adjusts_voucher_id,
+        lines=lines,
+    )
+    row.period = period
+    row.total_debit = total_debit
+    row.total_credit = total_credit
+    row.inputs_hash = inputs_hash
+    row.accounts_hash = accounts_hash
+    row.state = "draft"
+    row.docstatus = 0
+    row.updated_at = datetime.now(UTC)
+    session.flush()
+    return before_dict, row
+
+
+def post_approved_voucher(
+    session: Session,
+    *,
+    voucher_id: UUID,
+    approval: Approval | None,
+    allow_closed_period: bool,
+) -> Voucher:
+    """唯一凭证过账出口: 严检审批状态、分录平衡、非占位编码与期间状态, 同步冲销原凭证."""
+    if approval is None or approval.state not in {
+        ApprovalState.APPROVED.value,
+        "auto_effective",
+        "initiator_confirmed",
+    }:
+        raise APIError(ErrorCode.FORBIDDEN, "未通过审批不能过账", status_code=403)
+
+    row = session.get(Voucher, voucher_id)
+    if row is None:
+        raise not_found(message="凭证不存在")
+    if row.state not in {"draft", "pending", "approved"}:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            f"凭证当前状态 {row.state} 不能过账",
+            details={"state": row.state},
+            status_code=409,
+        )
+
+    lines = list(
+        session.scalars(
+            select(VoucherLine)
+            .where(VoucherLine.voucher_id == row.id)
+            .order_by(VoucherLine.line_no)
+        )
+    )
+    if not lines:
+        raise APIError(ErrorCode.LEDGER_UNBALANCED, "凭证无分录, 不能过账", status_code=422)
+
+    total_debit = Decimal("0")
+    total_credit = Decimal("0")
+    for line in lines:
+        if line.debit < 0 or line.credit < 0:
+            raise APIError(ErrorCode.LEDGER_UNBALANCED, "分录金额不能为负数", status_code=422)
+        if (line.debit > 0 and line.credit > 0) or (line.debit == 0 and line.credit == 0):
+            raise APIError(
+                ErrorCode.LEDGER_UNBALANCED,
+                f"第 {line.line_no} 行分录借贷方向非法",
+                status_code=422,
+            )
+        if is_placeholder_code(line.account_code):
+            raise APIError(
+                ErrorCode.PLACEHOLDER_ACCOUNT_CODE,
+                f"分录 {line.line_no} 使用占位编码 {line.account_code}, 不能过账",
+                details={"lineNo": line.line_no, "accountCode": line.account_code},
+                status_code=422,
+            )
+        total_debit += line.debit
+        total_credit += line.credit
+
+    if (
+        total_debit != total_credit
+        or row.total_debit != total_debit
+        or row.total_credit != total_credit
+    ):
+        raise APIError(
+            ErrorCode.LEDGER_UNBALANCED,
+            f"凭证借贷不平: 借方 {total_debit} != 贷方 {total_credit}",
+            status_code=422,
+        )
+
+    _check_period_open(session, row.period, allow_closed_period=allow_closed_period)
+
+    now = datetime.now(UTC)
+    if row.reverses_voucher_id is not None:
+        stmt = select(Voucher).where(Voucher.id == row.reverses_voucher_id)
+        if session.bind is not None and session.bind.dialect.name != "sqlite":
+            stmt = stmt.with_for_update()
+        orig = session.scalar(stmt)
+        if orig is None:
+            raise not_found(message="被冲销原凭证不存在")
+        if orig.state != "posted" or orig.reversed_by_voucher_id is not None:
+            raise APIError(
+                ErrorCode.ILLEGAL_TRANSITION,
+                "原凭证未过账或已被冲销",
+                details={"origId": str(orig.id), "origState": orig.state},
+                status_code=409,
+            )
+        orig.state = "reversed"
+        orig.docstatus = 2
+        orig.reversed_by_voucher_id = row.id
+        orig.updated_at = now
+
+    row.state = "posted"
+    row.docstatus = 1
+    row.updated_at = now
+    session.flush()
+    return row
+
+
+def create_reversal_voucher_draft(
+    session: Session,
+    *,
+    voucher_id: UUID,
+    target_period: str,
+    origin: str,
+    created_by: str,
+    on_behalf_of: UUID | None,
+    reason: str,
+    allow_closed_period: bool,
+) -> Voucher:
+    """对已过账凭证生成全额红字冲销草稿(借贷完全对调)."""
+    orig = session.get(Voucher, voucher_id)
+    if orig is None:
+        raise not_found(message="原凭证不存在")
+    if orig.state != "posted" or orig.reversed_by_voucher_id is not None:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅已过账且未冲销凭证允许生成红字冲销",
+            details={"state": orig.state, "reversedBy": str(orig.reversed_by_voucher_id)},
+            status_code=409,
+        )
+    orig_lines = list(
+        session.scalars(
+            select(VoucherLine)
+            .where(VoucherLine.voucher_id == orig.id)
+            .order_by(VoucherLine.line_no)
+        )
+    )
+    reversal_lines = tuple(
+        VoucherLineDraft(
+            line_no=line.line_no,
+            account_key=line.account_key,
+            account_code=line.account_code,
+            account_name=line.account_name,
+            debit=line.credit,
+            credit=line.debit,
+            summary=f"红字冲销 {line.summary} ({reason})"[:200],
+            source_ref=line.source_ref,
+        )
+        for line in orig_lines
+    )
+    return create_balanced_voucher_draft(
+        session,
+        store_id=orig.store_id,
+        period=target_period,
+        source_type="reversal",
+        source_id=str(orig.id),
+        currency=orig.currency,
+        origin=origin,
+        created_by=created_by,
+        on_behalf_of=on_behalf_of,
+        reverses_voucher_id=orig.id,
+        adjusts_voucher_id=None,
+        lines=reversal_lines,
+        allow_closed_period=allow_closed_period,
+        provenance_json={"reversesVoucherId": str(orig.id), "reason": reason},
+    )

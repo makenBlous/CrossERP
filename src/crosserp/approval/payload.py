@@ -16,7 +16,7 @@ from crosserp.vouchers.service import voucher_payload
 
 def payload_hash(session: Session, target_type: str, target_id: str) -> str:
     """计算利润报表或凭证当前内容哈希。"""
-    if target_type == "voucher":
+    if target_type in {"voucher", "Voucher"}:
         row = session.get(Voucher, UUID(target_id))
         if row is None:
             raise LookupError(f"凭证不存在 {target_id}")
