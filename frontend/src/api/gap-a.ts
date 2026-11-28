@@ -114,6 +114,13 @@ function moneyMinor(raw: unknown, fallback: Minor = 0): Minor {
   return fallback
 }
 
+function toSafeMinorInt(value: number, label = '金额'): number {
+  if (typeof value !== 'number' || !Number.isFinite(value))
+    throw new FlowError(`${label}必须是有效的有限数值`, { code: 'VALIDATION_FAILED', status: 422 })
+
+  return Math.trunc(value)
+}
+
 function moneyCurrency(raw: unknown, fallback: CurrencyCode = 'CNY'): CurrencyCode {
   if (isRecord(raw) && raw.currency !== undefined)
     return asCurrencyCode(raw.currency, fallback)
@@ -541,13 +548,29 @@ function normalizeRebateDocType(rawType: unknown): ExportRebateDocument['documen
   if (raw === '报关单' || lower === 'customs_declaration' || lower === 'customs')
     return '报关单'
 
-  if (raw === '进项发票' || lower === 'vat_invoice' || lower === 'input_invoice' || lower === 'invoice')
+  if (raw === '进项发票' || raw === '发票' || lower === 'vat_invoice' || lower === 'input_invoice' || lower === 'commercial_invoice' || lower === 'invoice')
     return '进项发票'
 
   if (raw === '运输凭证' || lower === 'transport_doc' || lower === 'shipping_doc' || lower === 'bill_of_lading')
     return '运输凭证'
 
   return '其他'
+}
+
+function serializeRebateDocType(documentType: unknown): string {
+  const raw = safeText(documentType)
+  const lower = raw.toLowerCase()
+
+  if (raw === '报关单' || lower === 'customs_declaration' || lower === 'customs')
+    return 'customs_declaration'
+
+  if (raw === '进项发票' || raw === '发票' || lower === 'invoice' || lower === 'vat_invoice' || lower === 'commercial_invoice' || lower === 'input_invoice')
+    return 'invoice'
+
+  if (raw === '运输凭证' || lower === 'transport_doc' || lower === 'shipping_doc' || lower === 'bill_of_lading')
+    return 'transport_doc'
+
+  return 'other'
 }
 
 function mapRebateStatus(rawStatus: unknown): ExportRebateRow['status'] {
@@ -740,6 +763,7 @@ export async function fetchGapAClaim(id: string) {
 export async function createGapAClaim(input: { claimant: string; department: string; attachmentName: string; line: Omit<ExpenseClaimLine, 'id'>; origin: 'human' | 'ai'; agentSuggestionId?: string }) {
   if (isRealModule('exp')) {
     const currency = input.line.currency || 'CNY'
+    const amountMinor = toSafeMinorInt(input.line.amount, '报销金额')
     const description = [input.line.merchant, input.line.note].filter(item => item && item.trim().length > 0).join(' · ')
 
     const body: Record<string, unknown> = {
@@ -749,14 +773,14 @@ export async function createGapAClaim(input: { claimant: string; department: str
         {
           category: input.line.category || 'general',
           description,
-          amount: { amountMinor: input.line.amount, currency },
+          amount: { amountMinor, currency },
           occurredOn: input.line.occurredOn || undefined,
         },
       ],
       attachments: input.attachmentName
         ? [{ fileId: input.attachmentName, name: input.attachmentName }]
         : [],
-      total: { amountMinor: input.line.amount, currency },
+      total: { amountMinor, currency },
     }
 
     const created = await httpRequest<Record<string, unknown>>('POST', '/api/v1/expense/claims', { body })
@@ -774,7 +798,7 @@ export async function createGapAClaim(input: { claimant: string; department: str
       id: targetId,
       department: input.department,
       currency,
-      total: { amountMinor: input.line.amount, currency },
+      total: { amountMinor, currency },
       status: 'draft',
       origin: input.origin,
       lines: [input.line],
@@ -823,7 +847,7 @@ export async function updateGapAClaimDraft(
         return {
           category: line.category,
           description: line.description ?? '',
-          amount: { amountMinor: line.amountMinor, currency: lineCurrency },
+          amount: { amountMinor: toSafeMinorInt(line.amountMinor, '报销明细金额'), currency: lineCurrency },
           occurredOn: line.occurredOn,
         }
       })
@@ -958,13 +982,14 @@ export async function createGapALoan(input: {
 }) {
   if (isRealModule('exp')) {
     const currency = input.currency ?? 'CNY'
+    const amountMinor = toSafeMinorInt(input.amountMinor, '借款金额')
 
     const created = await httpRequest<Record<string, unknown>>('POST', '/api/v1/expense/loans', {
       body: {
         employeeId: input.employeeId,
         department: input.department ?? '运营部',
         currency,
-        amount: { amountMinor: input.amountMinor, currency },
+        amount: { amountMinor, currency },
         reason: input.reason ?? '',
         loanNo: input.loanNo,
       },
@@ -985,8 +1010,8 @@ export async function createGapALoan(input: {
       employeeId: input.employeeId,
       department: input.department ?? '运营部',
       currency,
-      amount: { amountMinor: input.amountMinor, currency },
-      outstanding: { amountMinor: input.amountMinor, currency },
+      amount: { amountMinor, currency },
+      outstanding: { amountMinor, currency },
       status: 'draft',
       reason: input.reason ?? '',
     })
@@ -1046,7 +1071,7 @@ export async function repayGapALoan(id: string, amount: number) {
       `/api/v1/expense/loans/${encodeURIComponent(id)}/repay`,
       {
         body: {
-          amountMinor: amount,
+          amountMinor: toSafeMinorInt(amount, '还款金额'),
           currency,
           expectedVersion,
         },
@@ -1117,7 +1142,7 @@ export async function createGapATrip(input: { claimant: string; destination: str
         destination: input.destination,
         startDate: input.startOn,
         endDate: input.endOn,
-        budget: { amountMinor: input.budget, currency: input.currency },
+        budget: { amountMinor: toSafeMinorInt(input.budget, '差旅预算'), currency: input.currency },
         currency: input.currency,
       },
     })
@@ -1278,6 +1303,7 @@ export async function createGapAPolicy(id: string, limit: number, mapping?: { de
           || safeText(item.category) === inferredCategory,
       )
 
+    const capMinor = toSafeMinorInt(limit, '费用标准上限')
     let mappingRules: Record<string, unknown> | undefined
     if (mapping) {
       mappingRules = {
@@ -1297,7 +1323,7 @@ export async function createGapAPolicy(id: string, limit: number, mapping?: { de
         `/api/v1/expense/policies/${encodeURIComponent(targetId)}`,
         {
           body: {
-            capAmount: { amountMinor: limit, currency },
+            capAmount: { amountMinor: capMinor, currency },
             rules: mappingRules ? { ...existingRules, ...mappingRules } : undefined,
             expectedVersion,
           },
@@ -1313,7 +1339,7 @@ export async function createGapAPolicy(id: string, limit: number, mapping?: { de
         `/api/v1/expense/policies/${encodeURIComponent(id)}`,
         {
           body: {
-            capAmount: { amountMinor: limit, currency: 'CNY' },
+            capAmount: { amountMinor: capMinor, currency: 'CNY' },
             rules: mappingRules,
           },
         },
@@ -1328,7 +1354,7 @@ export async function createGapAPolicy(id: string, limit: number, mapping?: { de
         name: inferredCategory,
         category: inferredCategory,
         currency: 'CNY',
-        capAmount: { amountMinor: limit, currency: 'CNY' },
+        capAmount: { amountMinor: capMinor, currency: 'CNY' },
         rules: mappingRules ?? {},
         active: true,
       },
@@ -1488,7 +1514,7 @@ export async function saveGapABudget(id: string, amount: number) {
       `/api/v1/budget/budgets/${encodeURIComponent(id)}`,
       {
         body: {
-          amountMinor: amount,
+          amountMinor: toSafeMinorInt(amount, '预算金额'),
           currency,
           expectedVersion,
         },
@@ -1524,8 +1550,8 @@ export async function adjustGapABudget(
       `/api/v1/budget/budgets/${encodeURIComponent(id)}/adjustments`,
       {
         body: {
-          deltaMinor: input.deltaMinor,
-          targetMinor: input.targetMinor,
+          deltaMinor: input.deltaMinor !== undefined ? toSafeMinorInt(input.deltaMinor, '预算调整金额') : undefined,
+          targetMinor: input.targetMinor !== undefined ? toSafeMinorInt(input.targetMinor, '预算目标金额') : undefined,
           currency: input.currency,
           reason: input.reason,
           expectedVersion,
@@ -1653,7 +1679,7 @@ export async function uploadGapARebateDocument(
 
     formData.append('file', filePayload, fileName)
     formData.append('meta', JSON.stringify({
-      docType: input.documentType,
+      docType: serializeRebateDocType(input.documentType),
       ...(expectedVersion !== undefined ? { expectedVersion } : {}),
     }))
 
