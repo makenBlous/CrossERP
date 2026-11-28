@@ -23,7 +23,7 @@
 
 ## 依赖
 
-P0-02、P0-03、P3-01；DeerFlow 版本锁定未核实。
+P0-02、P0-03、P3-01；`P4-00-SPIKE`（Stage 7）已完成环境、安全守卫、`AES-256-GCM`、`FakeOpenAISSE` 与原生三库通用 Checkpoint 实测定案，详见 [09 P4 DeerFlow SDK Worker 探针实测报告](../../design/09-P4-DeerFlow-SDK-Worker探针实测报告.md)。
 
 ## 功能拆分（每个功能一个文件、一个工作树）
 
@@ -53,4 +53,4 @@ P0-02、P0-03、P3-01；DeerFlow 版本锁定未核实。
 
 ## 待定 / 需拍板
 
-DeerFlow 正式版本锁定（08 第 12.2 节第 4 条）、worker 共用领域包方式、月度 LLM 预算（第 3 条）待定，真实使用前需核实。
+月度 LLM 预算上限（08 第 12.2 节第 3 条）真实使用前需核实；技术架构（`AgentRuntimeAdapter` 双实现、独立 `worker-venv`、`ToolRegistryValidator`、`CrossErpGuardMiddleware`、`cryptography` `AES-256-GCM`、原生 SQLAlchemy Checkpoint）已由 [09 探针报告](../../design/09-P4-DeerFlow-SDK-Worker探针实测报告.md) 锁定，等待进入 Stage 8 拆卡。

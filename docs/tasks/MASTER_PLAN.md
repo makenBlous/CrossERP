@@ -281,8 +281,8 @@ Expected: PASS（exit code 0）。
 - [x] **Task 13: Stage 6 — `FE-P3` 前端财务总账与数字孪生切换（累计 152 页 / 356 接口，详见 [FE-P3-PLAN.md](p3/FE-P3-PLAN.md)）**
   - 完成 `STAGE6_REAL_MODULES`（19 模块）与统一审批决议底座 `_p3-approval.ts`，切换 `finance` / `fin-gl` / `fin-cost` / `gap-a` / `scoped-reads` / `twin`（15 接口）+ `dashboard`；落地契约调整 `#1–#2`、`#5–#6`（统一审批入口）；经 [verify_fe_real_p3.py](../../scripts/verify_fe_real_p3.py) 隔离端口 `18121/18122` 下 `mock / real` 双跑全绿验收（默认保持 `mock` 零回归；MySQL 8.4 按 D4 路径 B 挂账），下一步进入 `Task 14: Stage 7 (P4-00-SPIKE)`。
 
-- [ ] **Task 14: Stage 7 — `P4-00-SPIKE` DeerFlow SDK 独立 Worker 抛弃型技术探针**
-  - 在独立工作树实测：GitHub 连通性或本地 wheel 镜像安装 `deerflow-harness`、独立 Python venv 与主进程共享 `crosserp` 领域包方案、彻底移除 bash/文件沙箱、子智能体 `authz_attributes` 透传、守卫中间件中断工具调用、本地确定性 Fake OpenAI SSE 服务桩以及 `langgraph-checkpoint-mysql` 兼容性；将实测选型报告写回 `docs/design/` 与 `PROJECT_MEMORY.md`（探针代码不合入 `main`）。
+- [x] **Task 14: Stage 7 — `P4-00-SPIKE` DeerFlow SDK 独立 Worker 抛弃型技术探针**（实测选型报告详见 [09 P4 探针实测报告](../design/09-P4-DeerFlow-SDK-Worker探针实测报告.md)）
+  - 在独立隔离环境完成三路实测（探针代码与临时 venv 已清理，零试验代码进入仓库）：实测 GitHub/PyPI 可达性与 `350` 包独立 `worker-venv`（禁跨次版本共享 `site-packages`），确立 `AgentRuntimeAdapter`（`DeerFlowSdkAdapter` vs `DeterministicWorkerAdapter`）解耦协议；验证词边界分词避坑 `crosserp_execute` 的零 bash/沙箱白名单、`authz_attributes` 与 `ActionDispatcher` 联动不可扩权、`ToolGuardMiddleware` 实时作废及 `cryptography==50.0.2` `AES-256-GCM` 密文轮换/零回显；实测 `18131` 本地确定性 `FakeOpenAISSE` 桩（两轮 `tool_calls` `32.4 ms`）并拍板选用原生 SQLAlchemy 三库通用 `agent_runs` / `agent_steps` / `agent_checkpoints`（替代 `langgraph-checkpoint-mysql`），下一步回交规划轮启动 `Task 15: Stage 8 (P4-BACKEND)` 拆卡。
 
 - [ ] **Task 15: Stage 8 — `P4-BACKEND` 智能体中心、知识库与平台集成（102 新接口，含 P0 撤销共 103 口径）**
   - 先基于 Spike 结论拆出 `p4/` 单功能卡；微批次串行交付 `P4-01`（独立 worker、无感委托通行证、AES-256-GCM 模型密钥不回显、5 个进程内工具、每日一条站内摘要，54 新接口，使用确定性 Fake OpenAI SSE 桩验收）、`P4-02`（知识库 ACL/编译/检索与新人上手，35 接口）、`P4-03`（Amazon SP-API → Shopify → 领星连接器与金蝶 → 用友外部账套目标，13 接口，确定性沙盒契约桩）；完成 P4 权限不扩权/通行证立即作废/禁执行代码红线验收并合入 `main`。
