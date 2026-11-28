@@ -661,7 +661,7 @@ export interface SuggestionDraft {
   targetId: string
 }
 
-// 未来: POST /api/v1/approvals。必须复用发起者绑定，不能在 delay 返回后按当时会话落库。
+// 真实接口(契约 #10): 统一复用 agent-module.ts -> POST /api/v1/agent/suggestions，禁止再发 POST /api/v1/approvals。
 export async function submitAgentSuggestion(input: SuggestionDraft): Promise<ApprovalEntity> {
   return submitBoundAgentSuggestion(input)
 }
