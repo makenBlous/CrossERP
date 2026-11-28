@@ -14,6 +14,7 @@
 | [07 成本与补货](07-成本记账与补货计划补齐.md) | 财务、库存和补货口径 | 仅设计 | 实体动作以 08 和 ontology 为准 |
 | [07 自检](07-自检清单.md) | 07 验收清单 | 仅设计 | 业务验收参考 |
 | [08 后端模块与 API](08-后端模块与API设计.md) | 后端、agent、API、权限、分期唯一依据 | 仅设计（v4） | 后端与 agent 的唯一依据 |
+| [09 P4 DeerFlow SDK Worker 探针实测](09-P4-DeerFlow-SDK-Worker探针实测报告.md) | P4-00-SPIKE 三路并发实测与选型结论 | 已实测定案（Stage 7） | 指导 P4-01 拆卡与 Worker/Crypto/Checkpoint 实施 |
 | [ontology-entities.yaml](08/ontology-entities.yaml) | 166 类实体、关系、状态机和动作 | 仅设计附件 | 08 第 3、9、10 章 |
 | [openapi-draft.yaml](08/openapi-draft.yaml) | OpenAPI 3.1 接口草案 | 仅设计附件 | 08 第 5、6 章 |
 | [page-api-coverage.csv](08/page-api-coverage.csv) | 页面与接口覆盖关系 | 仅设计附件 | 08 第 6、8 章 |

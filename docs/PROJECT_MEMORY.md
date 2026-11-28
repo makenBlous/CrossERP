@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-11-28（Asia/Shanghai） / Stage 6 (FE-P3) 前端切换与双跑验收收口 / 完成 `STAGE6_REAL_MODULES`（19 模块）与统一审批决议底座 `_p3-approval.ts`，切换 `finance`/`fin-gl`/`fin-cost`/`gap-a`/`scoped-reads`/`twin`（15 接口）+ `dashboard`，落地契约 `#1–#2`/`#5–#6`；经 `scripts/verify_fe_real_p3.py` 隔离端口 `18121/18122` 双跑端到端全绿验收，前端累计真实接入 **152 页 / 356 个 `/api/v1` 接口**（默认 `VITE_API_MODE=mock` 零回归；MySQL 8.4 按 D4 路径 B 挂账），下一步进入 `Stage 7 (P4-00-SPIKE)` 抛弃型技术探针。
+> **最后更新：** 2026-11-28（Asia/Shanghai） / Stage 7 (`P4-00-SPIKE`) 探针实测定案 / 基于 `main @ 46d6b2f`（146 表 / 356 接口 / 前端 152 页）在隔离环境完成 3 路抛弃型技术探针，产出 [09 P4 DeerFlow SDK Worker 探针实测报告](design/09-P4-DeerFlow-SDK-Worker探针实测报告.md)（零探针代码入仓），锁定 `AgentRuntimeAdapter` 双模解耦、词边界禁执行白名单、`ToolGuardMiddleware` 实时作废、`cryptography` `AES-256-GCM`、`FakeOpenAISSE` 桩与原生 SQLAlchemy 三库通用 Checkpoint 选型（MySQL 8.4 继续按 D4 路径 B 挂账），下一步进入 `Stage 8 (P4-BACKEND)` 拆卡规划。
 
 ## 1. 项目定位
 
@@ -106,10 +106,11 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
   - **Stage 3A (`P2-00`) & Stage 3B (`P2-01`) & Stage 3C (`P2-02`)**：P2 全部 27 块 **115 接口**（迁移 `0043`–`0060`，全库 120 表，累计 270 接口）已通过隔离 SQLite 包级关账。
   - **Stage 4 (`FE-P2`)**：完成 `sales` / `inv` / `proc` / `logi` / `notify` / `dash` + `reports` 服务切换、契约 `#3–#4`/`#15–#18`/`#22`、`gap-b` 12 键拆解，经 `verify_fe_real_p2.py` 双跑全绿合入 `main @ 5a7d0e8`（累计 **109 页 / 270 接口**）。
   - **Stage 5A (`P3-GL-FIN`) & Stage 5B (`P3-TAX-EXP-TWIN`)**：先后完成迁移 `0061_p3_gl_fin_core`（+14 表）与 `0062_p3_tax_exp_twin`（+12 表，全库 **146 表**），交付 P3 全 10 块 **86 接口**（累计 **356 接口**）及 P3 包级隔离 SQLite 关账合入 `main @ 596e15c`。
-  - **Stage 6 (`FE-P3`)**：完成 `STAGE6_REAL_MODULES`（19 模块）与 `_p3-approval.ts` 统一审批底座，切换 `finance`/`fin-gl`/`fin-cost`/`gap-a`/`scoped-reads`/`twin`（15 接口）+ `dashboard`，落地契约 `#1–#2`/`#5–#6`，经 `verify_fe_real_p3.py` 在隔离端口 `18121/18122` 双跑端到端全绿验收（累计 **152 页 / 356 接口**）。
-- **当前待执行队列**：进入 **`Stage 7: P4-00-SPIKE`**（DeerFlow SDK 独立 Worker 抛弃型技术探针）。
+  - **Stage 6 (`FE-P3`)**：完成 `STAGE6_REAL_MODULES`（19 模块）与 `_p3-approval.ts` 统一审批底座，切换 `finance`/`fin-gl`/`fin-cost`/`gap-a`/`scoped-reads`/`twin`（15 接口）+ `dashboard`，落地契约 `#1–#2`/`#5–#6`，经 `verify_fe_real_p3.py` 在隔离端口 `18121/18122` 双跑端到端全绿验收合入 `main @ 46d6b2f`（累计 **152 页 / 356 接口**）。
+  - **Stage 7 (`P4-00-SPIKE`)**：完成 `SPIKE-1`/`SPIKE-2`/`SPIKE-3` 三路抛弃型技术探针，产出 [09 探针实测报告](design/09-P4-DeerFlow-SDK-Worker探针实测报告.md)（零试验代码入仓）。
+- **当前待执行队列**：进入 **`Stage 8: P4-BACKEND`**（基于 Spike 结论拆解 `docs/tasks/p4/` 任务卡，4 窗口滑动并发交付 102 新接口）。
 - **MySQL 8.4 挂账项**：按 2026-11-27 拍板（D4 路径 B），本机 SQLite 放行推进，`Stage 1`–`Stage 6` MySQL 8.4 迁移往返与 `-m db` 实测继续记为「未验证（待专用服务器部署就绪后补验）」并在此挂账。
-- **工作树状态**：`stage6-fe-p3` 准备终审收口合入 `main`；不触碰 `~/.crosserp/`。
+- **工作树状态**：`stage7-p4-spike` 完成探针报告合入；不触碰 `~/.crosserp/`。
 
 ## 7. 自主决策记录摘要
 
@@ -185,6 +186,7 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 68. Stage 5A（2026-11-28，P3 核心总账与资金成本 41 接口）：完成 P3 全 10 卡入库与单链迁移 `0061_p3_gl_fin_core`（新增 14 表并扩展 `voucher`/`settlement`/`issue`，全库 134 表，后端累计 `270 + 41 = 311` 个 `/api/v1` 接口）；所有凭证起草/修改/红字冲销/过账统一收敛至唯一出口 `src/crosserp/ledger/write_service.py`（07 A-5.2 到岸分摊尾差规则、方案 A 结算清分、07 B-5.3 结账 7 项清单及反结账申请人/原结账人双重职责分离）；经 4 窗口滑动并发池与独立只读验收闭环，MySQL 8.4 继续按路径 B 挂账待专用服务器补验。
 69. Stage 5B（2026-11-28，P3 税务、费用预算与数字孪生 45 接口 + P3 包级关账）：完成单链迁移 `0062_p3_tax_exp_twin`（新增 12 表，全库 **146 张业务表**，后端累计 `311 + 45 = 356` 个 `/api/v1` 接口），基于 `data_scope_filter` 落地 `src/crosserp/exp/scope.py`（全/部门/本人/出纳范围失败关闭，零修改 `iam/scope.py`），在 `undo_restore.py` 注册 Stage 5B 全部 5 个 `medium` 动作 24h 撤销；经 4 窗口滑动并发池交付 `tax`/`claims-policies`/`loans-trips-budgets`/`twin-state-drifts`/`twin-scenarios`，确保 `TwinDrift.resolve` 遵循 `open -> resolving`、钱账偏差不直接改账/禁 AI 接受、`TwinScenario.simulate` 正式表零写入、`promote` 逐条重验仅建草稿；完成 P3 全 86 接口 `21 角色×AI` 矩阵与三路径包级隔离 SQLite 关账，MySQL 8.4 按 D4 路径 B 挂账待专用服务器补验，下一步进入 `Stage 6 (FE-P3)`。
 70. Stage 6（2026-11-28，`FE-P3` 收口）：启用 `STAGE6_REAL_MODULES`（19 模块：`STAGE4_REAL_MODULES` + `gl`/`tax`/`exp`/`twin`）与统一审批决议底座 `_p3-approval.ts`，经 4 窗口滑动并发池完成 `finance.ts`（去 `assertGlMockOnly` 阻断）、`fin-gl.ts`/`fin-cost.ts`（契约 `#5` 到岸成本凭证与契约 `#6` 反结账经 `/approvals/{id}/decide`、`fallbackMatcher` 兼容 `resolution.effect.payload.reopenRequestId`）、`gap-a.ts`/`scoped-reads.ts`（契约 `#1` 报销与契约 `#2` 凭证审批统一入口、出口退税双向 `docType` 映射、`toSafeMinorInt` 万分位整数加固、`fetchScopedExpenses` 员工隔离）及 `twin.ts`（15 接口，模拟零写正式库、`CamelModel` 无浮点校验与严格裁剪）+ `dashboard.ts` 切换，前端累计真实接入 **152 页 / 356 个 `/api/v1` 接口**（默认 `mock` 零回归）；经 `scripts/verify_fe_real_p3.py` 隔离端口 `18121/18122` 下 `mock / real` 双跑端到端全绿验收，MySQL 8.4 继续按 D4 路径 B 挂账待专用服务器补验，下一步进入 `Stage 7 (P4-00-SPIKE)`。
+71. Stage 7（2026-11-28，`P4-00-SPIKE` 技术探针）：在隔离临时环境完成三路实测并清理临时试验目录（零探针代码入仓），产出 [09 探针实测报告](design/09-P4-DeerFlow-SDK-Worker探针实测报告.md)：(a) `deerflow-harness` 未上 PyPI（404），独立 `worker-venv`（`350` 包）严禁跨 Python 次版本挂载主 `.venv\Lib\site-packages`，仅 `.pth` 共享 `src/`，并通过 `AgentRuntimeAdapter` 解耦离线确定性 Harness 与生产 `DeerFlowSdkAdapter`；(b) 主仓执行器位于 `crosserp.platform.dispatcher`（无 `catalog.dispatcher`），`ToolRegistryValidator` 采用词边界分词防止 `'exec'` 误杀 `crosserp_execute`，P4 迁移需为 `delegation` 补齐 `thread_id`/`permissions_epoch`/`max_autonomy`/`last_seen_at`/`updated_at` 并挂载 `CrossErpGuardMiddleware` 实时作废；(c) 在 `pyproject.toml` 显式声明 `cryptography>=44` 实现 `AES-256-GCM` 密文轮换/AAD 校验与 `SecretStr` 零回显；(d) 测试复用隔离端口 `FakeOpenAISSE` 桩（`32.4 ms` 两轮工具流），业务级 Run/Step/Checkpoint 全面选用原生 SQLAlchemy 三库通用表纳入 Alembic 单链（拒绝 `langgraph-checkpoint-mysql`），下一步进入 `Stage 8 (P4-BACKEND)` 拆卡规划。
 
 ## 8. 更新规则
 
