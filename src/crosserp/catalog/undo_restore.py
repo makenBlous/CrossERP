@@ -35,6 +35,8 @@ from crosserp.db.schema import (
     PurchaseContract,
     PurchaseOrder,
     PurchaseOrderLine,
+    PurchaseReturn,
+    PurchaseReturnLine,
     RateCard,
     ReconRun,
     Rfq,
@@ -95,6 +97,8 @@ class CatalogUndoRestore:
         if entity_type == "PurchaseContract":
             return frozenset({"exists"})
         if entity_type == "PurchaseOrder":
+            return frozenset({"exists"})
+        if entity_type == "PurchaseReturn":
             return frozenset({"exists"})
         if entity_type == "Rfq":
             return frozenset({"status", "quote", "awardedPoId"})
@@ -1194,6 +1198,60 @@ def _reverse_rfq_cancel_draft(
     return dict(action_audit(before=before, after=None))
 
 
+def _purchase_return_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _reverse_purchase_return_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 PurchaseReturn.create 新建的草稿采购退货单."""
+    from crosserp.proc.returns import (
+        has_pending_return_confirm_approval,
+        load_return_lines,
+        purchase_return_detail_dict,
+    )
+
+    row = _load(session, PurchaseReturn, entity_id)
+    permission_service.store_scope(principal, "PurchaseReturn")
+    w_scope = permission_service.warehouse_scope(principal, "PurchaseReturn")
+    po = session.get(PurchaseOrder, row.po_id)
+    if isinstance(w_scope, AllWarehouses):
+        pass
+    elif (
+        len(w_scope) == 0
+        or not warehouse_contains(w_scope, row.warehouse_id)
+        or (
+            po is not None
+            and po.warehouse_id is not None
+            and not warehouse_contains(w_scope, po.warehouse_id)
+        )
+    ):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
+    if row.status != "draft":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅 draft 状态的采购退货单可撤销删除",
+            status_code=409,
+        )
+    if has_pending_return_confirm_approval(session, row.id):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的采购退货确认动作, 不可撤销",
+            status_code=409,
+        )
+    lines = load_return_lines(session, row.id, lock=False)
+    before = purchase_return_detail_dict(row, lines)
+    session.execute(delete(PurchaseReturnLine).where(PurchaseReturnLine.return_id == row.id))
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
@@ -1205,6 +1263,7 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "FreightCheck": _freight_check_restore,
     "PurchaseContract": _purchase_contract_restore,
     "PurchaseOrder": _purchase_order_restore,
+    "PurchaseReturn": _purchase_return_restore,
     "Rfq": _rfq_restore,
 }
 _MODEL = {
@@ -1281,6 +1340,7 @@ _REVERSE = {
     "FreightCheck.revert_projection": _reverse_freight_check,
     "PurchaseContract.cancel_draft": _reverse_purchase_contract_cancel_draft,
     "PurchaseOrder.cancel_draft": _reverse_purchase_order_cancel_draft,
+    "PurchaseReturn.cancel_draft": _reverse_purchase_return_cancel_draft,
     "Rfq.cancel_draft": _reverse_rfq_cancel_draft,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
