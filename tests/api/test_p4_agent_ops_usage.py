@@ -7,9 +7,10 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -35,6 +36,10 @@ from crosserp.db.schema import (
     VoucherLine,
 )
 from crosserp.platform.principal import ActorType, Principal, get_principal
+
+
+def _app(client: TestClient) -> FastAPI:
+    return cast(FastAPI, client.app)
 
 
 def _setup_user(engine: Any, *, role: str = Role.ADMIN.value) -> UUID:
@@ -65,12 +70,12 @@ def _use_principal(
         channel="mcp" if agent else "web",
         run_id="p4-ops-run" if agent else None,
     )
-    client.app.dependency_overrides[get_principal] = lambda: principal
+    _app(client).dependency_overrides[get_principal] = lambda: principal
     return principal
 
 
 def test_p4_ops_usage_openapi_metadata(json_client: TestClient) -> None:
-    spec = json_client.app.openapi()["paths"]
+    spec = _app(json_client).openapi()["paths"]
     expected = {
         ("/api/v1/agent/tasks", "get"): ("AgentTask", "AgentTask.list", "agent_tool:read", "none"),
         ("/api/v1/agent/tasks", "post"): (
@@ -177,9 +182,11 @@ def test_p4_ops_usage_openapi_metadata(json_client: TestClient) -> None:
 
 
 def test_agent_tasks_crud_and_guards(json_client: TestClient) -> None:
-    engine = json_client.app.state.database_engine
+    engine = _app(json_client).state.database_engine
     admin_id = _setup_user(engine, role=Role.ADMIN.value)
+    admin2_id = _setup_user(engine, role=Role.ADMIN.value)
     viewer_id = _setup_user(engine, role=Role.VIEWER.value)
+    finance_id = _setup_user(engine, role=Role.FINANCE.value)
 
     # 未登录访问返回 401
     unauth = json_client.get("/api/v1/agent/tasks")
@@ -194,8 +201,15 @@ def test_agent_tasks_crud_and_guards(json_client: TestClient) -> None:
     assert ai_create.status_code == 403
     assert ai_create.json()["code"] == "AI_AUTONOMY_CAPPED"
 
-    # 真人创建任务 + 幂等回放
+    # 严格 extra="forbid"：传入未知字段返回 422
     _use_principal(json_client, admin_id, agent=False)
+    bad_extra = json_client.post(
+        "/api/v1/agent/tasks",
+        json={"name": "bad-extra", "schedule": "0 9 * * *"},
+    )
+    assert bad_extra.status_code == 422
+
+    # 真人创建任务 + 幂等回放 + 同键不同体 409 + 身份隔离
     create_body = {
         "name": "每日对账巡检",
         "taskKind": "scheduled",
@@ -225,13 +239,57 @@ def test_agent_tasks_crud_and_guards(json_client: TestClient) -> None:
     assert resp_replay.status_code == 201
     assert resp_replay.json()["id"] == task_id
 
-    # viewer 可读不可写
+    resp_mismatch = json_client.post(
+        "/api/v1/agent/tasks",
+        json={**create_body, "name": "不同的任务名称"},
+        headers={"Idempotency-Key": "task-create-001"},
+    )
+    assert resp_mismatch.status_code == 409
+
+    # 不同用户使用同一 Idempotency-Key 独立执行，不受他人缓存影响
+    _use_principal(json_client, admin2_id, agent=False)
+    other_body = {**create_body, "name": "第二个管理员的任务"}
+    resp_other = json_client.post(
+        "/api/v1/agent/tasks",
+        json=other_body,
+        headers={"Idempotency-Key": "task-create-001"},
+    )
+    assert resp_other.status_code == 201
+    assert resp_other.json()["id"] != task_id
+    assert resp_other.json()["name"] == "第二个管理员的任务"
+
+    # viewer 可读不可写，写接口无权返回 404
     _use_principal(json_client, viewer_id, roles=frozenset({Role.VIEWER.value}), agent=False)
     assert json_client.get("/api/v1/agent/tasks").status_code == 200
     assert json_client.get(f"/api/v1/agent/tasks/{task_id}").status_code == 200
     assert (
         json_client.post("/api/v1/agent/tasks", json={"name": "viewer-denied"}).status_code == 404
     )
+    assert (
+        json_client.patch(f"/api/v1/agent/tasks/{task_id}", json={"enabled": False}).status_code
+        == 404
+    )
+    assert (
+        json_client.post(
+            "/api/v1/agent/prompts", json={"name": "viewer-denied", "content": "x"}
+        ).status_code
+        == 404
+    )
+    assert (
+        json_client.post("/api/v1/agent/evals", json={"model": "viewer-denied"}).status_code == 404
+    )
+    assert (
+        json_client.put(
+            "/api/v1/agent/budgets", json={"limitAmount": "10.00", "currency": "CNY"}
+        ).status_code
+        == 404
+    )
+
+    # 无 agent_tool:read 权限的角色访问读写接口均返回 404
+    _use_principal(json_client, finance_id, roles=frozenset({Role.FINANCE.value}), agent=False)
+    assert json_client.get("/api/v1/agent/tasks").status_code == 404
+    assert json_client.post("/api/v1/agent/inbox", json={"fileName": "x.json"}).status_code == 404
+    assert json_client.post(f"/api/v1/agent/alerts/{uuid4()}/ack", json={}).status_code == 404
 
     # 真人 admin 修改与乐观锁冲突
     _use_principal(json_client, admin_id, agent=False)
@@ -257,12 +315,12 @@ def test_agent_tasks_crud_and_guards(json_client: TestClient) -> None:
 
     with Session(engine) as session:
         count = session.scalar(select(func.count()).select_from(AgentTaskRecord))
-        assert count == 1
+        assert count == 2
         assert verify_chain(session).ok
 
 
 def test_prompts_and_evals_workflow(json_client: TestClient) -> None:
-    engine = json_client.app.state.database_engine
+    engine = _app(json_client).state.database_engine
     admin_id = _setup_user(engine, role=Role.ADMIN.value)
 
     _use_principal(json_client, admin_id, agent=False)
@@ -273,14 +331,21 @@ def test_prompts_and_evals_workflow(json_client: TestClient) -> None:
     )
     assert p1.status_code == 201
     p1_data = p1.json()
-    expected_sha = hashlib.sha256(prompt_text.encode("utf-8")).hexdigest()
+    expected_sha = hashlib.sha256(prompt_text.encode()).hexdigest()
     assert p1_data["sha256"] == expected_sha
     assert p1_data["version"] == "v1"
+
+    # 严格 extra="forbid"：不支持未声明字段 body
+    p_bad_extra = json_client.post(
+        "/api/v1/agent/prompts",
+        json={"name": "finance-qa", "body": prompt_text},
+    )
+    assert p_bad_extra.status_code == 422
 
     # 同名同 sha256 返回 409
     p_dup = json_client.post(
         "/api/v1/agent/prompts",
-        json={"name": "finance-qa", "body": prompt_text},
+        json={"name": "finance-qa", "content": prompt_text},
     )
     assert p_dup.status_code == 409
 
@@ -296,6 +361,24 @@ def test_prompts_and_evals_workflow(json_client: TestClient) -> None:
     plist = json_client.get("/api/v1/agent/prompts", params={"q": "finance-qa"})
     assert plist.status_code == 200
     assert plist.json()["total"] == 2
+
+    # 自定义评测缺少必要 input 字段时显式返回 422
+    bad_custom_eval = json_client.post(
+        "/api/v1/agent/evals",
+        json={
+            "model": "custom-bad",
+            "cases": [
+                {
+                    "caseId": "c1",
+                    "name": "missing-text",
+                    "kind": "verify_numbers",
+                    "input": {},
+                    "expectedOk": True,
+                }
+            ],
+        },
+    )
+    assert bad_custom_eval.status_code == 422
 
     # AI 调用 critical 的 POST /agent/prompts 被拦截
     _use_principal(json_client, admin_id, agent=True)
@@ -338,7 +421,7 @@ def test_prompts_and_evals_workflow(json_client: TestClient) -> None:
 
 
 def test_usage_calls_sensitive_read_audit_and_budget_alerts(json_client: TestClient) -> None:
-    engine = json_client.app.state.database_engine
+    engine = _app(json_client).state.database_engine
     admin_id = _setup_user(engine, role=Role.ADMIN.value)
     now = datetime.now(UTC)
     current_period = now.strftime("%Y-%m")
@@ -519,7 +602,7 @@ def test_usage_calls_sensitive_read_audit_and_budget_alerts(json_client: TestCli
 
 
 def test_inbox_draft_only_no_ledger_write_and_trust_metrics(json_client: TestClient) -> None:
-    engine = json_client.app.state.database_engine
+    engine = _app(json_client).state.database_engine
     admin_id = _setup_user(engine, role=Role.ADMIN.value)
     _use_principal(json_client, admin_id, agent=False)
 
@@ -535,6 +618,7 @@ def test_inbox_draft_only_no_ledger_write_and_trust_metrics(json_client: TestCli
             "currency": "USD",
             "amount": "1,234.50",
         },
+        headers={"Idempotency-Key": "inbox-json-001"},
     )
     assert json_inbox.status_code == 200
     item1 = json_inbox.json()
@@ -544,6 +628,19 @@ def test_inbox_draft_only_no_ledger_write_and_trust_metrics(json_client: TestCli
     assert item1["extracted"]["amountMinor"] == 12345000
     assert item1["extracted"]["currency"] == "USD"
     assert item1["extracted"]["invoiceNo"] == "INV-20261128"
+
+    # 同 Idempotency-Key 不同体返回 409
+    inbox_conflict = json_client.post(
+        "/api/v1/agent/inbox",
+        json={
+            "fileName": "other.json",
+            "docKind": "invoice",
+            "currency": "USD",
+            "amount": "99.00",
+        },
+        headers={"Idempotency-Key": "inbox-json-001"},
+    )
+    assert inbox_conflict.status_code == 409
 
     # 2. multipart 文件上传提交票据收件箱草稿（响应码 200）
     receipt_bytes = (

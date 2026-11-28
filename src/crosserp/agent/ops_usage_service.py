@@ -5,14 +5,22 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from pydantic import ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+    ValidationError,
+    field_validator,
+)
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
@@ -72,16 +80,9 @@ MAX_INBOX_FILE_SIZE_BYTES = 10 * 1024 * 1024
 class AgentTaskCreateInput(CamelModel):
     """新建定时/后台任务入参."""
 
-    model_config = ConfigDict(
-        alias_generator=CamelModel.model_config["alias_generator"],
-        populate_by_name=True,
-        extra="allow",
-    )
-
     name: StrictStr = Field(min_length=1, max_length=128)
     task_kind: StrictStr = Field(default="scheduled", alias="taskKind", min_length=1, max_length=32)
     schedule_cron: StrictStr | None = Field(default=None, alias="scheduleCron", max_length=64)
-    schedule: StrictStr | None = Field(default=None, max_length=64)
     agent_definition_id: StrictStr | None = Field(
         default=None, alias="agentDefinitionId", max_length=64
     )
@@ -105,16 +106,9 @@ class AgentTaskCreateInput(CamelModel):
 class AgentTaskUpdateInput(CamelModel):
     """修改/启停后台任务入参."""
 
-    model_config = ConfigDict(
-        alias_generator=CamelModel.model_config["alias_generator"],
-        populate_by_name=True,
-        extra="allow",
-    )
-
     name: StrictStr | None = Field(default=None, min_length=1, max_length=128)
     task_kind: StrictStr | None = Field(default=None, alias="taskKind", min_length=1, max_length=32)
     schedule_cron: StrictStr | None = Field(default=None, alias="scheduleCron", max_length=64)
-    schedule: StrictStr | None = Field(default=None, max_length=64)
     agent_definition_id: StrictStr | None = Field(
         default=None, alias="agentDefinitionId", max_length=64
     )
@@ -131,23 +125,16 @@ class AgentTaskUpdateInput(CamelModel):
 class PromptVersionCreateInput(CamelModel):
     """新建提示词版本入参."""
 
-    model_config = ConfigDict(
-        alias_generator=CamelModel.model_config["alias_generator"],
-        populate_by_name=True,
-        extra="allow",
-    )
-
     name: StrictStr = Field(min_length=1, max_length=64)
     version: StrictStr | StrictInt | None = Field(default=None)
-    content: StrictStr | None = Field(default=None)
-    body: StrictStr | None = Field(default=None)
+    content: StrictStr = Field(min_length=1)
 
-    @field_validator("name")
+    @field_validator("name", "content")
     @classmethod
-    def _validate_name(cls, value: str) -> str:
+    def _validate_non_blank(cls, value: str) -> str:
         cleaned = value.strip()
         if not cleaned:
-            raise ValueError("提示词名称不能为空")
+            raise ValueError("字段不能为空白")
         return cleaned
 
 
@@ -160,18 +147,12 @@ class EvalCaseInput(CamelModel):
     kind: Literal["verify_numbers", "tool_guard", "parse_amount", "redact"] = Field(
         default="verify_numbers"
     )
-    input_data: dict[str, Any] = Field(default_factory=dict, alias="input")
+    input_data: dict[str, Any] = Field(alias="input")
     expected_ok: StrictBool = Field(default=True, alias="expectedOk")
 
 
 class EvalRunCreateInput(CamelModel):
     """发起离线评测入参."""
-
-    model_config = ConfigDict(
-        alias_generator=CamelModel.model_config["alias_generator"],
-        populate_by_name=True,
-        extra="allow",
-    )
 
     model: StrictStr = Field(default="deterministic-offline-eval", min_length=1, max_length=128)
     prompt_version_id: StrictStr | None = Field(
@@ -184,21 +165,13 @@ class EvalRunCreateInput(CamelModel):
 class AgentBudgetUpdateInput(CamelModel):
     """设置 LLM 预算与告警阈值入参."""
 
-    model_config = ConfigDict(
-        alias_generator=CamelModel.model_config["alias_generator"],
-        populate_by_name=True,
-        extra="allow",
-    )
-
     scope: Literal["global", "user"] = Field(default="global")
     user_id: StrictStr | None = Field(default=None, alias="userId", max_length=64)
     period: StrictStr | None = Field(default=None, max_length=7)
     limit_amount: Any = Field(default=None, alias="limitAmount")
-    monthly: Any = Field(default=None)
     limit_tokens: StrictInt | None = Field(default=None, alias="limitTokens", ge=0)
     currency: StrictStr = Field(default="CNY", min_length=3, max_length=3)
-    warn_percent: StrictInt | None = Field(default=None, alias="warnPercent", ge=1, le=100)
-    alert_at: StrictStr | None = Field(default=None, alias="alertAt", max_length=16)
+    warn_percent: StrictInt = Field(default=80, alias="warnPercent", ge=1, le=100)
 
     @field_validator("currency")
     @classmethod
@@ -212,19 +185,14 @@ class AgentBudgetUpdateInput(CamelModel):
 class AgentInboxJsonInput(CamelModel):
     """JSON 形式提交票据收件箱草稿入参."""
 
-    model_config = ConfigDict(
-        alias_generator=CamelModel.model_config["alias_generator"],
-        populate_by_name=True,
-        extra="allow",
-    )
-
     file_name: StrictStr = Field(
         default="receipt.json", alias="fileName", min_length=1, max_length=255
     )
     file_id: StrictStr | None = Field(default=None, alias="fileId", max_length=64)
-    doc_kind: StrictStr = Field(default="invoice", alias="docKind", min_length=1, max_length=32)
+    doc_kind: Literal["invoice", "receipt", "customs", "freight_bill", "other"] = Field(
+        default="invoice", alias="docKind"
+    )
     raw_text: StrictStr | None = Field(default=None, alias="rawText")
-    content: StrictStr | None = Field(default=None)
     vendor: StrictStr | None = Field(default=None, max_length=128)
     invoice_no: StrictStr | None = Field(default=None, alias="invoiceNo", max_length=64)
     issue_date: StrictStr | None = Field(default=None, alias="issueDate", max_length=32)
@@ -237,8 +205,63 @@ class AgentAlertAckInput(CamelModel):
     """确认告警入参."""
 
     comment: StrictStr | None = Field(default=None, max_length=2000)
-    reason: StrictStr | None = Field(default=None, max_length=2000)
     expected_version: StrictInt | None = Field(default=None, alias="expectedVersion", ge=0)
+
+
+class _TaskConfig(BaseModel):
+    """任务持久化配置结构校验."""
+
+    model_config = ConfigDict(populate_by_name=True, extra="allow")
+
+    delegator_user_id: str | None = Field(default=None, alias="delegatorUserId")
+    delegation_scope: list[str] = Field(default_factory=list, alias="delegationScope")
+
+
+class _VerifyNumbersInput(CamelModel):
+    text: StrictStr = Field(min_length=1)
+    citations: list[StrictStr] = Field(default_factory=list)
+
+
+class _ToolGuardInput(CamelModel):
+    name: StrictStr = Field(min_length=1)
+
+
+class _ParseAmountInput(CamelModel):
+    text: StrictStr = Field(min_length=1)
+    locale: Literal["us", "eu"] = Field(default="us")
+
+
+class _RedactInput(CamelModel):
+    text: StrictStr = Field(min_length=1)
+
+
+class _EvalCaseResult(CamelModel):
+    case_id: str = Field(alias="caseId")
+    name: str
+    category: str
+    passed: bool
+    expected: bool
+    actual: bool
+    detail: str
+
+
+class _EvalDetails(CamelModel):
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
+
+    status: str
+    cases: list[_EvalCaseResult]
+
+
+class _InboxMetaInput(CamelModel):
+    doc_kind: Literal["invoice", "receipt", "customs", "freight_bill", "other"] = Field(
+        default="invoice", alias="docKind"
+    )
+    vendor: StrictStr | None = Field(default=None, max_length=128)
+    invoice_no: StrictStr | None = Field(default=None, alias="invoiceNo", max_length=64)
+    issue_date: StrictStr | None = Field(default=None, alias="issueDate", max_length=32)
+    currency: StrictStr | None = Field(default=None, min_length=3, max_length=3)
+    amount: Any = Field(default=None)
+    tax_amount: Any = Field(default=None, alias="taxAmount")
 
 
 def _dispatcher(session: Session, permission_service: PermissionService) -> ActionDispatcher:
@@ -376,24 +399,22 @@ def _paginate[ItemT](items: list[ItemT], page: int, page_size: int) -> dict[str,
 
 
 def _serialize_task(row: AgentTaskRecord) -> dict[str, Any]:
-    cfg = dict(row.config_json) if type(row.config_json) is dict else {}
-    delegator_val = cfg.get("delegatorUserId")
-    scope_val = cfg.get("delegationScope")
+    cfg_raw = dict(row.config_json)
+    cfg = _TaskConfig.model_validate(cfg_raw)
     return {
         "id": str(row.id),
         "taskId": str(row.id),
         "name": row.name,
         "taskKind": row.task_kind,
         "scheduleCron": row.schedule_cron,
-        "schedule": row.schedule_cron,
         "agentDefinitionId": None
         if row.agent_definition_id is None
         else str(row.agent_definition_id),
-        "delegatorUserId": None if delegator_val is None else str(delegator_val),
-        "delegationScope": list(scope_val) if type(scope_val) is list else [],
+        "delegatorUserId": cfg.delegator_user_id,
+        "delegationScope": list(cfg.delegation_scope),
         "enabled": bool(row.enabled),
         "status": row.status,
-        "config": cfg,
+        "config": cfg_raw,
         "lastRunAt": None if row.last_run_at is None else row.last_run_at.isoformat(),
         "version": int(row.version),
         "createdBy": str(row.created_by),
@@ -466,11 +487,12 @@ def create_agent_task(
 
     def _work() -> dict[str, Any]:
         actor_id = _actor_user_id(principal)
-        schedule_cron = body.schedule_cron if body.schedule_cron is not None else body.schedule
-        if schedule_cron is not None:
-            schedule_cron = schedule_cron.strip()
-            if not schedule_cron:
-                schedule_cron = None
+        schedule_cron: str | None
+        if body.schedule_cron is not None and body.schedule_cron.strip():
+            schedule_cron = body.schedule_cron.strip()
+        else:
+            schedule_cron = None
+
         agent_def_uuid: UUID | None
         if body.agent_definition_id is not None and body.agent_definition_id.strip():
             agent_def_uuid = _parse_input_uuid(
@@ -592,9 +614,8 @@ def update_agent_task(
             if not cleaned_kind:
                 raise APIError(ErrorCode.VALIDATION_ERROR, "任务类型不能为空", status_code=422)
             row.task_kind = cleaned_kind
-        schedule_val = body.schedule_cron if body.schedule_cron is not None else body.schedule
-        if schedule_val is not None:
-            cleaned_cron = schedule_val.strip()
+        if body.schedule_cron is not None:
+            cleaned_cron = body.schedule_cron.strip()
             row.schedule_cron = cleaned_cron if cleaned_cron else None
         if body.agent_definition_id is not None:
             if body.agent_definition_id.strip():
@@ -604,7 +625,7 @@ def update_agent_task(
             else:
                 row.agent_definition_id = None
 
-        cfg = dict(row.config_json) if type(row.config_json) is dict else {}
+        cfg = dict(row.config_json)
         if body.config is not None:
             cfg.update(body.config)
         if body.delegator_user_id is not None and body.delegator_user_id.strip():
@@ -669,7 +690,6 @@ def _serialize_prompt(row: PromptVersion) -> dict[str, Any]:
         "version": row.version,
         "sha256": row.sha256,
         "content": row.content,
-        "body": row.content,
         "status": "active",
         "createdAt": row.created_at.isoformat(),
     }
@@ -721,16 +741,7 @@ def create_prompt_version(
     payload_dump = body.model_dump(mode="json", by_alias=True)
 
     def _work() -> dict[str, Any]:
-        raw_content = body.content if body.content is not None else body.body
-        if raw_content is None or not raw_content.strip():
-            raise APIError(
-                ErrorCode.VALIDATION_ERROR,
-                "提示词正文 (content/body) 不能为空",
-                details={"field": "content"},
-                status_code=422,
-            )
-        content_text = raw_content
-        digest = hashlib.sha256(content_text.encode("utf-8")).hexdigest()
+        digest = hashlib.sha256(body.content.encode("utf-8")).hexdigest()
         dup = session.scalar(
             select(PromptVersion).where(
                 PromptVersion.name == body.name,
@@ -770,7 +781,7 @@ def create_prompt_version(
             name=body.name,
             version=version_text,
             sha256=digest,
-            content=content_text,
+            content=body.content,
             created_at=now,
         )
         session.add(row)
@@ -909,55 +920,54 @@ def _builtin_offline_cases() -> list[dict[str, Any]]:
 def _run_custom_case(case: EvalCaseInput) -> dict[str, Any]:
     actual_ok: bool
     detail: str
-    if case.kind == "verify_numbers":
-        from crosserp.agent.tools import Citation
+    try:
+        if case.kind == "verify_numbers":
+            from crosserp.agent.tools import Citation
 
-        text_val = str(case.input_data["text"]) if "text" in case.input_data else ""
-        raw_cites = case.input_data.get("citations")
-        cite_list = list(raw_cites) if type(raw_cites) is list else []
-        citations = [
-            Citation(
-                table="eval",
-                id="c1",
-                field="val",
-                value=str(item),
-            )
-            for item in cite_list
-        ]
-        ok, reason = verify_numbers(text_val, citations)
-        actual_ok = ok
-        detail = "校验通过" if reason is None else reason
-    elif case.kind == "tool_guard":
-        tool_name = str(case.input_data["name"]) if "name" in case.input_data else ""
-        actual_ok = True
-        detail = "工具名通过安全校验"
-        try:
-            ToolRegistryValidator.validate_tool(
-                name=tool_name,
-                kind="erp_action",
-                execution_mode="in_process",
-                side_effect="none",
-                subagent_type="general-purpose",
-            )
-        except APIError as exc:
-            actual_ok = False
-            detail = exc.message
-    elif case.kind == "parse_amount":
-        amount_text = str(case.input_data["text"]) if "text" in case.input_data else ""
-        loc_val = str(case.input_data["locale"]) if "locale" in case.input_data else "us"
-        loc: Literal["us", "eu"] = "eu" if loc_val == "eu" else "us"
-        try:
-            parsed = parse_amount(amount_text, loc)
+            vn_input = _VerifyNumbersInput.model_validate(case.input_data)
+            citations = [
+                Citation(table="eval", id="c1", field="val", value=str(item))
+                for item in vn_input.citations
+            ]
+            ok, reason = verify_numbers(vn_input.text, citations)
+            actual_ok = ok
+            detail = "校验通过" if reason is None else reason
+        elif case.kind == "tool_guard":
+            tg_input = _ToolGuardInput.model_validate(case.input_data)
             actual_ok = True
-            detail = str(parsed)
-        except (AmountParseError, ValueError) as exc:
-            actual_ok = False
-            detail = str(exc)
-    else:
-        raw_text = str(case.input_data["text"]) if "text" in case.input_data else ""
-        cleaned = str(redact(raw_text))
-        actual_ok = cleaned != raw_text if raw_text else True
-        detail = cleaned
+            detail = "工具名通过安全校验"
+            try:
+                ToolRegistryValidator.validate_tool(
+                    name=tg_input.name,
+                    kind="erp_action",
+                    execution_mode="in_process",
+                    side_effect="none",
+                    subagent_type="general-purpose",
+                )
+            except APIError as exc:
+                actual_ok = False
+                detail = exc.message
+        elif case.kind == "parse_amount":
+            pa_input = _ParseAmountInput.model_validate(case.input_data)
+            try:
+                parsed = parse_amount(pa_input.text, pa_input.locale)
+                actual_ok = True
+                detail = str(parsed)
+            except (AmountParseError, ValueError) as exc:
+                actual_ok = False
+                detail = str(exc)
+        else:
+            rd_input = _RedactInput.model_validate(case.input_data)
+            cleaned = str(redact(rd_input.text))
+            actual_ok = cleaned != rd_input.text
+            detail = cleaned
+    except ValidationError as exc:
+        raise APIError(
+            ErrorCode.VALIDATION_ERROR,
+            f"评测用例 {case.case_id} 的 input 缺少必要字段或格式无效",
+            details={"caseId": case.case_id, "errors": str(exc)},
+            status_code=422,
+        ) from exc
 
     passed = actual_ok is bool(case.expected_ok)
     return {
@@ -972,9 +982,7 @@ def _run_custom_case(case: EvalCaseInput) -> dict[str, Any]:
 
 
 def _serialize_eval_run(row: EvalRun) -> dict[str, Any]:
-    details = dict(row.details_json) if type(row.details_json) is dict else {}
-    raw_status = details.get("status")
-    status = str(raw_status) if raw_status is not None else "finished"
+    details = _EvalDetails.model_validate(row.details_json)
     pass_rate_bps = _rate_bps(int(row.passed), int(row.total))
     return {
         "id": str(row.id),
@@ -987,7 +995,7 @@ def _serialize_eval_run(row: EvalRun) -> dict[str, Any]:
         "passed": int(row.passed),
         "passRateBps": pass_rate_bps,
         "passRatePercent": _bps_to_percent_str(pass_rate_bps),
-        "status": status,
+        "status": details.status,
         "triggeredBy": row.triggered_by,
     }
 
@@ -1108,30 +1116,25 @@ def list_eval_cases(
     if row is None:
         raise not_found(message="评测运行记录不存在")
 
-    details = dict(row.details_json) if type(row.details_json) is dict else {}
-    raw_cases = details.get("cases")
-    cases: list[dict[str, Any]] = []
-    if type(raw_cases) is list:
-        for item in raw_cases:
-            if type(item) is dict:
-                cases.append(dict(item))
-
+    details = _EvalDetails.model_validate(row.details_json)
+    cases = list(details.cases)
     if q is not None and q.strip():
         needle = q.strip().casefold()
         cases = [
             item
             for item in cases
-            if needle in str(item.get("caseId")).casefold()
-            or needle in str(item.get("name")).casefold()
-            or needle in str(item.get("category")).casefold()
-            or needle in str(item.get("detail")).casefold()
+            if needle in item.case_id.casefold()
+            or needle in item.name.casefold()
+            or needle in item.category.casefold()
+            or needle in item.detail.casefold()
         ]
     if sort == "passed:asc":
-        cases.sort(key=lambda c: bool(c.get("passed")))
+        cases.sort(key=lambda c: c.passed)
     elif sort == "caseId:asc":
-        cases.sort(key=lambda c: str(c.get("caseId")))
+        cases.sort(key=lambda c: c.case_id)
 
-    return _paginate(cases, page, page_size)
+    serialized = [item.model_dump(by_alias=True) for item in cases]
+    return _paginate(serialized, page, page_size)
 
 
 def _serialize_llm_call_summary(row: LlmCall) -> dict[str, Any]:
@@ -1225,9 +1228,7 @@ def get_usage_call_detail(
             "id": str(tc.id),
             "seq": int(tc.seq),
             "toolName": tc.tool_name,
-            "args": serialize_tool_call_safe(dict(tc.args_json))
-            if type(tc.args_json) is dict
-            else tc.args_json,
+            "args": serialize_tool_call_safe(dict(tc.args_json)),
             "resultRows": int(tc.result_rows),
             "latencyMs": int(tc.latency_ms),
             "status": tc.status,
@@ -1400,34 +1401,6 @@ def get_usage_summary(
     }
 
 
-def _resolve_warn_percent(body: AgentBudgetUpdateInput) -> int:
-    if body.warn_percent is not None:
-        return int(body.warn_percent)
-    if body.alert_at is not None and body.alert_at.strip():
-        raw_text = body.alert_at.strip().rstrip("%")
-        try:
-            dec = Decimal(raw_text)
-        except InvalidOperation as exc:
-            raise APIError(
-                ErrorCode.VALIDATION_ERROR,
-                "alertAt 格式无效",
-                details={"field": "alertAt"},
-                status_code=422,
-            ) from exc
-        if dec <= Decimal(1):
-            dec = dec * Decimal(100)
-        pct = int(dec.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-        if pct < 1 or pct > 100:
-            raise APIError(
-                ErrorCode.VALIDATION_ERROR,
-                "告警阈值百分比必须在 1 到 100 之间",
-                details={"field": "alertAt"},
-                status_code=422,
-            )
-        return pct
-    return 80
-
-
 def update_agent_budget(
     session: Session,
     *,
@@ -1462,11 +1435,10 @@ def update_agent_budget(
                 status_code=422,
             )
 
-        raw_limit = body.limit_amount if body.limit_amount is not None else body.monthly
         limit_amount: Decimal | None
-        if raw_limit is not None:
+        if body.limit_amount is not None:
             limit_amount = _parse_decimal_amount(
-                raw_limit, currency=body.currency, field_name="limitAmount"
+                body.limit_amount, currency=body.currency, field_name="limitAmount"
             )
         else:
             limit_amount = None
@@ -1478,7 +1450,7 @@ def update_agent_budget(
                 status_code=422,
             )
 
-        warn_percent = _resolve_warn_percent(body)
+        warn_percent = int(body.warn_percent)
         existing_stmt = select(LlmBudget).where(
             LlmBudget.scope == body.scope,
             LlmBudget.period == period,
@@ -1600,7 +1572,7 @@ def update_agent_budget(
 
 
 def _serialize_inbox_item(row: AgentInboxItem) -> dict[str, Any]:
-    extracted = dict(row.extracted_json) if type(row.extracted_json) is dict else {}
+    extracted = dict(row.extracted_json)
     return {
         "id": str(row.id),
         "itemId": str(row.id),
@@ -1650,25 +1622,30 @@ def list_inbox_items(
 def _deterministic_extract_receipt(
     *,
     file_name: str,
-    doc_kind: str,
     text_sample: str,
-    meta: dict[str, Any],
+    meta: _InboxMetaInput,
     file_sha256: str | None,
 ) -> dict[str, Any]:
     """确定性票据结构化抽取（纯正则与 Decimal 金额解析，不直接写财务正式表）."""
     currency = "CNY"
-    if "currency" in meta and meta["currency"] is not None:
-        candidate_cur = str(meta["currency"]).strip().upper()
-        if _CURRENCY_RE.fullmatch(candidate_cur) is not None:
-            currency = candidate_cur
+    if meta.currency is not None:
+        candidate_cur = meta.currency.strip().upper()
+        if _CURRENCY_RE.fullmatch(candidate_cur) is None:
+            raise APIError(
+                ErrorCode.VALIDATION_ERROR,
+                "currency 必须是 3 位大写 ISO 代码",
+                details={"field": "currency"},
+                status_code=422,
+            )
+        currency = candidate_cur
     elif "USD" in text_sample.upper() or "$" in text_sample:
         currency = "USD"
     elif "EUR" in text_sample.upper() or "€" in text_sample:
         currency = "EUR"
 
     amount_dec = Decimal("0.0000")
-    if "amount" in meta and meta["amount"] is not None:
-        amount_dec = _parse_decimal_amount(meta["amount"], currency=currency, field_name="amount")
+    if meta.amount is not None:
+        amount_dec = _parse_decimal_amount(meta.amount, currency=currency, field_name="amount")
     else:
         match = (
             _CURRENCY_AMOUNT_RE.search(text_sample)
@@ -1685,33 +1662,27 @@ def _deterministic_extract_receipt(
                 amount_dec = Decimal("0.0000")
 
     tax_dec = Decimal("0.0000")
-    if "taxAmount" in meta and meta["taxAmount"] is not None:
-        tax_dec = _parse_decimal_amount(
-            meta["taxAmount"], currency=currency, field_name="taxAmount"
-        )
+    if meta.tax_amount is not None:
+        tax_dec = _parse_decimal_amount(meta.tax_amount, currency=currency, field_name="taxAmount")
 
     invoice_no: str | None
-    if "invoiceNo" in meta and meta["invoiceNo"] is not None:
-        invoice_no = str(meta["invoiceNo"]).strip()
+    if meta.invoice_no is not None:
+        invoice_no = meta.invoice_no.strip()
     else:
         inv_match = _INVOICE_NO_RE.search(text_sample)
         invoice_no = inv_match.group(0) if inv_match is not None else None
 
     issue_date: str | None
-    if "issueDate" in meta and meta["issueDate"] is not None:
-        issue_date = str(meta["issueDate"]).strip()
+    if meta.issue_date is not None:
+        issue_date = meta.issue_date.strip()
     else:
         date_match = _DATE_RE.search(text_sample)
         issue_date = date_match.group(1) if date_match is not None else None
 
-    vendor = (
-        str(meta["vendor"]).strip()
-        if "vendor" in meta and meta["vendor"] is not None
-        else "待确认供应商"
-    )
-    inferred_kind = doc_kind
+    vendor = meta.vendor.strip() if meta.vendor is not None else "待确认供应商"
+    inferred_kind = meta.doc_kind
     lowered_name = file_name.casefold()
-    if doc_kind not in _ALLOWED_DOC_KINDS:
+    if inferred_kind not in _ALLOWED_DOC_KINDS:
         inferred_kind = "other"
     elif "freight" in lowered_name or "waybill" in lowered_name:
         inferred_kind = "freight_bill"
@@ -1761,36 +1732,28 @@ def create_inbox_from_upload(
     if size > MAX_INBOX_FILE_SIZE_BYTES:
         raise APIError(ErrorCode.VALIDATION_ERROR, "上传文件超过大小限制", status_code=422)
 
-    meta: dict[str, Any] = {}
+    parsed_meta: _InboxMetaInput
     if meta_raw is not None and meta_raw.strip():
         try:
-            loaded = json.loads(meta_raw)
-        except json.JSONDecodeError as exc:
+            parsed_meta = _InboxMetaInput.model_validate_json(meta_raw)
+        except ValidationError as exc:
             raise APIError(
                 ErrorCode.VALIDATION_ERROR,
-                "meta 必须是合法 JSON 字符串",
-                details={"field": "meta"},
+                "meta JSON 格式或字段不合法",
+                details={"field": "meta", "errors": str(exc)},
                 status_code=422,
             ) from exc
-        if type(loaded) is not dict:
-            raise APIError(
-                ErrorCode.VALIDATION_ERROR,
-                "meta 必须是 JSON 对象",
-                details={"field": "meta"},
-                status_code=422,
-            )
-        meta = dict(loaded)
+    else:
+        parsed_meta = _InboxMetaInput()
 
     digest = hashlib.sha256(content).hexdigest()
-    raw_doc_kind = meta.get("docKind")
-    doc_kind = str(raw_doc_kind).strip() if raw_doc_kind else "invoice"
     text_sample = content[:65536].decode("utf-8", errors="replace")
     payload_dump = {
         "mode": "multipart",
         "fileName": cleaned_name,
         "sha256": digest,
-        "docKind": doc_kind,
-        "meta": meta,
+        "docKind": parsed_meta.doc_kind,
+        "meta": parsed_meta.model_dump(mode="json", by_alias=True),
     }
 
     def _work() -> dict[str, Any]:
@@ -1816,9 +1779,8 @@ def create_inbox_from_upload(
 
         extracted = _deterministic_extract_receipt(
             file_name=cleaned_name[:255],
-            doc_kind=doc_kind,
             text_sample=text_sample,
-            meta=meta,
+            meta=parsed_meta,
             file_sha256=digest,
         )
         now = datetime.now(UTC)
@@ -1887,25 +1849,19 @@ def create_inbox_from_json(
         else:
             file_uuid = None
 
-        fallback_content = body.content if body.content is not None else ""
-        text_sample = body.raw_text if body.raw_text is not None else fallback_content
-        meta: dict[str, Any] = {
-            "currency": body.currency,
-        }
-        if body.vendor is not None:
-            meta["vendor"] = body.vendor
-        if body.invoice_no is not None:
-            meta["invoiceNo"] = body.invoice_no
-        if body.issue_date is not None:
-            meta["issueDate"] = body.issue_date
-        if body.amount is not None:
-            meta["amount"] = body.amount
-        if body.tax_amount is not None:
-            meta["taxAmount"] = body.tax_amount
+        text_sample = body.raw_text if body.raw_text is not None else ""
+        meta = _InboxMetaInput(
+            docKind=body.doc_kind,
+            vendor=body.vendor,
+            invoiceNo=body.invoice_no,
+            issueDate=body.issue_date,
+            currency=body.currency,
+            amount=body.amount,
+            taxAmount=body.tax_amount,
+        )
 
         extracted = _deterministic_extract_receipt(
             file_name=body.file_name.strip(),
-            doc_kind=body.doc_kind.strip(),
             text_sample=text_sample,
             meta=meta,
             file_sha256=None,
@@ -1990,10 +1946,9 @@ def list_agent_alerts(
             stmt = stmt.where(LlmAlert.acknowledged_at.is_not(None))
         else:
             stmt = stmt.where(LlmAlert.kind.ilike(like_pat) | uuid_text_match(LlmAlert.id, needle))
-    if sort == "ts:asc":
-        stmt = stmt.order_by(LlmAlert.ts.asc())
-    else:
-        stmt = stmt.order_by(LlmAlert.ts.desc())
+    stmt = (
+        stmt.order_by(LlmAlert.ts.asc()) if sort == "ts:asc" else stmt.order_by(LlmAlert.ts.desc())
+    )
     rows = list(session.scalars(stmt))
     return _paginate([_serialize_alert(row) for row in rows], page, page_size)
 
@@ -2079,10 +2034,14 @@ def get_agent_trust(
 
     by_kind_counts: dict[str, dict[str, int]] = {}
     for item in suggestions:
-        bucket = by_kind_counts.get(item.kind)
-        if bucket is None:
-            bucket = {"total": 0, "adopted": 0, "executedOrUndone": 0, "undone": 0}
-            by_kind_counts[item.kind] = bucket
+        if item.kind not in by_kind_counts:
+            by_kind_counts[item.kind] = {
+                "total": 0,
+                "adopted": 0,
+                "executedOrUndone": 0,
+                "undone": 0,
+            }
+        bucket = by_kind_counts[item.kind]
         bucket["total"] += 1
         if item.status in _ADOPTED_SUGGESTION_STATUSES:
             bucket["adopted"] += 1
