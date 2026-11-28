@@ -1,7 +1,7 @@
 # 补货、采购与站内通知（P2-02-replenishment-procurement-notify 功能包）
 
 - **旧任务卡：** [backend-phases.md P2-02](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 草案已导入，未开工（FIX-1～5 和 DOC-P2 完成后开工）
+- **状态：** 进行中（Stage 3C-1 采购与供应商 8 块 32 接口已完成隔离 SQLite 验收，迁移 `0053`–`0057`；其余 6 块 31 接口与包级关账见 Stage 3C-2；MySQL 8.4 按路径 B 挂账待专用服务器补验）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
@@ -58,7 +58,7 @@ P2-01、P0-03。
 
 ## 进度
 
-草案已导入，未开工。FIX-1～5 和 DOC-P2 完成后才开工。前缀与实体名已按目录改正。
+Stage 3C-1 已完成采购与供应商 8 块 32 接口（`supplier` / `contract` / `po` / `rfq` / `receipt` / `preturn` / `score` / `statement`，迁移 `0053`–`0057`）；下一步在 Stage 3C-2 完成补货、站内通知与工作台报表 6 块 31 接口及 P2 包级关账。
 
 ## 待定 / 需拍板
 

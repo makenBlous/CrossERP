@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
@@ -32,8 +32,16 @@ from crosserp.db.schema import (
     Match,
     OrderException,
     OrderLine,
+    PurchaseContract,
+    PurchaseOrder,
+    PurchaseOrderLine,
+    PurchaseReturn,
+    PurchaseReturnLine,
     RateCard,
     ReconRun,
+    Rfq,
+    RfqLine,
+    RfqQuote,
     SalesOrder,
     SalesOrderLine,
     SalesReturn,
@@ -47,6 +55,8 @@ from crosserp.db.schema import (
     StockCountLine,
     StockMovement,
     Store,
+    Supplier,
+    SupplierStatement,
     TrackingEvent,
     Warehouse,
 )
@@ -85,6 +95,16 @@ class CatalogUndoRestore:
             return frozenset({"exists"})
         if entity_type == "TrackingEvent":
             return frozenset({"_reverse"})
+        if entity_type == "PurchaseContract":
+            return frozenset({"exists"})
+        if entity_type == "PurchaseOrder":
+            return frozenset({"exists"})
+        if entity_type == "PurchaseReturn":
+            return frozenset({"exists"})
+        if entity_type == "SupplierStatement":
+            return frozenset({"exists"})
+        if entity_type == "Rfq":
+            return frozenset({"status", "quote", "awardedPoId"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
         if entity_type not in _RESTORABLE:
@@ -262,6 +282,14 @@ def _carrier(row: Carrier, before: dict[str, Any]) -> None:
         status = str(before["status"])
         if status not in CARRIER_STATUSES:
             raise APIError(ErrorCode.VALIDATION_FAILED, "承运商状态无效", status_code=422)
+        row.status = status
+
+
+def _supplier(row: Supplier, before: dict[str, Any]) -> None:
+    if "status" in before:
+        status = str(before["status"])
+        if status not in {"active", "blocked"}:
+            raise APIError(ErrorCode.VALIDATION_FAILED, "供应商状态无效", status_code=422)
         row.status = status
 
 
@@ -960,6 +988,311 @@ def _reverse_freight_check(
     return dict(action_audit(before=current_snapshot, after=after_snapshot))
 
 
+def _purchase_contract_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _reverse_purchase_contract_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 PurchaseContract.create 新建的草稿采购合同."""
+    from crosserp.proc.contracts import purchase_contract_detail_dict
+
+    row = _load(session, PurchaseContract, entity_id)
+    permission_service.store_scope(principal, "PurchaseContract")
+    permission_service.warehouse_scope(principal, "PurchaseContract")
+    if row.status != "draft":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅 draft 状态的采购合同可撤销删除",
+            status_code=409,
+        )
+    pending_approval = session.scalar(
+        select(Approval.id).where(
+            Approval.target_type == "PurchaseContract",
+            Approval.target_id == str(row.id),
+            Approval.state.in_(("pending", "awaiting_initiator")),
+        )
+    )
+    if pending_approval is not None:
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的采购合同动作, 不可撤销",
+            status_code=409,
+        )
+    before = purchase_contract_detail_dict(row)
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
+def _purchase_order_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _reverse_purchase_order_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 PurchaseOrder.create 新建的草稿采购单."""
+    from crosserp.proc.orders import (
+        has_pending_po_submit_approval,
+        load_po_lines,
+        purchase_order_detail_dict,
+    )
+
+    row = _load(session, PurchaseOrder, entity_id)
+    permission_service.store_scope(principal, "PurchaseOrder")
+    w_scope = permission_service.warehouse_scope(principal, "PurchaseOrder")
+    if isinstance(w_scope, AllWarehouses):
+        pass
+    elif len(w_scope) == 0 or (
+        row.warehouse_id is not None and not warehouse_contains(w_scope, row.warehouse_id)
+    ):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
+    if row.status != "draft":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅 draft 状态的采购单可撤销删除",
+            status_code=409,
+        )
+    if has_pending_po_submit_approval(session, row.id):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的采购单动作, 不可撤销",
+            status_code=409,
+        )
+    lines = load_po_lines(session, row.id)
+    if any(line.received_qty > 0 for line in lines):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "已存在收货数量的采购单不可撤销删除",
+            status_code=409,
+        )
+    before = purchase_order_detail_dict(row, lines, row.status)
+    session.execute(delete(PurchaseOrderLine).where(PurchaseOrderLine.po_id == row.id))
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
+def _rfq_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    """回退 Rfq.quotes 报价录入或 Rfq.award 定标动作."""
+    from crosserp.proc.orders import has_pending_po_submit_approval, load_po_lines
+
+    row = session.get(Rfq, UUID(entity_id))
+    if row is None:
+        raise APIError(ErrorCode.NOT_FOUND, "撤销目标不存在")
+
+    if "awardedPoId" in before:
+        if row.status != "awarded":
+            raise APIError(
+                ErrorCode.ILLEGAL_TRANSITION,
+                "仅 awarded 状态的询价单可撤销定标",
+                status_code=409,
+            )
+        if row.awarded_po_id is not None:
+            po_row = session.get(PurchaseOrder, row.awarded_po_id)
+            if po_row is not None:
+                po_lines = load_po_lines(session, po_row.id)
+                if (
+                    po_row.status != "draft"
+                    or has_pending_po_submit_approval(session, po_row.id)
+                    or any(line.received_qty > 0 for line in po_lines)
+                ):
+                    raise APIError(
+                        ErrorCode.ILLEGAL_TRANSITION,
+                        "衍生采购单已不再是草稿或已进入审批/收货, 不可撤销定标",
+                        status_code=409,
+                    )
+                session.execute(
+                    delete(PurchaseOrderLine).where(PurchaseOrderLine.po_id == po_row.id)
+                )
+                session.delete(po_row)
+        row.status = str(before["status"])
+        raw_sup = before["awardedSupplierId"]
+        raw_po = before["awardedPoId"]
+        row.awarded_supplier_id = None if raw_sup is None else UUID(str(raw_sup))
+        row.awarded_po_id = None if raw_po is None else UUID(str(raw_po))
+        _touch(row, bump_version=True)
+        session.flush()
+    elif "quote" in before:
+        if row.status not in {"sent", "quoted"}:
+            raise APIError(
+                ErrorCode.ILLEGAL_TRANSITION,
+                "仅 sent 或 quoted 状态的询价单可撤销报价",
+                status_code=409,
+            )
+        supplier_uuid = UUID(str(before["supplierId"]))
+        quote_before = before["quote"]
+        quote_row = session.scalar(
+            select(RfqQuote).where(
+                RfqQuote.rfq_id == row.id,
+                RfqQuote.supplier_id == supplier_uuid,
+            )
+        )
+        if quote_before["exists"] is False:
+            if quote_row is not None:
+                session.delete(quote_row)
+        else:
+            restored_updated_at = datetime.fromisoformat(str(quote_before["updatedAt"])).astimezone(
+                UTC
+            )
+            if quote_row is None:
+                session.add(
+                    RfqQuote(
+                        id=uuid4(),
+                        rfq_id=row.id,
+                        supplier_id=supplier_uuid,
+                        currency=str(quote_before["currency"]),
+                        lines_json=[dict(item) for item in quote_before["lines"]],
+                        updated_at=restored_updated_at,
+                    )
+                )
+            else:
+                quote_row.currency = str(quote_before["currency"])
+                quote_row.lines_json = [dict(item) for item in quote_before["lines"]]
+                flag_modified(quote_row, "lines_json")
+                quote_row.updated_at = restored_updated_at
+        row.status = str(before["status"])
+        _touch(row, bump_version=True)
+        session.flush()
+    else:
+        raise APIError(ErrorCode.VALIDATION_FAILED, EMPTY_BEFORE)
+
+
+def _reverse_rfq_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 Rfq.create 新建的草稿询价单."""
+    from crosserp.proc.rfqs import has_pending_rfq_send_approval, rfq_detail_dict
+
+    row = _load(session, Rfq, entity_id)
+    permission_service.store_scope(principal, "Rfq")
+    permission_service.warehouse_scope(principal, "Rfq")
+    if row.status != "draft":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅 draft 状态的询价单可撤销删除",
+            status_code=409,
+        )
+    if has_pending_rfq_send_approval(session, row.id):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的询价发送动作, 不可撤销",
+            status_code=409,
+        )
+    before = rfq_detail_dict(row)
+    session.execute(delete(RfqQuote).where(RfqQuote.rfq_id == row.id))
+    session.execute(delete(RfqLine).where(RfqLine.rfq_id == row.id))
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
+def _purchase_return_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _reverse_purchase_return_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 PurchaseReturn.create 新建的草稿采购退货单."""
+    from crosserp.proc.returns import (
+        has_pending_return_confirm_approval,
+        load_return_lines,
+        purchase_return_detail_dict,
+    )
+
+    row = _load(session, PurchaseReturn, entity_id)
+    permission_service.store_scope(principal, "PurchaseReturn")
+    w_scope = permission_service.warehouse_scope(principal, "PurchaseReturn")
+    po = session.get(PurchaseOrder, row.po_id)
+    if isinstance(w_scope, AllWarehouses):
+        pass
+    elif (
+        len(w_scope) == 0
+        or not warehouse_contains(w_scope, row.warehouse_id)
+        or (
+            po is not None
+            and po.warehouse_id is not None
+            and not warehouse_contains(w_scope, po.warehouse_id)
+        )
+    ):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
+    if row.status != "draft":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅 draft 状态的采购退货单可撤销删除",
+            status_code=409,
+        )
+    if has_pending_return_confirm_approval(session, row.id):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的采购退货确认动作, 不可撤销",
+            status_code=409,
+        )
+    lines = load_return_lines(session, row.id, lock=False)
+    before = purchase_return_detail_dict(row, lines)
+    session.execute(delete(PurchaseReturnLine).where(PurchaseReturnLine.return_id == row.id))
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
+def _supplier_statement_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _reverse_supplier_statement_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 SupplierStatement.create 新建的草稿供应商对账单."""
+    from crosserp.proc.statements import (
+        has_pending_statement_approval,
+        supplier_statement_detail_dict,
+    )
+
+    row = _load(session, SupplierStatement, entity_id)
+    permission_service.store_scope(principal, "SupplierStatement")
+    permission_service.warehouse_scope(principal, "SupplierStatement")
+    if row.status != "draft":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅 draft 状态的供应商对账单可撤销删除",
+            status_code=409,
+        )
+    if has_pending_statement_approval(session, row.id):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的供应商对账单动作, 不可撤销",
+            status_code=409,
+        )
+    before = supplier_statement_detail_dict(row)
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
@@ -969,10 +1302,16 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "Shipment": _shipment_restore,
     "TrackingEvent": _tracking_event_restore,
     "FreightCheck": _freight_check_restore,
+    "PurchaseContract": _purchase_contract_restore,
+    "PurchaseOrder": _purchase_order_restore,
+    "PurchaseReturn": _purchase_return_restore,
+    "SupplierStatement": _supplier_statement_restore,
+    "Rfq": _rfq_restore,
 }
 _MODEL = {
     "Brand": Brand,
     "Carrier": Carrier,
+    "Supplier": Supplier,
     "Category": Category,
     "Listing": Listing,
     "Sku": Sku,
@@ -991,6 +1330,7 @@ _FIELDS: dict[str, Callable[[Any, dict[str, Any]], None]] = {
     "Store": _store,
     "Warehouse": _warehouse,
     "Carrier": _carrier,
+    "Supplier": _supplier,
     "InventoryDoc": _inventory_doc,
     "InventoryAlert": _inventory_alert,
     "OrderException": _order_exception,
@@ -1008,6 +1348,7 @@ _RESTORABLE = {
     "Store": frozenset({"name", "platform", "marketplace", "currency", "legalEntity"}),
     "Warehouse": frozenset({"name", "kind", "country", "owner", "status", "version"}),
     "Carrier": frozenset({"name", "status", "version"}),
+    "Supplier": frozenset({"status", "version"}),
     "InventoryDoc": frozenset({"status"}),
     "InventoryAlert": frozenset({"status", "ackedBy", "ackedAt"}),
     "OrderException": frozenset({"status", "tags", "resolutionNote", "version"}),
@@ -1039,6 +1380,11 @@ _REVERSE = {
     "TrackingEvent.revert_projection": _reverse_tracking_event,
     "TrackingEvent.revert_classify": _reverse_tracking_event,
     "FreightCheck.revert_projection": _reverse_freight_check,
+    "PurchaseContract.cancel_draft": _reverse_purchase_contract_cancel_draft,
+    "PurchaseOrder.cancel_draft": _reverse_purchase_order_cancel_draft,
+    "PurchaseReturn.cancel_draft": _reverse_purchase_return_cancel_draft,
+    "SupplierStatement.cancel_draft": _reverse_supplier_statement_cancel_draft,
+    "Rfq.cancel_draft": _reverse_rfq_cancel_draft,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)
