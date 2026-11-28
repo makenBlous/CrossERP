@@ -1,6 +1,6 @@
 # Stage 5（P3-BACKEND）全域实施路线规划（PLAN）
 
-- **状态：** Stage 5A（底座 `0061_p3_gl_fin_core` + 5 块 41 接口，全库 134 表 / 累计 311 个 `/api/v1` 接口）已完成隔离 SQLite 验收收口；下一步推进 Stage 5B（45 接口 + P3 全 86 接口包级关账）
+- **状态：** Stage 5A（底座 `0061_p3_gl_fin_core` + 5 块 41 接口）与 Stage 5B（底座 `0062_p3_tax_exp_twin` + 5 块 45 接口）共 **86 接口**全部完成并通过 P3 包级隔离 SQLite 关账验收（全库 **146 表** / 累计 **356 个 `/api/v1` 接口**；MySQL 8.4 按 D4 路径 B 待专用服务器补验），下一步推进 `Stage 6 (FE-P3)`
 - **依据：** [MASTER_PLAN.md](../MASTER_PLAN.md)、[SUBAGENT_SPEC.md](../SUBAGENT_SPEC.md)、[08 后端模块与 API 设计 v4](../../design/08-后端模块与API设计.md)（§5.10–§5.13、§5.25、§8.1）、[OpenAPI 草案](../../design/08/openapi-draft.yaml)、[实体目录](../../design/08/ontology-entities.yaml)、[07 成本记账与补货计划补齐](../../design/07-成本记账与补货计划补齐.md)。
 - **工程规则：** [rules.md](../rules.md)、[acceptance.md](../acceptance.md)、[任务总览](../README.md)。
 

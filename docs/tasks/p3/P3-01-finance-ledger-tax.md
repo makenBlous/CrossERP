@@ -1,7 +1,7 @@
 # 资金、总账、核销与税务（P3-01-finance-ledger-tax 功能包）
 
 - **旧任务卡：** [backend-phases.md P3-01](../_archive/backend-phases.md)（已归档）；仓库外无
-- **状态：** 进行中（Stage 5A 前半包 5 块 41 接口及 `0061_p3_gl_fin_core` 已完成隔离 SQLite 验收；待 Stage 5B 交付税务与费用预算 3 块 30 接口及包级关账）
+- **状态：** 已完成 P3 包级隔离 SQLite 关账（Stage 5A 5 块 41 接口 `0061` + Stage 5B 3 块 30 接口 `0062` 共 71 接口，全库 146 表；MySQL 8.4 按 D4 路径 B 待专用服务器补验）
 - **设计依据：** [08 v4](../../design/08-后端模块与API设计.md) 第 8.1 节分期；[实体目录](../../design/08/ontology-entities.yaml)、[OpenAPI 草案](../../design/08/openapi-draft.yaml)
 - **规则：** [rules.md](../rules.md)；验收流程 [acceptance.md](../acceptance.md)
 
@@ -54,7 +54,7 @@ P1-03、P2-01、P0-03；唯一写出口 `ledger/write_service.py`。
 
 ## 进度
 
-进行中（Stage 5A 前半包 5 块 41 接口及 `0061_p3_gl_fin_core` 已完成隔离 SQLite 验收；待 Stage 5B 交付税务与费用预算 3 块 30 接口及包级关账）。
+已完成 Stage 5A（41 接口，`0061_p3_gl_fin_core`）与 Stage 5B（30 接口，`0062_p3_tax_exp_twin`）全部 8 块 71 接口，并通过 P3 包级隔离 SQLite 关账与 `21 角色×AI` 矩阵及三路径一致性验收（MySQL 8.4 按 D4 路径 B 挂账）。
 
 ## 待定 / 需拍板
 
