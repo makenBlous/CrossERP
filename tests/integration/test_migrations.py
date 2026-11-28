@@ -17,8 +17,8 @@ from crosserp.db.session import session_scope, sqlite_file_url
 
 pytestmark = pytest.mark.db
 
-# 98 张现有表加上 purchase_contract
-_EXPECTED_COUNT = 99
+# 99 张现有表加上 purchase_order 与 purchase_order_line
+_EXPECTED_COUNT = 101
 
 
 def _url(engine: Engine) -> str:

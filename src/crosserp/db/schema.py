@@ -1104,6 +1104,66 @@ class PurchaseContract(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
 
 
+class PurchaseOrder(Base):
+    """采购单主表。"""
+
+    __tablename__ = "purchase_order"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft', 'pending', 'approved', 'rejected', "
+            "'partially_received', 'received', 'closed', 'cancelled')",
+            name="status",
+        ),
+        Index("ix_purchase_order_supplier_id", "supplier_id"),
+        Index("ix_purchase_order_warehouse_id", "warehouse_id"),
+        Index("ix_purchase_order_status", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    supplier_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("supplier.id"), nullable=False
+    )
+    warehouse_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(), ForeignKey("warehouse.id"), nullable=True
+    )
+    currency: Mapped[str] = mapped_column(String(8), nullable=False)
+    fx_rate: Mapped[Decimal | None] = mapped_column(FxRateColumn(), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
+    total_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    base_total_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    origin: Mapped[str] = mapped_column(String(16), nullable=False, default="human")
+    from_plan_line_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    from_rfq_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(), nullable=True)
+    provenance_json: Mapped[Any] = mapped_column(JSON(), nullable=False, default=dict)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+
+
+class PurchaseOrderLine(Base):
+    """采购单明细行。"""
+
+    __tablename__ = "purchase_order_line"
+    __table_args__ = (
+        Index("ix_purchase_order_line_po_id", "po_id"),
+        Index("ix_purchase_order_line_internal_sku", "internal_sku"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    po_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(), ForeignKey("purchase_order.id"), nullable=False
+    )
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    internal_sku: Mapped[str] = mapped_column(String(64), nullable=False)
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    received_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    returned_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    unit_price: Mapped[str] = mapped_column(String(32), nullable=False)
+    expected_at: Mapped[datetime] = mapped_column(UtcDateTime(), nullable=False)
+    line_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+    base_line_amount: Mapped[Decimal] = mapped_column(Money4(), nullable=False)
+
+
 class Settlement(Base):
     """一次结算或一次打款。"""
 

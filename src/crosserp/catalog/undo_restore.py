@@ -33,6 +33,8 @@ from crosserp.db.schema import (
     OrderException,
     OrderLine,
     PurchaseContract,
+    PurchaseOrder,
+    PurchaseOrderLine,
     RateCard,
     ReconRun,
     SalesOrder,
@@ -88,6 +90,8 @@ class CatalogUndoRestore:
         if entity_type == "TrackingEvent":
             return frozenset({"_reverse"})
         if entity_type == "PurchaseContract":
+            return frozenset({"exists"})
+        if entity_type == "PurchaseOrder":
             return frozenset({"exists"})
         if entity_type in _CUSTOM:
             return frozenset({"status", "resolutionNote"})
@@ -1014,6 +1018,55 @@ def _reverse_purchase_contract_cancel_draft(
     return dict(action_audit(before=before, after=None))
 
 
+def _purchase_order_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _reverse_purchase_order_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 PurchaseOrder.create 新建的草稿采购单."""
+    from crosserp.proc.orders import (
+        has_pending_po_submit_approval,
+        load_po_lines,
+        purchase_order_detail_dict,
+    )
+
+    row = _load(session, PurchaseOrder, entity_id)
+    permission_service.store_scope(principal, "PurchaseOrder")
+    w_scope = permission_service.warehouse_scope(principal, "PurchaseOrder")
+    if row.warehouse_id is not None and not warehouse_contains(w_scope, row.warehouse_id):
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
+    if row.status != "draft":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅 draft 状态的采购单可撤销删除",
+            status_code=409,
+        )
+    if has_pending_po_submit_approval(session, row.id):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的采购单动作, 不可撤销",
+            status_code=409,
+        )
+    lines = load_po_lines(session, row.id)
+    if any(line.received_qty > 0 for line in lines):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "已存在收货数量的采购单不可撤销删除",
+            status_code=409,
+        )
+    before = purchase_order_detail_dict(row, lines, row.status)
+    session.execute(delete(PurchaseOrderLine).where(PurchaseOrderLine.po_id == row.id))
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
@@ -1024,6 +1077,7 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "TrackingEvent": _tracking_event_restore,
     "FreightCheck": _freight_check_restore,
     "PurchaseContract": _purchase_contract_restore,
+    "PurchaseOrder": _purchase_order_restore,
 }
 _MODEL = {
     "Brand": Brand,
@@ -1098,6 +1152,7 @@ _REVERSE = {
     "TrackingEvent.revert_classify": _reverse_tracking_event,
     "FreightCheck.revert_projection": _reverse_freight_check,
     "PurchaseContract.cancel_draft": _reverse_purchase_contract_cancel_draft,
+    "PurchaseOrder.cancel_draft": _reverse_purchase_order_cancel_draft,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
 bind_undo_restore(CATALOG_UNDO_RESTORE)
