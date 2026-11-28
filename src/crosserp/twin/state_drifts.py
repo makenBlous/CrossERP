@@ -33,6 +33,7 @@ from crosserp.db.schema import (
     PurchaseOrder,
     SalesOrder,
     Shipment,
+    ShipmentLine,
     Sku,
     StockBalance,
     StockCount,
@@ -584,6 +585,17 @@ def _load_expense_claim_state(
     }
 
 
+_SNAPSHOT_FIELD_PERMISSIONS: dict[str, dict[str, str]] = {
+    "Sku": {"unitCost": "sku.cost:read", "freightPerUnit": "sku.cost:read"},
+    "SalesOrder": {"buyerName": "buyer.contact:read", "buyerEmail": "buyer.contact:read"},
+    "StockBalance": {"balanceValue": "sku.cost:read", "movingAverageUnitCost": "sku.cost:read"},
+    "InventoryPosition": {
+        "balanceValue": "sku.cost:read",
+        "movingAverageUnitCost": "sku.cost:read",
+    },
+}
+
+
 @dataclass(frozen=True, slots=True)
 class _TwinEntitySpec:
     entity_type: str
@@ -683,12 +695,35 @@ def read_twin_overview(
         and warehouse_contains(w_scope, row.destination_warehouse_id)
     ]
 
-    transit_qty_stmt = (
-        select(func.coalesce(func.sum(StockBalance.on_hand), 0))
-        .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
-        .where(Warehouse.kind == "transit")
-    )
-    transit_qty = int(session.scalar(transit_qty_stmt) or 0)
+    if isinstance(w_scope, AllWarehouses):
+        transit_qty_stmt = (
+            select(func.coalesce(func.sum(StockBalance.on_hand), 0))
+            .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
+            .where(Warehouse.kind == "transit")
+        )
+        transit_scalar = session.scalar(transit_qty_stmt)
+        transit_qty = 0 if transit_scalar is None else int(transit_scalar)
+    else:
+        transit_wh_stmt = apply_warehouse_scope(
+            select(func.coalesce(func.sum(StockBalance.on_hand), 0))
+            .join(Warehouse, Warehouse.id == StockBalance.warehouse_id)
+            .where(Warehouse.kind == "transit"),
+            Warehouse.id,
+            w_scope,
+        )
+        transit_wh_scalar = session.scalar(transit_wh_stmt)
+        transit_wh_qty = 0 if transit_wh_scalar is None else int(transit_wh_scalar)
+        scoped_ship_ids = [row.id for row in shipments]
+        if scoped_ship_ids:
+            line_scalar = session.scalar(
+                select(func.coalesce(func.sum(ShipmentLine.qty), 0)).where(
+                    ShipmentLine.shipment_id.in_(scoped_ship_ids)
+                )
+            )
+            transit_line_qty = 0 if line_scalar is None else int(line_scalar)
+        else:
+            transit_line_qty = 0
+        transit_qty = transit_wh_qty + transit_line_qty
 
     cash_stmt = apply_store_scope(
         select(CashTransaction.base_amount),
@@ -811,14 +846,14 @@ def get_twin_entity_state(
     )
     if version_row is not None:
         snapshot_state = version_row.after_json
-        if type(snapshot_state) is dict and entity_type in {"StockBalance", "InventoryPosition"}:
+        if type(snapshot_state) is dict:
+            field_perms: dict[str, str] = {}
+            if entity_type in _SNAPSHOT_FIELD_PERMISSIONS:
+                field_perms = _SNAPSHOT_FIELD_PERMISSIONS[entity_type]
             snapshot_state = permission_service.serialize(
                 principal,
                 dict(snapshot_state),
-                {
-                    "balanceValue": "sku.cost:read",
-                    "movingAverageUnitCost": "sku.cost:read",
-                },
+                field_perms,
             )
         return {
             "entityType": entity_type,
@@ -1163,7 +1198,7 @@ def resolve_twin_drift(
         draft_meta: dict[str, str] = {}
 
         if not locked.money_impact:
-            locked.status = "closed"
+            locked.status = "resolving"
             locked.handler = "agent" if principal.is_agent else "admin"
             if principal.is_agent:
                 locked.agent_attempts = int(locked.agent_attempts) + 1

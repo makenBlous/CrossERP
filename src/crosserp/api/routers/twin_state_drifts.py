@@ -150,7 +150,7 @@ def post_twin_drift_resolve(
     principal: Principal = Depends(get_principal),
     permission_service: PermissionService = Depends(get_permission_service),
 ) -> dict[str, Any]:
-    """纠偏孪生偏差: 非钱账可直接闭环; 钱账仅生成盘点或凭证草稿待审批."""
+    """纠偏孪生偏差: 统一流转至 resolving; 钱账仅生成盘点或凭证草稿待审批."""
     _write_guard(request, principal, csrf)
     with Session(request.app.state.database_engine) as session, session.begin():
         return resolve_twin_drift(

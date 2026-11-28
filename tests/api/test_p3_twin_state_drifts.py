@@ -506,7 +506,11 @@ def test_twin_state_entity_permissions_scope_and_as_of(json_client: TestClient, 
                     channel="web",
                     action_id="Sku.create",
                     before_json=None,
-                    after_json={"id": str(ids["sku1"]), "title": "旧标题v1"},
+                    after_json={
+                        "id": str(ids["sku1"]),
+                        "title": "旧标题v1",
+                        "unitCost": "12.0000",
+                    },
                     diff_json=None,
                 ),
                 EntityVersion(
@@ -520,7 +524,30 @@ def test_twin_state_entity_permissions_scope_and_as_of(json_client: TestClient, 
                     channel="web",
                     action_id="Sku.update",
                     before_json={"title": "旧标题v1"},
-                    after_json={"id": str(ids["sku1"]), "title": "新标题v2"},
+                    after_json={
+                        "id": str(ids["sku1"]),
+                        "title": "新标题v2",
+                        "unitCost": "15.0000",
+                    },
+                    diff_json=None,
+                ),
+                EntityVersion(
+                    id=uuid4(),
+                    entity_type="SalesOrder",
+                    entity_id=str(ids["order1"]),
+                    version=1,
+                    changed_at=t1,
+                    actor_type="human",
+                    actor_id=admin_id,
+                    channel="web",
+                    action_id="SalesOrder.create",
+                    before_json=None,
+                    after_json={
+                        "id": str(ids["order1"]),
+                        "orderNo": "ORD-TWIN-001",
+                        "buyerName": "张三",
+                        "buyerEmail": "buyer@example.com",
+                    },
                     diff_json=None,
                 ),
             ]
@@ -545,6 +572,15 @@ def test_twin_state_entity_permissions_scope_and_as_of(json_client: TestClient, 
         },
         store_ids=[ids["store2"]],
         warehouse_ids=[ids["wh2"]],
+    )
+    _seed_scoped_user(
+        json_client,
+        api_engine,
+        username="twin-state-nofield",
+        granter_id=admin_id,
+        permissions={"item:read", "sales_order:read"},
+        store_ids=[ids["store1"]],
+        warehouse_ids=[ids["wh1"]],
     )
 
     _login(json_client, "twin-state-admin")
@@ -626,6 +662,22 @@ def test_twin_state_entity_permissions_scope_and_as_of(json_client: TestClient, 
     # 报销单为 admin_id 所有, limited_id 无权读也应 404
     assert json_client.get(f"/api/v1/twin/state/ExpenseClaim/{ids['claim1']}").status_code == 404
 
+    # 5. asOf 历史快照统一按字段权限裁剪 (无 sku.cost:read / buyer.contact:read)
+    _login(json_client, "twin-state-nofield")
+    sku_snap = json_client.get(
+        f"/api/v1/twin/state/Sku/{ids['sku1']}",
+        params={"asOf": mid_ts},
+    )
+    assert sku_snap.status_code == 200
+    assert "unitCost" not in sku_snap.json()["state"]
+    ord_snap = json_client.get(
+        f"/api/v1/twin/state/SalesOrder/{ids['order1']}",
+        params={"asOf": mid_ts},
+    )
+    assert ord_snap.status_code == 200
+    assert "buyerName" not in ord_snap.json()["state"]
+    assert "buyerEmail" not in ord_snap.json()["state"]
+
 
 def test_twin_overview_sync_status_and_snapshots_scoped(
     json_client: TestClient, api_engine
@@ -703,11 +755,13 @@ def test_twin_overview_sync_status_and_snapshots_scoped(
     assert snaps_admin.status_code == 200
     assert snaps_admin.json()["total"] == 2
 
-    # viewer 仅 store1/wh1 且无 sku.cost:read: 只看到 1 个店, 1 个快照, 且裁剪掉 inventoryValue
+    # viewer 仅 store1/wh1 且无 sku.cost:read: 1 店, 1 快照, 0 在途且裁剪 inventoryValue
     _login(json_client, "twin-ov-viewer")
     ov_viewer = json_client.get("/api/v1/twin/overview")
     assert ov_viewer.status_code == 200
     assert ov_viewer.json()["stores"] == 1
+    assert ov_viewer.json()["inTransit"]["activeShipments"] == 0
+    assert ov_viewer.json()["inTransit"]["inTransitQty"] == 0
     assert "inventoryValue" not in ov_viewer.json()["inventory"]
 
     snaps_viewer = json_client.get("/api/v1/twin/snapshots")
@@ -809,8 +863,9 @@ def test_twin_drifts_resolve_money_safety_and_24h_undo(json_client: TestClient, 
             headers={"Idempotency-Key": "res-non-1"},
         )
         assert r_non.status_code == 200, r_non.text
-        assert r_non.json()["status"] == "closed"
-        assert r_non.json()["undoId"]
+        assert r_non.json()["status"] == "resolving"
+        non_undo_id = r_non.json()["undoId"]
+        assert non_undo_id
 
         # 3. 钱账库存偏差: 仅生成 StockCount(draft), 不修改 StockBalance.on_hand 或 StockMovement
         r_inv = json_client.post(
@@ -859,8 +914,13 @@ def test_twin_drifts_resolve_money_safety_and_24h_undo(json_client: TestClient, 
         chain_res = verify_audit_chain(verify_sess)
         assert chain_res.ok, chain_res.reason
 
-    # 5. 24h 撤销 (真人执行 critical 撤销): 级联删除盘点草稿和凭证草稿, 偏差恢复 open
+    # 5. 24h 撤销 (真人执行 critical 撤销): 撤销非钱账 resolve 并级联删除草稿, 恢复 open
     csrf_a = _login(json_client, "twin-res-admin")
+    undo_non = json_client.post(
+        f"/api/v1/agent/suggestions/{non_undo_id}/undo",
+        headers={"X-CSRF-Token": csrf_a, "Idempotency-Key": "undo-non-1"},
+    )
+    assert undo_non.status_code == 200, undo_non.text
     undo_inv = json_client.post(
         f"/api/v1/agent/suggestions/{inv_undo_id}/undo",
         headers={"X-CSRF-Token": csrf_a, "Idempotency-Key": "undo-inv-1"},
@@ -875,8 +935,15 @@ def test_twin_drifts_resolve_money_safety_and_24h_undo(json_client: TestClient, 
     with Session(api_engine) as after_undo:
         assert after_undo.get(StockCount, UUID(inv_body["draftId"])) is None
         assert after_undo.get(Voucher, UUID(fin_body["draftId"])) is None
+        d_non_row = after_undo.get(TwinDrift, UUID(d_non_id))
         d_inv_row = after_undo.get(TwinDrift, UUID(d_inv_id))
         d_fin_row = after_undo.get(TwinDrift, UUID(d_fin_id))
+        assert (
+            d_non_row is not None
+            and d_non_row.status == "open"
+            and d_non_row.correction_ref is None
+            and d_non_row.resolution_note is None
+        )
         assert (
             d_inv_row is not None
             and d_inv_row.status == "open"
