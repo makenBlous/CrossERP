@@ -300,7 +300,7 @@ function buildSupplierContactSummary(raw: Record<string, unknown>): string {
   const taxId = safeText(raw.taxId)
   const bankAccount = safeText(raw.bankAccount)
 
-  return [aliases[0], taxId, bankAccount].filter(item => item.length > 0).join(' · ')
+  return [aliases[0] ?? '', taxId, bankAccount].filter(item => item.length > 0).join(' · ')
 }
 
 function buildSupplierRemark(raw: Record<string, unknown>): string {
