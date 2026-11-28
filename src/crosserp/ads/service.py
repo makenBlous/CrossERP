@@ -26,7 +26,15 @@ from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.core.errors import AmountParseError
 from crosserp.core.money import parse_amount, to_amount_minor
 from crosserp.db.dialects import lock_for_update, uuid_text_match
-from crosserp.db.schema import AdAllocation, AdCampaign, AdSpendDaily, ImportBatch, RawRow, Store
+from crosserp.db.schema import (
+    AdAllocation,
+    AdCampaign,
+    AdSpendDaily,
+    EntityVersion,
+    ImportBatch,
+    RawRow,
+    Store,
+)
 from crosserp.iam.scope import AllStores, StoreScope, apply_store_scope, store_contains
 from crosserp.platform.approval_effect import register_effect
 from crosserp.platform.dispatcher import ActionDispatcher, RiskTier, action_audit
@@ -1199,6 +1207,41 @@ def _execute_set_allocation(
     return {**after, **action_audit(before=before, after=after)}
 
 
+def _sync_campaign_entity_version(session: Session, campaign: AdCampaign) -> None:
+    """按需将由导入创建/累加的 AdCampaign.version 同步至 EntityVersion 基线。"""
+    max_ev = session.scalar(
+        select(func.max(EntityVersion.version)).where(
+            EntityVersion.entity_type == "AdCampaign",
+            EntityVersion.entity_id == str(campaign.id),
+        )
+    )
+    current_ev = 0 if max_ev is None else int(max_ev)
+    target_ver = int(campaign.version)
+    if current_ev < target_ver:
+        session.add(
+            EntityVersion(
+                id=uuid4(),
+                entity_type="AdCampaign",
+                entity_id=str(campaign.id),
+                version=target_ver,
+                changed_at=campaign.updated_at,
+                actor_type="human",
+                actor_id=campaign.created_by,
+                on_behalf_of=None,
+                delegation_id=None,
+                run_id=None,
+                is_subagent=False,
+                channel="system",
+                action_id="IngestBatch.create",
+                before_json=None,
+                after_json=_campaign_dict(campaign),
+                diff_json=None,
+                audit_log_id=None,
+            )
+        )
+        session.flush()
+
+
 def set_campaign_allocation(
     session: Session,
     *,
@@ -1233,6 +1276,8 @@ def set_campaign_allocation(
         )
         if replay is not None:
             return cast(dict[str, Any], replay)
+
+    _sync_campaign_entity_version(session, campaign)
 
     return cast(
         dict[str, Any],
