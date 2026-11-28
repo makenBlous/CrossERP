@@ -221,6 +221,8 @@ def _require_po_warehouse_scope(
         if warehouse_id is not None and not warehouse_contains(w_scope, warehouse_id):
             raise not_found(message="采购单不存在")
         return
+    if len(w_scope) == 0:
+        raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
     if warehouse_id is not None and not warehouse_contains(w_scope, warehouse_id):
         raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
 
@@ -607,7 +609,7 @@ def create_purchase_order(
         wh_row = _assert_not_transit_warehouse(session, warehouse_uuid)
         if wh_row is None:
             raise not_found(message="仓库不存在")
-        _require_po_warehouse_scope(w_scope, warehouse_uuid, for_read=False)
+    _require_po_warehouse_scope(w_scope, warehouse_uuid, for_read=False)
 
     fx_rate = _validate_currency_and_rate(payload.currency, payload.rate)
 
@@ -747,7 +749,7 @@ def _execute_po_submit(
         raise not_found(message="采购单不存在")
     if row.warehouse_id is not None:
         _assert_not_transit_warehouse(session, row.warehouse_id)
-        _require_po_warehouse_scope(w_scope, row.warehouse_id, for_read=False)
+    _require_po_warehouse_scope(w_scope, row.warehouse_id, for_read=False)
 
     if row.version != expected_version:
         raise APIError(
@@ -796,7 +798,7 @@ def submit_purchase_order(
         raise not_found(message="采购单不存在")
     if row.warehouse_id is not None:
         _assert_not_transit_warehouse(session, row.warehouse_id)
-        _require_po_warehouse_scope(w_scope, row.warehouse_id, for_read=False)
+    _require_po_warehouse_scope(w_scope, row.warehouse_id, for_read=False)
 
     payload_data = payload.model_dump(by_alias=True, mode="json", exclude_unset=True)
     if idempotency_key:
@@ -876,7 +878,7 @@ def _execute_po_cancel(
         raise not_found(message="采购单不存在")
     if row.warehouse_id is not None:
         _assert_not_transit_warehouse(session, row.warehouse_id)
-        _require_po_warehouse_scope(w_scope, row.warehouse_id, for_read=False)
+    _require_po_warehouse_scope(w_scope, row.warehouse_id, for_read=False)
 
     if row.version != expected_version:
         raise APIError(
@@ -931,7 +933,7 @@ def cancel_purchase_order(
         raise not_found(message="采购单不存在")
     if row.warehouse_id is not None:
         _assert_not_transit_warehouse(session, row.warehouse_id)
-        _require_po_warehouse_scope(w_scope, row.warehouse_id, for_read=False)
+    _require_po_warehouse_scope(w_scope, row.warehouse_id, for_read=False)
 
     payload_data = payload.model_dump(by_alias=True, mode="json", exclude_unset=True)
     if idempotency_key:

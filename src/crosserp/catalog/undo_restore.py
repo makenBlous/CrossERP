@@ -1039,7 +1039,11 @@ def _reverse_purchase_order_cancel_draft(
     row = _load(session, PurchaseOrder, entity_id)
     permission_service.store_scope(principal, "PurchaseOrder")
     w_scope = permission_service.warehouse_scope(principal, "PurchaseOrder")
-    if row.warehouse_id is not None and not warehouse_contains(w_scope, row.warehouse_id):
+    if isinstance(w_scope, AllWarehouses):
+        pass
+    elif len(w_scope) == 0 or (
+        row.warehouse_id is not None and not warehouse_contains(w_scope, row.warehouse_id)
+    ):
         raise APIError(ErrorCode.DATA_SCOPE_DENIED, "超出仓库数据范围", status_code=403)
     if row.status != "draft":
         raise APIError(

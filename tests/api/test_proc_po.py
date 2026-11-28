@@ -914,6 +914,39 @@ def test_proc_po_scope_dimension_unimplemented_and_warehouse_scope(api_database:
         )
         assert empty_write.status_code == 403
         assert empty_write.json()["code"] == "DATA_SCOPE_DENIED"
+
+        # 空仓库范围对 warehouseId=None 的无仓采购单写路径 (create/submit/cancel) 一律 403
+        empty_create_none = client.post(
+            "/api/v1/procurement/orders",
+            json={
+                "supplierId": str(seeded["sup_active"]),
+                "currency": "CNY",
+                "lines": [
+                    {
+                        "internalSku": seeded["sku1"],
+                        "qty": 1,
+                        "unitPrice": "10",
+                        "expectedAt": "2026-12-01T00:00:00Z",
+                    }
+                ],
+            },
+        )
+        assert empty_create_none.status_code == 403
+        assert empty_create_none.json()["code"] == "DATA_SCOPE_DENIED"
+
+        empty_submit_none = client.post(
+            f"/api/v1/procurement/orders/{po_none_id}/submit",
+            json={"expectedVersion": 1},
+        )
+        assert empty_submit_none.status_code == 403
+        assert empty_submit_none.json()["code"] == "DATA_SCOPE_DENIED"
+
+        empty_cancel_none = client.post(
+            f"/api/v1/procurement/orders/{po_none_id}/cancel",
+            json={"expectedVersion": 1, "reason": "空仓范围作废无仓订单"},
+        )
+        assert empty_cancel_none.status_code == 403
+        assert empty_cancel_none.json()["code"] == "DATA_SCOPE_DENIED"
     engine.dispose()
 
 
@@ -1452,4 +1485,120 @@ def test_proc_po_idempotency_isolation_grant_revoke_and_permission_revoke(
             ).status_code
             == 404
         )
+    engine.dispose()
+
+
+def test_proc_po_empty_scope_none_warehouse_replay_and_undo_denied(api_database: str) -> None:
+    app = create_app(api_database)
+    engine = app.state.database_engine
+    seeded = _seed_proc_fixtures(engine)
+
+    admin = _make_user(engine, f"po-none-admin-{uuid4().hex[:8]}", roles=("owner_manager",))
+    user_a = _make_user(
+        engine,
+        f"po-none-a-{uuid4().hex[:8]}",
+        roles=("warehouse_logistics",),
+        permissions=(*_PO_PERMISSIONS, "agent_suggestion:create"),
+        warehouse_ids=(seeded["wh_a"],),
+        granter_id=admin.user_id,
+    )
+    agent_a = Principal(
+        user_id=user_a.user_id,
+        roles=user_a.roles,
+        actor_type=ActorType.AGENT,
+        agent_id="po-none-agent",
+        on_behalf_of=user_a.user_id,
+        channel="mcp",
+    )
+
+    none_create_body = {
+        "supplierId": str(seeded["sup_active"]),
+        "currency": "CNY",
+        "lines": [
+            {
+                "internalSku": seeded["sku1"],
+                "qty": 2,
+                "unitPrice": "12",
+                "expectedAt": "2026-12-10T00:00:00Z",
+            }
+        ],
+    }
+
+    with TestClient(app) as client:
+        # 1. 有 wh_a 授权时, 创建无仓 PO 并执行 submit / cancel, 同时保留一条无仓草稿供撤销测试
+        app.dependency_overrides[get_principal] = lambda: user_a
+        c_none = client.post(
+            "/api/v1/procurement/orders",
+            headers={"Idempotency-Key": "po-none-create"},
+            json=none_create_body,
+        )
+        assert c_none.status_code == 201, c_none.text
+        po_none_id = c_none.json()["id"]
+
+        sub_none = client.post(
+            f"/api/v1/procurement/orders/{po_none_id}/submit",
+            headers={"Idempotency-Key": "po-none-submit"},
+            json={"expectedVersion": 1},
+        )
+        assert sub_none.status_code == 200, sub_none.text
+        assert sub_none.json()["status"] == "approved"
+
+        can_none = client.post(
+            f"/api/v1/procurement/orders/{po_none_id}/cancel",
+            headers={"Idempotency-Key": "po-none-cancel"},
+            json={"expectedVersion": 2, "reason": "无仓作废"},
+        )
+        assert can_none.status_code == 200, can_none.text
+        assert can_none.json()["status"] == "cancelled"
+
+        app.dependency_overrides[get_principal] = lambda: agent_a
+        c_none_draft = client.post(
+            "/api/v1/procurement/orders",
+            headers={"Idempotency-Key": "po-none-draft-undo"},
+            json=none_create_body,
+        )
+        assert c_none_draft.status_code == 201, c_none_draft.text
+        po_none_draft_id = c_none_draft.json()["id"]
+        undo_none_draft_id = c_none_draft.json()["undoId"]
+
+        # 2. 撤回全部 UserWarehouseGrant 使 w_scope 变为空集合
+        with Session(engine) as session, session.begin():
+            for grant in session.scalars(
+                select(UserWarehouseGrant).where(UserWarehouseGrant.user_id == user_a.user_id)
+            ):
+                session.delete(grant)
+
+        # 3. 同键回放无仓 PO 的 create / submit / cancel 均返回 403 DATA_SCOPE_DENIED
+        app.dependency_overrides[get_principal] = lambda: user_a
+        replay_create = client.post(
+            "/api/v1/procurement/orders",
+            headers={"Idempotency-Key": "po-none-create"},
+            json=none_create_body,
+        )
+        assert replay_create.status_code == 403
+        assert replay_create.json()["code"] == "DATA_SCOPE_DENIED"
+
+        replay_submit = client.post(
+            f"/api/v1/procurement/orders/{po_none_id}/submit",
+            headers={"Idempotency-Key": "po-none-submit"},
+            json={"expectedVersion": 1},
+        )
+        assert replay_submit.status_code == 403
+        assert replay_submit.json()["code"] == "DATA_SCOPE_DENIED"
+
+        replay_cancel = client.post(
+            f"/api/v1/procurement/orders/{po_none_id}/cancel",
+            headers={"Idempotency-Key": "po-none-cancel"},
+            json={"expectedVersion": 2, "reason": "无仓作废"},
+        )
+        assert replay_cancel.status_code == 403
+        assert replay_cancel.json()["code"] == "DATA_SCOPE_DENIED"
+
+        # 4. 空仓库范围撤销无仓 PO 草稿返回 403 DATA_SCOPE_DENIED, 且草稿未被删除
+        undo_denied = client.post(f"/api/v1/agent/suggestions/{undo_none_draft_id}/undo")
+        assert undo_denied.status_code == 403
+        assert undo_denied.json()["code"] == "DATA_SCOPE_DENIED"
+
+        with Session(engine) as fresh:
+            assert fresh.get(PurchaseOrder, UUID(po_none_draft_id)) is not None
     engine.dispose()
