@@ -1,11 +1,16 @@
 import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, delay } from '@/api/mock-client'
 import { approvalTypes, autonomyPolicies, channelPlugins, departments, documentLinks, modules, suggestions } from '@/mocks/services/foundation'
+import { FlowError } from '@/mocks/services/errors'
+import { useAiModeStore } from '@/stores/ai-mode'
 import { usePermissionStore } from '@/stores/permissions'
 import { type MePayload, useSessionStore } from '@/stores/session'
 import type {
+  AgentAutonomyLevel,
   AgentAutonomyPolicy,
+  AgentSideEffect,
   AgentSuggestion,
+  AiMode,
   AiModeState,
   ApprovalBusinessStatus,
   ApprovalDocStatus,
@@ -14,6 +19,7 @@ import type {
   ChannelPlugin,
   Department,
   DocumentLink,
+  DocumentOrigin,
   ModuleSwitch,
 } from '@/types/foundation'
 import { updateAutonomyPolicy } from '@/utils/autonomy'
@@ -35,6 +41,58 @@ export interface WorkflowRuleResolveResult {
   snapshot: unknown
 }
 
+export interface AgentModelConfig {
+  baseUrl: string
+  model: string
+  apiKeyConfigured: boolean
+  hasApiKey: boolean
+  maskedApiKey: string | null
+  temperature: number | null
+  maxTokens: number | null
+  revision: number
+  lastTestAt: string | null
+  lastTestOk: boolean | null
+}
+
+export interface AgentModelConfigSaveInput {
+  baseUrl: string
+  model: string
+  apiKey?: string | null
+  temperature?: number | null
+  maxTokens?: number | null
+  expectedRevision?: number
+}
+
+export interface AgentModelConfigTestInput {
+  reason?: string
+}
+
+export interface AgentModelConfigTestResult {
+  id: string
+  ok: boolean
+  status: string
+  message: string
+  lastTestAt: string | null
+  version: number
+  auditLogId?: string | null
+}
+
+const autonomyPolicyVersions = new Map<string, number>()
+let cachedModelRevision: number | undefined
+
+const mockModelConfig: AgentModelConfig = {
+  baseUrl: 'offline://deterministic',
+  model: 'deterministic-worker-v1',
+  apiKeyConfigured: false,
+  hasApiKey: false,
+  maskedApiKey: null,
+  temperature: null,
+  maxTokens: null,
+  revision: 0,
+  lastTestAt: null,
+  lastTestOk: null,
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
@@ -50,6 +108,196 @@ function extractItems(payload: unknown): unknown[] {
   }
 
   return []
+}
+
+function normalizeAiMode(raw: unknown): AiMode {
+  if (raw === 'normal' || raw === 'degraded' || raw === 'off')
+    return raw
+
+  return 'normal'
+}
+
+function normalizeAutonomyLevel(raw: unknown): AgentAutonomyLevel {
+  if (raw === 'L0' || raw === 'L1' || raw === 'L2' || raw === 'L3')
+    return raw
+
+  return 'L1'
+}
+
+function normalizeSideEffect(
+  raw: unknown,
+  level: AgentAutonomyLevel,
+  requiresHumanConfirm: boolean,
+): AgentSideEffect {
+  if (raw === 'none' || raw === 'propose' || raw === 'execute_l3')
+    return raw
+
+  if (level === 'L3' && !requiresHumanConfirm)
+    return 'execute_l3'
+
+  if (level === 'L2' || requiresHumanConfirm)
+    return 'propose'
+
+  return 'none'
+}
+
+function normalizeSuggestionConfidence(raw: unknown): AgentSuggestion['confidence'] {
+  if (raw === 'high' || raw === 'medium' || raw === 'low')
+    return raw
+
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    if (raw >= 0.8)
+      return 'high'
+    if (raw >= 0.5)
+      return 'medium'
+
+    return 'low'
+  }
+
+  return 'medium'
+}
+
+function normalizeSuggestionStatus(raw: unknown): AgentSuggestion['status'] {
+  const value = String(raw ?? 'open')
+  if (value === 'open' || value === 'submitted' || value === 'pending')
+    return 'open'
+  if (value === 'accepted' || value === 'executed' || value === 'approved')
+    return 'accepted'
+  if (value === 'modified')
+    return 'modified'
+  if (value === 'rejected' || value === 'dismissed' || value === 'undone')
+    return 'rejected'
+  if (value === 'expired')
+    return 'expired'
+
+  return 'open'
+}
+
+function normalizeOrigin(raw: unknown): DocumentOrigin {
+  if (raw === 'human' || raw === 'agent' || raw === 'system' || raw === 'import')
+    return raw
+
+  return 'agent'
+}
+
+function isMaskedSecret(value: string): boolean {
+  return value.includes('***') || value.includes('****') || value.includes('•••')
+}
+
+function maskSecretFingerprint(value: string): string {
+  const cleaned = value.trim()
+  if (cleaned.length <= 8)
+    return '****'
+
+  return `${cleaned.slice(0, 3)}****${cleaned.slice(-4)}`
+}
+
+function mapAiModeState(raw: unknown): AiModeState {
+  const item = isRecord(raw) ? raw : {}
+
+  return {
+    mode: normalizeAiMode(item.mode),
+    changedAt: typeof item.changedAt === 'string' ? item.changedAt : '',
+    changedBy: typeof item.changedBy === 'string' ? item.changedBy : '',
+    reason: typeof item.reason === 'string' ? item.reason : '',
+  }
+}
+
+function mapAutonomyPolicy(raw: unknown): AgentAutonomyPolicy {
+  const item = isRecord(raw) ? raw : {}
+  const id = String(item.id ?? '')
+  if (id && typeof item.version === 'number' && Number.isFinite(item.version))
+    autonomyPolicyVersions.set(id, item.version)
+
+  const level = normalizeAutonomyLevel(item.configuredLevel ?? item.level)
+  const hardMaxLevel = normalizeAutonomyLevel(item.hardCapLevel ?? item.hardMaxLevel)
+  const requiresHumanConfirm = Boolean(item.requiresHumanConfirm ?? (level !== 'L3'))
+
+  return {
+    id,
+    moduleCode: String(item.moduleCode ?? item.module ?? ''),
+    action: String(item.action ?? item.actionPattern ?? ''),
+    roleId: String(item.roleId ?? '*'),
+    level,
+    sideEffect: normalizeSideEffect(item.sideEffect, level, requiresHumanConfirm),
+    dailyLimit: typeof item.dailyLimit === 'number' ? item.dailyLimit : 0,
+    usedToday: typeof item.usedToday === 'number' ? item.usedToday : 0,
+    whitelist: typeof item.whitelist === 'boolean' ? item.whitelist : !requiresHumanConfirm,
+    hardMaxLevel,
+    reason: String(item.reason ?? item.description ?? ''),
+  }
+}
+
+function mapAgentSuggestion(raw: unknown): AgentSuggestion {
+  const item = isRecord(raw) ? raw : {}
+  const payload = isRecord(item.payload) ? item.payload : {}
+  const evidenceRaw = Array.isArray(item.evidence) ? item.evidence : []
+
+  const evidence = evidenceRaw.map(entry => {
+    const row = isRecord(entry) ? entry : {}
+
+    const recordId = row.recordId !== undefined
+      ? String(row.recordId)
+      : (row.id !== undefined ? String(row.id) : undefined)
+
+    return {
+      label: String(row.label ?? row.title ?? row.source ?? row.kind ?? '依据'),
+      ...(typeof row.href === 'string' ? { href: row.href } : {}),
+      ...(recordId !== undefined ? { recordId } : {}),
+    }
+  })
+
+  const docType = typeof payload.docType === 'string'
+    ? payload.docType
+    : (typeof item.docType === 'string' ? item.docType : undefined)
+
+  const docId = typeof payload.docId === 'string'
+    ? payload.docId
+    : (typeof item.docId === 'string' ? item.docId : undefined)
+
+  const id = String(item.id ?? '')
+
+  return {
+    id,
+    title: String(item.title ?? payload.title ?? item.kind ?? id),
+    summary: String(
+      item.summary
+      ?? payload.summary
+      ?? payload.detail
+      ?? (item.module ? `${String(item.module)} · ${String(item.kind ?? '')}` : ''),
+    ),
+    origin: normalizeOrigin(payload.origin ?? item.origin),
+    agentSuggestionId: String(item.agentSuggestionId ?? item.agentRunId ?? id),
+    onBehalfOfUserId: String(item.onBehalfOfUserId ?? item.onBehalfOf ?? ''),
+    level: normalizeAutonomyLevel(item.level ?? item.autonomyLevel),
+    confidence: normalizeSuggestionConfidence(item.confidence),
+    evidence,
+    status: normalizeSuggestionStatus(item.status),
+    expiresAt: String(item.expiresAt ?? item.undoDeadline ?? item.updatedAt ?? item.createdAt ?? ''),
+    ...(docType !== undefined ? { docType } : {}),
+    ...(docId !== undefined ? { docId } : {}),
+  }
+}
+
+function mapAgentModelConfig(raw: unknown): AgentModelConfig {
+  const item = isRecord(raw) ? raw : {}
+  const hasApiKey = Boolean(item.hasApiKey ?? item.apiKeyConfigured)
+  const revision = typeof item.revision === 'number' && Number.isFinite(item.revision) ? item.revision : 0
+
+  cachedModelRevision = revision
+
+  return {
+    baseUrl: String(item.baseUrl ?? 'offline://deterministic'),
+    model: String(item.model ?? 'deterministic-worker-v1'),
+    apiKeyConfigured: hasApiKey,
+    hasApiKey,
+    maskedApiKey: typeof item.maskedApiKey === 'string' ? item.maskedApiKey : null,
+    temperature: typeof item.temperature === 'number' ? item.temperature : null,
+    maxTokens: typeof item.maxTokens === 'number' ? item.maxTokens : null,
+    revision,
+    lastTestAt: typeof item.lastTestAt === 'string' ? item.lastTestAt : null,
+    lastTestOk: typeof item.lastTestOk === 'boolean' ? item.lastTestOk : null,
+  }
 }
 
 function mapApprovalType(raw: unknown): ApprovalTypeDefinition {
@@ -196,12 +444,12 @@ export async function listApprovalTypes(): Promise<ApprovalTypeDefinition[]> {
   return structuredClone(approvalTypes)
 }
 
-// 未来: GET /api/v1/agent/suggestions
+// 真实接口: GET /api/v1/agent/suggestions
 export async function listAgentSuggestions(): Promise<AgentSuggestion[]> {
   if (isRealModule('agent')) {
     const payload = await httpRequest<unknown>('GET', '/api/v1/agent/suggestions')
 
-    return extractItems(payload) as AgentSuggestion[]
+    return extractItems(payload).map(mapAgentSuggestion)
   }
 
   await delay()
@@ -210,12 +458,12 @@ export async function listAgentSuggestions(): Promise<AgentSuggestion[]> {
   return structuredClone(suggestions)
 }
 
-// 未来: GET /api/v1/agent/autonomy-policies
+// 真实接口: GET /api/v1/agent/autonomy-policies
 export async function listAutonomyPolicies(): Promise<AgentAutonomyPolicy[]> {
   if (isRealModule('agent')) {
     const payload = await httpRequest<unknown>('GET', '/api/v1/agent/autonomy-policies')
 
-    return extractItems(payload) as AgentAutonomyPolicy[]
+    return extractItems(payload).map(mapAutonomyPolicy)
   }
 
   await delay()
@@ -224,10 +472,39 @@ export async function listAutonomyPolicies(): Promise<AgentAutonomyPolicy[]> {
   return structuredClone(autonomyPolicies)
 }
 
-// 未来: PUT /api/v1/agent/autonomy-policies/{id}
+// 真实接口(#25): PATCH /api/v1/agent/autonomy-policies/{id}
 export async function saveAutonomyPolicy(policy: AgentAutonomyPolicy, level: AgentAutonomyPolicy['level']): Promise<AgentAutonomyPolicy> {
-  if (isRealModule('agent'))
-    return httpRequest<AgentAutonomyPolicy>('PUT', `/api/v1/agent/autonomy-policies/${encodeURIComponent(policy.id)}`, { body: { level } })
+  if (isRealModule('agent')) {
+    const rawVersion = (policy as { version?: unknown }).version
+    let expectedVersion = typeof rawVersion === 'number' && Number.isFinite(rawVersion)
+      ? rawVersion
+      : autonomyPolicyVersions.get(policy.id)
+
+    if (expectedVersion === undefined) {
+      await listAutonomyPolicies()
+      expectedVersion = autonomyPolicyVersions.get(policy.id)
+    }
+
+    const body: Record<string, unknown> = { configuredLevel: level }
+    if (expectedVersion !== undefined)
+      body.expectedVersion = expectedVersion
+
+    const payload = await httpRequest<unknown>(
+      'PATCH',
+      `/api/v1/agent/autonomy-policies/${encodeURIComponent(policy.id)}`,
+      { body },
+    )
+
+    const res = isRecord(payload) ? payload : {}
+    if (typeof res.version === 'number' && Number.isFinite(res.version))
+      autonomyPolicyVersions.set(policy.id, res.version)
+
+    return {
+      ...policy,
+      level: normalizeAutonomyLevel(res.configuredLevel ?? res.level ?? level),
+      hardMaxLevel: normalizeAutonomyLevel(res.hardCapLevel ?? res.hardMaxLevel ?? policy.hardMaxLevel),
+    }
+  }
 
   await delay()
   assertPermission('agent_tool:write')
@@ -291,13 +568,170 @@ export async function listModuleSwitches(): Promise<ModuleSwitch[]> {
   return structuredClone(modules)
 }
 
-// 未来: PUT /api/v1/agent/mode
+// 真实接口(#24): GET /api/v1/agent/mode
+export async function fetchAiMode(): Promise<AiModeState> {
+  if (isRealModule('agent')) {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/agent/mode')
+    const mapped = mapAiModeState(payload)
+
+    useAiModeStore().setMode(mapped.mode, mapped.changedBy, mapped.reason)
+
+    return mapped
+  }
+
+  await delay()
+
+  const store = useAiModeStore()
+
+  return {
+    mode: store.mode,
+    changedAt: store.changedAt,
+    changedBy: store.changedBy,
+    reason: store.reason,
+  }
+}
+
+// 真实接口(#24): PUT /api/v1/agent/mode
 export async function saveAiMode(state: AiModeState): Promise<AiModeState> {
-  if (isRealModule('agent'))
-    return httpRequest<AiModeState>('PUT', '/api/v1/agent/mode', { body: state })
+  if (isRealModule('agent')) {
+    const payload = await httpRequest<unknown>('PUT', '/api/v1/agent/mode', {
+      body: {
+        mode: state.mode,
+        reason: state.reason,
+      },
+    })
+
+    const res = isRecord(payload) ? payload : {}
+    const mode = normalizeAiMode(res.mode ?? res.status ?? state.mode)
+    const session = useSessionStore()
+
+    const changedBy = typeof res.changedBy === 'string' && res.changedBy.length > 0
+      ? res.changedBy
+      : (state.changedBy || session.userId || 'user')
+
+    const reason = typeof res.reason === 'string' ? res.reason : state.reason
+
+    const changedAt = typeof res.changedAt === 'string' && res.changedAt.length > 0
+      ? res.changedAt
+      : new Date().toISOString()
+
+    useAiModeStore().setMode(mode, changedBy, reason)
+
+    return {
+      mode,
+      changedAt,
+      changedBy,
+      reason,
+    }
+  }
 
   await delay()
   assertPermission('agent_tool:write')
 
   return { ...state }
+}
+
+// 真实接口: GET /api/v1/agent/model-config（绝不回显明文或密文密钥）
+export async function fetchAgentModelConfig(): Promise<AgentModelConfig> {
+  if (isRealModule('agent')) {
+    const payload = await httpRequest<unknown>('GET', '/api/v1/agent/model-config')
+
+    return mapAgentModelConfig(payload)
+  }
+
+  await delay()
+  assertPermission('agent_tool:read')
+
+  return structuredClone(mockModelConfig)
+}
+
+// 真实接口: PUT /api/v1/agent/model-config（禁止回写 *** 掩码）
+export async function saveAgentModelConfig(input: AgentModelConfigSaveInput): Promise<AgentModelConfig> {
+  const trimmedKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : ''
+  if (trimmedKey.length > 0 && isMaskedSecret(trimmedKey)) {
+    throw new FlowError('不能提交脱敏掩码作为新密钥，请留空保留原值或输入完整新密钥', {
+      code: 'VALIDATION_FAILED',
+      status: 422,
+    })
+  }
+
+  if (isRealModule('agent')) {
+    const body: Record<string, unknown> = {
+      baseUrl: input.baseUrl,
+      model: input.model,
+    }
+
+    if (trimmedKey.length > 0)
+      body.apiKey = trimmedKey
+    if (input.temperature !== undefined)
+      body.temperature = input.temperature
+    if (input.maxTokens !== undefined)
+      body.maxTokens = input.maxTokens
+
+    const expectedRevision = input.expectedRevision ?? cachedModelRevision
+    if (expectedRevision !== undefined)
+      body.expectedRevision = expectedRevision
+
+    const payload = await httpRequest<unknown>('PUT', '/api/v1/agent/model-config', { body })
+
+    return mapAgentModelConfig(payload)
+  }
+
+  await delay()
+  assertPermission('agent_tool:write')
+
+  mockModelConfig.baseUrl = input.baseUrl
+  mockModelConfig.model = input.model
+  if (trimmedKey.length > 0) {
+    mockModelConfig.apiKeyConfigured = true
+    mockModelConfig.hasApiKey = true
+    mockModelConfig.maskedApiKey = maskSecretFingerprint(trimmedKey)
+  }
+  if (input.temperature !== undefined)
+    mockModelConfig.temperature = input.temperature
+  if (input.maxTokens !== undefined)
+    mockModelConfig.maxTokens = input.maxTokens
+  mockModelConfig.revision += 1
+
+  return structuredClone(mockModelConfig)
+}
+
+// 真实接口: POST /api/v1/agent/model-config/test
+export async function testAgentModelConfig(input?: AgentModelConfigTestInput): Promise<AgentModelConfigTestResult> {
+  if (isRealModule('agent')) {
+    const body: Record<string, unknown> = {}
+    if (input?.reason && input.reason.trim().length > 0)
+      body.reason = input.reason.trim()
+
+    const payload = await httpRequest<unknown>('POST', '/api/v1/agent/model-config/test', { body })
+    const res = isRecord(payload) ? payload : {}
+
+    return {
+      id: String(res.id ?? 'default'),
+      ok: Boolean(res.ok),
+      status: String(res.status ?? (res.ok ? 'succeeded' : 'failed')),
+      message: String(res.message ?? ''),
+      lastTestAt: typeof res.lastTestAt === 'string' ? res.lastTestAt : null,
+      version: typeof res.version === 'number' ? res.version : 0,
+      auditLogId: typeof res.auditLogId === 'string' ? res.auditLogId : null,
+    }
+  }
+
+  await delay()
+  assertPermission('agent_tool:write')
+
+  const testedAt = new Date().toISOString()
+
+  mockModelConfig.lastTestAt = testedAt
+  mockModelConfig.lastTestOk = true
+
+  return {
+    id: 'default',
+    ok: true,
+    status: 'succeeded',
+    message: '离线确定性模式自检通过',
+    lastTestAt: testedAt,
+    version: mockModelConfig.revision,
+    auditLogId: null,
+  }
 }
