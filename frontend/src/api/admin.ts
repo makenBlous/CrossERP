@@ -2,6 +2,7 @@ import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, currentActor, database, delay } from '@/api/mock-client'
 import { pageCatalog } from '@/config/pages'
 import { roleTemplates } from '@/config/permissions'
+import { FlowError } from '@/mocks/services/errors'
 import { writeAudit } from '@/mocks/services/audit'
 import type { AdminDictionary, AdminIntegration, AdminModule, AdminNotification, AdminSetting, RoleOverride } from '@/types/crm-admin'
 import type { Role } from '@/types/domain'
@@ -216,6 +217,30 @@ function mapSettings(rawItems: unknown[]): Array<AdminSetting & Record<string, u
   return result
 }
 
+function mapAdminNotification(raw: unknown): AdminNotification & Record<string, unknown> {
+  const item = isRecord(raw) ? raw : {}
+  const after = isRecord(item.after) ? item.after : null
+  const source = after && item.eventType === undefined && item.event === undefined ? after : item
+  const id = String(source.id ?? source.ruleId ?? item.id ?? '')
+  const eventType = String(source.eventType ?? source.event ?? '')
+  const channels = Array.isArray(source.channels) ? source.channels.map(String) : []
+  const channel = String(source.channel ?? (channels.length > 0 ? channels.join(', ') : 'in_app'))
+  const minSeverity = typeof source.minSeverity === 'string' ? source.minSeverity : undefined
+  const target = String(source.target ?? (minSeverity ? `最低级别：${minSeverity}` : '站内订阅'))
+
+  return {
+    id,
+    ruleId: String(source.ruleId ?? id),
+    channel,
+    event: eventType,
+    eventType,
+    enabled: Boolean(source.enabled),
+    target,
+    ...(minSeverity ? { minSeverity } : {}),
+    version: Number(source.version ?? item.version ?? 0),
+  }
+}
+
 // 真实接口: GET /api/v1/admin/users
 export async function fetchAdminUsers() {
   if (isRealModule('iam')) {
@@ -310,12 +335,14 @@ export async function fetchDictionaries(): Promise<Array<AdminDictionary & Recor
   return (database().db.adminDicts ?? []) as Array<AdminDictionary & Record<string, unknown>>
 }
 
-// 未来(P2): GET /api/v1/admin/notifications
+// 真实接口(#17): GET /api/v1/notify/rules
 export async function fetchNotifications(): Promise<Array<AdminNotification & Record<string, unknown>>> {
   if (isRealModule('notify')) {
-    const payload = await httpRequest<unknown>('GET', '/api/v1/admin/notifications')
+    const payload = await httpRequest<unknown>('GET', '/api/v1/notify/rules', {
+      query: { pageSize: 200 },
+    })
 
-    return extractItems(payload) as Array<AdminNotification & Record<string, unknown>>
+    return extractItems(payload).map(mapAdminNotification)
   }
 
   await delay()
@@ -324,12 +351,45 @@ export async function fetchNotifications(): Promise<Array<AdminNotification & Re
   return (database().db.adminNotifications ?? []) as Array<AdminNotification & Record<string, unknown>>
 }
 
-// 未来(P2): PATCH /api/v1/admin/notifications/{id}
+// 真实接口(#18): PATCH /api/v1/notify/rules/{id}
 export async function updateNotification(id: string, enabled: boolean): Promise<AdminNotification> {
   if (isRealModule('notify')) {
-    return httpRequest<AdminNotification>('PATCH', `/api/v1/admin/notifications/${encodeURIComponent(id)}`, {
-      body: { enabled },
+    const listPayload = await httpRequest<unknown>('GET', '/api/v1/notify/rules', {
+      query: { pageSize: 200 },
     })
+
+    const targetRule = extractItems(listPayload)
+      .filter(isRecord)
+      .find(item => String(item.id ?? item.ruleId ?? '') === id)
+
+    if (!targetRule) {
+      throw new FlowError('通知规则不存在', {
+        code: 'NOT_FOUND',
+        status: 404,
+      })
+    }
+
+    const eventType = String(targetRule.eventType ?? targetRule.event ?? '').trim()
+    const expectedVersion = Number(targetRule.version ?? 0)
+
+    const minSeverity = targetRule.minSeverity === 'info' || targetRule.minSeverity === 'warning'
+      ? targetRule.minSeverity
+      : undefined
+
+    const body: Record<string, unknown> = {
+      enabled,
+      expectedVersion,
+      eventType,
+    }
+
+    if (minSeverity !== undefined)
+      body.minSeverity = minSeverity
+
+    const updated = await httpRequest<unknown>('PATCH', `/api/v1/notify/rules/${encodeURIComponent(id)}`, {
+      body,
+    })
+
+    return mapAdminNotification(updated)
   }
 
   await delay()

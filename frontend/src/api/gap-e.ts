@@ -1,6 +1,9 @@
 /* eslint-disable max-statements-per-line */
+import { httpRequest, isRealModule } from '@/api/http'
 import { assertCan, currentActor, database, delay, readMock } from '@/api/mock-client'
 import * as service from '@/mocks/services/gap-e'
+import { useSessionStore } from '@/stores/session'
+import type { Role } from '@/types/domain'
 import type { EmployeeFile, InboxNotification, KbAccessLog, KbDocument, KbExpiryItem, KbFolder, KbQaItem, KbReviewItem, KbSearchResult, KbSpace, KbSpaceMember, KbVersion, OnboardingAnswer, OnboardingChecklistItem } from '@/types/gap-e'
 
 // 未来: GET /api/v1/kb/spaces
@@ -263,8 +266,90 @@ export async function fetchKbVersions(id: string): Promise<KbVersion[]> {
   return readMock((service.getDocument(database().db, id, currentActor())?.versions ?? []))
 }
 
-// 未来: GET /api/v1/notifications
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+
+function extractNotifyItems(payload: unknown): unknown[] {
+  if (Array.isArray(payload))
+    return payload
+
+  if (isRecord(payload) && Array.isArray(payload.items))
+    return payload.items
+
+  return []
+}
+
+function mapInboxType(kind: string): InboxNotification['type'] {
+  const normalized = kind.toLowerCase()
+  if (normalized.includes('expir') || normalized.includes('alert') || normalized.includes('warn'))
+    return 'expiry'
+
+  if (normalized.includes('review') || normalized.includes('approval'))
+    return 'review'
+
+  return 'system'
+}
+
+function resolveInboxHref(refEntity: string, refId: string): string | undefined {
+  if (!refEntity)
+    return undefined
+
+  if (refEntity === 'Approval')
+    return refId ? `/approvals/${refId}` : '/approvals'
+
+  if (refEntity === 'SalesOrder')
+    return refId ? `/orders/${refId}` : '/orders'
+
+  if (refEntity === 'PurchaseOrder')
+    return refId ? `/procurement/orders/${refId}` : '/procurement/orders'
+
+  if (refEntity === 'InventoryAlert')
+    return '/inventory/alerts'
+
+  return undefined
+}
+
+function mapInboxNotification(raw: unknown, role: Role): InboxNotification {
+  const item = isRecord(raw) ? raw : {}
+  const id = String(item.messageId ?? item.id ?? '')
+  const kind = String(item.kind ?? item.type ?? 'system')
+  const refEntity = item.refEntity ? String(item.refEntity) : ''
+  const refId = item.refId ? String(item.refId) : ''
+
+  const isRead = typeof item.isRead === 'boolean'
+    ? item.isRead
+    : Boolean(item.readAt) || String(item.status ?? '') === 'read'
+
+  const defaultTitle = refEntity && refId ? `${kind} · ${refEntity}` : (kind || '站内消息')
+  const defaultDetail = [refEntity, refId].filter(Boolean).join(' / ') || kind
+
+  return {
+    id,
+    title: String(item.title ?? defaultTitle),
+    detail: String(item.detail ?? item.body ?? defaultDetail),
+    type: mapInboxType(kind),
+    href: typeof item.href === 'string' ? item.href : resolveInboxHref(refEntity, refId),
+    at: String(item.createdAt ?? item.at ?? ''),
+    isRead,
+    role,
+  }
+}
+
+// 真实接口: GET /api/v1/notify/messages
 export async function fetchInboxNotifications(): Promise<InboxNotification[]> {
+  if (isRealModule('notify')) {
+    const session = useSessionStore()
+
+    const payload = await httpRequest<unknown>('GET', '/api/v1/notify/messages', {
+      query: { pageSize: 200 },
+    })
+
+    const role = session.realRoles[0] ?? session.role
+
+    return extractNotifyItems(payload).map(item => mapInboxNotification(item, role))
+  }
+
   await delay()
 
   const result = service.listNotifications(database().db, currentActor())
@@ -274,8 +359,26 @@ export async function fetchInboxNotifications(): Promise<InboxNotification[]> {
   return readMock(result)
 }
 
-// 未来: POST /api/v1/notifications/{id}/read
+// 真实接口: POST /api/v1/notify/messages/{id}/read
 export async function markInboxNotificationRead(id: string): Promise<InboxNotification> {
+  if (isRealModule('notify')) {
+    const session = useSessionStore()
+
+    const payload = await httpRequest<unknown>('POST', `/api/v1/notify/messages/${encodeURIComponent(id)}/read`, {
+      body: {},
+    })
+
+    const data = isRecord(payload) ? payload : {}
+    const role = session.realRoles[0] ?? session.role
+
+    return mapInboxNotification({
+      ...data,
+      messageId: data.id ?? id,
+      status: data.status ?? 'read',
+      isRead: String(data.status ?? 'read') === 'read',
+    }, role)
+  }
+
   await delay()
 
   const result = service.markNotificationRead(database().db, id, currentActor())
