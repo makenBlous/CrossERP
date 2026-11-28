@@ -56,6 +56,7 @@ from crosserp.db.schema import (
     StockMovement,
     Store,
     Supplier,
+    SupplierStatement,
     TrackingEvent,
     Warehouse,
 )
@@ -99,6 +100,8 @@ class CatalogUndoRestore:
         if entity_type == "PurchaseOrder":
             return frozenset({"exists"})
         if entity_type == "PurchaseReturn":
+            return frozenset({"exists"})
+        if entity_type == "SupplierStatement":
             return frozenset({"exists"})
         if entity_type == "Rfq":
             return frozenset({"status", "quote", "awardedPoId"})
@@ -1252,6 +1255,44 @@ def _reverse_purchase_return_cancel_draft(
     return dict(action_audit(before=before, after=None))
 
 
+def _supplier_statement_restore(session: Session, entity_id: str, before: dict[str, Any]) -> None:
+    raise APIError(ErrorCode.VALIDATION_FAILED, UNDO_UNSUPPORTED)
+
+
+def _reverse_supplier_statement_cancel_draft(
+    session: Session,
+    entity_id: str,
+    _payload: dict[str, Any],
+    principal: Principal,
+    permission_service: PermissionService,
+) -> dict[str, Any]:
+    """撤销 SupplierStatement.create 新建的草稿供应商对账单."""
+    from crosserp.proc.statements import (
+        has_pending_statement_approval,
+        supplier_statement_detail_dict,
+    )
+
+    row = _load(session, SupplierStatement, entity_id)
+    permission_service.store_scope(principal, "SupplierStatement")
+    permission_service.warehouse_scope(principal, "SupplierStatement")
+    if row.status != "draft":
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "仅 draft 状态的供应商对账单可撤销删除",
+            status_code=409,
+        )
+    if has_pending_statement_approval(session, row.id):
+        raise APIError(
+            ErrorCode.ILLEGAL_TRANSITION,
+            "存在待审批的供应商对账单动作, 不可撤销",
+            status_code=409,
+        )
+    before = supplier_statement_detail_dict(row)
+    session.delete(row)
+    session.flush()
+    return dict(action_audit(before=before, after=None))
+
+
 _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "ReconRun": _recon_run,
     "ReconIssue": _recon_issue,
@@ -1264,6 +1305,7 @@ _CUSTOM: dict[str, Callable[[Session, str, dict[str, Any]], None]] = {
     "PurchaseContract": _purchase_contract_restore,
     "PurchaseOrder": _purchase_order_restore,
     "PurchaseReturn": _purchase_return_restore,
+    "SupplierStatement": _supplier_statement_restore,
     "Rfq": _rfq_restore,
 }
 _MODEL = {
@@ -1341,6 +1383,7 @@ _REVERSE = {
     "PurchaseContract.cancel_draft": _reverse_purchase_contract_cancel_draft,
     "PurchaseOrder.cancel_draft": _reverse_purchase_order_cancel_draft,
     "PurchaseReturn.cancel_draft": _reverse_purchase_return_cancel_draft,
+    "SupplierStatement.cancel_draft": _reverse_supplier_statement_cancel_draft,
     "Rfq.cancel_draft": _reverse_rfq_cancel_draft,
 }
 CATALOG_UNDO_RESTORE = CatalogUndoRestore()
