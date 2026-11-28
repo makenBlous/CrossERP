@@ -1,6 +1,6 @@
 # Stage 11（`FE-P5-FINAL` 全站收官、技术债清零与终极回归）实施子计划
 
-- **状态：** 进行中（串行底座 `S11-0` 已启动，完成后启动 4 窗口滑动并发池与全站终极回归）
+- **状态：** 已完成（全周期收官：`S11-0`–`S11-5`、`AdCampaign` 乐观锁同步修复 `S11-FIX-ADS` 与全仓四路终极回归均已通过；累计 237 页 / 535 接口 `mock / real` 双跑全绿，MySQL 8.4 按 D4 路径 B 挂账待专用服务器补验）
 - **基线提交：** `main @ 711519f`（全库 **201 张业务表**、单链头 `0065_p5_hr_office_crm_ads_im`、后端累计 **535 / 535 个 `/api/v1` 接口**；前端此前已完成至 `Stage 9` 22 模块 **198 页 / 458 接口**）
 - **依据：** [SUBAGENT_SPEC.md](../SUBAGENT_SPEC.md)（§4.2 / §7）、[MASTER_PLAN.md](../MASTER_PLAN.md)（Task 18）、[对接真实接口](../../../frontend/docs/对接真实接口.md)、[08 后端模块与 API 设计 v4](../../design/08-后端模块与API设计.md)、[Stage 10 PLAN](PLAN.md)
 

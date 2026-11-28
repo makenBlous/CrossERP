@@ -293,7 +293,7 @@ Expected: PASS（exit code 0）。
 - [x] **Task 17: Stage 10 — `P5-BACKEND` 人事薪资、行政 CRM 广告与可插拔 IM 审批（77 接口，累计 535 / 535 收官）**
   - 先按 `S10-0` 底座拆出 [p5/PLAN.md](p5/PLAN.md) 与 `P5-01a`/`P5-02a`/`P5-02b`/`P5-03a` 单功能卡，完成 27 张新表与单链迁移 `0065_p5_hr_office_crm_ads_im`（全库 **201 张业务表**）、`im_approval_setting` 密文表权限隔离、`src/crosserp/hr/scope.py` 与 `undo_restore.py` 14 个 `medium` 24h 撤销注册；再经 4 窗口滑动并发池交付 `hr`(24) + `crm`(24) + `office`(15) + `ads`(6) + `im`(8) 共 **77 新接口**（全站后端累计 **535 / 535** 个 `/api/v1` 接口完成），并补齐 P5 四模块执行器与数据库 `ai_mode` 联动；完成全站 535 接口 `21 角色×AI` 矩阵、三路径一致性与薪资/IM 五重安全门控守卫的隔离 SQLite 包级关账（MySQL 8.4 按 D4 路径 B 挂账待专用服务器补验），下一步进入 `Task 18: Stage 11 (FE-P5-FINAL)`。
 
-- [ ] **Task 18: Stage 11 — `FE-P5-FINAL` 全站收官、历史债务清理与终极回归（535 接口 + 237 页）**
-  - 完成 P5 前端切换（契约调整 `#7–#8`、`#20`，`src/types/gap-d.ts` `*Cents → Money.amountMinor` 迁移，`gap-d.ts` 拆解）；
-  - 清理技术债：移除 `src/crosserp/api/routers/iam.py` 顶部 `# mypy: ignore-errors` / `# ruff: noqa` 并补齐类型；核定并收口 `src/crosserp/web/` 历史 Jinja 路由；
-  - 执行全仓终极回归（535 OpenAPI 契约、74+ 全表授权、237 页 `mock/real` 双跑、密钥扫描、全量 `pytest`、以及若专用服务器 MySQL 8.4 已就绪则补齐全部库级迁移往返与 `-m db` 关账），更新 `PROJECT_MEMORY.md` 收官。
+- [x] **Task 18: Stage 11 — `FE-P5-FINAL` 全站收官、历史债务清理与终极回归（535 接口 + 237 页，详见 [FE-P5-PLAN.md](p5/FE-P5-PLAN.md)）**
+  - 完成 `STAGE11_REAL_MODULES`（全站 **27** 模块）、契约调整 `#7–#8`、`#20`（全部 27 处契约收齐）、`src/types/gap-d.ts` 全部 12 个 `*Cents → *AmountMinor: Minor` 迁移、`gap-d.ts`/`gap-b.ts`/`crm.ts`/`ads.ts`/`foundation.ts`/`scoped-reads.ts` 全切真并根治 `src/crosserp/ads/service.py` `AdCampaign` 乐观锁同步缺陷；
+  - 清理历史技术债：移除 `src/crosserp/api/routers/iam.py` 顶部 `# mypy: ignore-errors` / `# ruff: noqa` 并补齐全部静态类型；`src/crosserp/web/app.py` 升级为 `lifespan`（消除 `on_event` 废弃警告）并落地 `CROSSERP_LEGACY_JINJA_ENABLED` 受控收口开关与 `CROSSERP_FRONTEND_DIST_DIR` SPA 托管；
+  - 执行全仓终极回归（535 OpenAPI 契约、201 全表授权、237 页 [verify_fe_real_p5.py](../../scripts/verify_fe_real_p5.py) `mock/real` 双跑全绿、`ruff`/`mypy` 0 错误、`check_merge_guard.py` 0 未豁免命中与隔离 SQLite 四路全仓 `pytest` 终极回归；MySQL 8.4 按 D4 路径 B 挂账待专用服务器补验），更新 `PROJECT_MEMORY.md` 第 75 条收官。

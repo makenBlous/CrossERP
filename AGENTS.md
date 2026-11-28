@@ -8,15 +8,15 @@
 
 CrossERP 是面向跨境电商卖家的 ERP：把平台结算和业务文件导入系统，使用确定性代码完成清洗、对账、异常分析、SKU 利润和凭证流程，并以审批和操作日志保护写入动作。正式环境以 MySQL 8.4 LTS 为主库；本机演示保留 SQLite，PostgreSQL 只在明确满足替换条件时采用，详见 [后端模块与 API 设计](docs/design/08-后端模块与API设计.md) 第 11 章。
 
-当前事实按下面三类阅读，不要把设计稿当成已交付功能：
+当前事实按下面三类阅读（具体以代码、测试与 [项目记忆](docs/PROJECT_MEMORY.md) 为准）：
 
 | 状态 | 当前内容 |
 | --- | --- |
-| **已实现** | `src/crosserp/` 中的 Python/FastAPI 后端已有文件导入、对账、利润、凭证、审批、操作审计、登录会话、AI 只读工具和 MCP；现有网页入口是 Jinja 路由。具体以代码和测试为准。 |
-| **仅静态原型（前端 mock）** | `frontend/` 是 Vue 3 + TypeScript + Vuetify 3 + Vite + 本地 Vuexy v10.11.1 参考的静态页面；其 API service 仍使用 mock，不能声称已接入后端。 |
-| **仅设计** | Vue 前端所需的 `/api/v1` JSON 接口、实体动作目录、后续业务域和 agent worker 方案，见 08 v4、实体目录和 OpenAPI 草案。 |
+| **已实现（全站 P0–P5 交付与双轨适配）** | `src/crosserp/` 后端已交付全站 **535 / 535** 个 `/api/v1` JSON 接口、**201 张业务表**（迁移链头 `0065_p5_hr_office_crm_ads_im`）及全套权限/审批/审计/AI 安全底座；`frontend/` 已通过 `STAGE11_REAL_MODULES`（全部 27 模块）完成全站 **237 个有效页面**的真实 `/api/v1` 双轨适配及 `mock / real` 双跑验收；历史 Jinja 路由由 `CROSSERP_LEGACY_JINJA_ENABLED` 受控收口（并支持 `CROSSERP_FRONTEND_DIST_DIR` 托管 Vue SPA）。 |
+| **默认演示入口（frontend mock）** | `frontend/` 默认仍以 `VITE_API_MODE=mock` 运行保持静态原型演示与 mock 回归 100% 不变；仅当设置 `VITE_API_MODE=real` 时启用真实 `/api/v1` 接口适配。 |
+| **挂账 / 真实现场待核实** | **MySQL 8.4**：按 D4 路径 B 约定待专用服务器部署就绪后补验库级迁移往返与 `-m db`；**外部第三方商用凭证与演示会计/薪酬口径**（Amazon SP-API / Shopify / 领星、金蝶/用友账套、飞书/企微租户秘钥、税率社保比例）：均以沙盒测试桩/演示默认值验收，真实上线前需核实。 |
 
-后端已实现的业务目前还没有给 Vue 前端提供 JSON 接口；新增接口必须先遵循 [后端模块与 API 设计](docs/design/08-后端模块与API设计.md) 及其配套 OpenAPI，不要从页面 mock 反推接口。
+所有新增或调整接口仍必须严格遵循 [后端模块与 API 设计](docs/design/08-后端模块与API设计.md) 及其配套 OpenAPI 与实体目录，严禁从页面 mock 反推接口。
 
 ## 开始前的阅读顺序
 

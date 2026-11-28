@@ -3,7 +3,7 @@
 > **全周期 Subagent 总控入口（2026-11-27 已批准生效）：** 剩余全部后端、前端切换与验收任务统一按 [全周期 Subagent 编排规范（SUBAGENT_SPEC.md）](SUBAGENT_SPEC.md) 与 [全周期主实施计划（MASTER_PLAN.md）](MASTER_PLAN.md) 推进。
 > 本目录是任务卡与实施计划的**唯一来源**。每个功能包、每个已拆分的单功能各有一个文件，写明方向、依赖、必须复用的共用函数、验收标准和当前进度。
 > 设计依据：[08 后端模块与 API 设计 v4](../design/08-后端模块与API设计.md)（含[实体目录](../design/08/ontology-entities.yaml)、[OpenAPI 草案](../design/08/openapi-draft.yaml)）和 [07 成本记账与补货计划补齐](../design/07-成本记账与补货计划补齐.md)。
-> 进度更新于 2026-11-29（Asia/Shanghai）。`FIX-0～6` 与 `DOC-P2`（P2=115 接口已追认）均已合入 `main`；`D4` 定为专用服务器部署 MySQL 8.4（未配连接串前按路径 B 挂账并以隔离 SQLite 验收放行推进）；`Stage 1`–`Stage 9` 已合入 `main`；`Stage 10 (P5-BACKEND)` 已通过 [p5/PLAN](p5/PLAN.md) 交付全部 **77 个新 `/api/v1` 接口**（迁移 `0065_p5_hr_office_crm_ads_im`，全库 **201 张业务表**，后端累计 **535 / 535 个 `/api/v1` 接口**全部完成）并通过隔离 SQLite 包级关账（MySQL 8.4 按 D4 路径 B 挂账）；前端已完成 `Stage 2 (FE-P0P1)` 至 `Stage 9 (FE-P4)` 累计 **198 页 / 458 接口**双跑适配（默认 `mock` 零回归），下一步进入 `Stage 11: FE-P5-FINAL` 全站收官。
+> 进度更新于 2026-11-29（Asia/Shanghai）。**全周期 `Stage 1`–`Stage 11`（`Task 1`–`Task 18`）已全部完成收官**：全库 **201 张业务表**（单链头 `0065_p5_hr_office_crm_ads_im`）、后端 **535 / 535 个 `/api/v1` 接口**、前端 `STAGE11_REAL_MODULES` 全 27 模块 **237 个有效页面 / 535 接口** `mock / real` 双跑（默认保持 `mock` 零回归）、`iam.py` 类型清债与 `web/app.py` 历史 Jinja 受控收口（`lifespan` 消警）、以及全仓四路终极 `pytest` 回归均已通过隔离 SQLite 全套门禁；MySQL 8.4 按 `D4` 路径 B 挂账待专用服务器部署就绪后补验。
 
 ## 怎么读
 
@@ -119,9 +119,9 @@ P2 全部 27 个单功能（115 接口，迁移 `0043`–`0060`）、P3 全部 1
 | P4-03 平台适配器与外部账套 | [包](p4/P4-03-connectors-ledger-targets.md) | 5.21、4.11 | 已完成（1 卡 / 13 接口，详见 [p4/PLAN](p4/PLAN.md)） |
 | P5-01 人事与薪资 | [包](p5/P5-01-hr-payroll.md) | 5.18 | 已完成（1 卡 / 24 接口，`0065`，详见 [p5/PLAN](p5/PLAN.md)） |
 | P5-02 行政、CRM 与广告 | [包](p5/P5-02-office-crm-ads.md) | 5.19、5.15、5.14 | 已完成（2 卡 / 45 接口，`0065`，详见 [p5/PLAN](p5/PLAN.md)） |
-| P5-03 IM 审批与全量回归 | [包](p5/P5-03-im-approval-regression.md) | 5.16、5.17、4.11 | 已完成（1 卡 / 8 接口 + 535 后端关账，`Stage 11` 完成 237 页面双跑，详见 [p5/PLAN](p5/PLAN.md)） |
+| P5-03 IM 审批与全量回归 | [包](p5/P5-03-im-approval-regression.md) | 5.16、5.17、4.11 | 已完成（1 卡 / 8 接口 + 535 后端关账 + `Stage 11` 237 页面双跑与全仓回归，详见 [p5/PLAN](p5/PLAN.md) 与 [FE-P5-PLAN](p5/FE-P5-PLAN.md)） |
 
-P0-01 至 P5-03（含 `Stage 10: P5-BACKEND`）已全部完成后端交付与隔离 SQLite 包级关账（全库 **201 张业务表**、后端累计 **535 / 535 个 `/api/v1` 接口** = P0+P1 155 + P2 115 + P3 86 + P4 102 + P5 77；MySQL 8.4 按 D4 路径 B 挂账待专用服务器就绪后补验）；`Stage 2 (FE-P0P1)`、`Stage 4 (FE-P2)`（[FE-P2-PLAN](p2/FE-P2-PLAN.md)）、`Stage 6 (FE-P3)`（[FE-P3-PLAN](p3/FE-P3-PLAN.md)）与 `Stage 9 (FE-P4)`（[FE-P4-PLAN](p4/FE-P4-PLAN.md)）已完成前端累计 **198 页 / 458 个 `/api/v1` 接口**双跑适配（默认仍保持 `mock` 零回归）；`Stage 10 (P5-BACKEND)`（[p5/PLAN](p5/PLAN.md)）已收口，下一步进入 `Stage 11 (FE-P5-FINAL)`（237 页收官切换与全仓终极回归）。
+P0-01 至 P5-03 与 `Stage 1`–`Stage 11` 已全部完成后端与前端全周期收官（全库 **201 张业务表**、后端累计 **535 / 535 个 `/api/v1` 接口**、前端 `STAGE11_REAL_MODULES` 27 模块 **237 个有效页面 / 535 接口** `mock / real` 双跑全绿且默认 `mock` 零回归；MySQL 8.4 按 D4 路径 B 挂账待专用服务器就绪后补验）。
 
 P2-01 已完成单功能：[warehouse](p2/P2-01-warehouse.md)、[stockledger](p2/P2-01-stockledger.md)、[invdoc](p2/P2-01-invdoc.md)、[count](p2/P2-01-count.md)、[alert](p2/P2-01-alert.md)、[order](p2/P2-01-order.md)、[ship](p2/P2-01-ship.md)、[return](p2/P2-01-return.md)、[orderexc](p2/P2-01-orderexc.md)、[carrier](p2/P2-01-carrier.md)、[shipment](p2/P2-01-shipment.md)、[tracking](p2/P2-01-tracking.md)、[freight](p2/P2-01-freight.md)。
 
