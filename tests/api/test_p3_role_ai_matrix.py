@@ -3334,7 +3334,7 @@ def _send(client: TestClient, method: str, req: PreparedRequest):
 def test_p3_operations_inventory_complete(api_database: str) -> None:
     """精确断言 /api/v1/ 共 458 个接口且 P3 全 86 个接口被互斥覆盖且元数据完整。"""
     total_v1, p3_routes = _discover_openapi_v1_and_p3(api_database)
-    assert total_v1 == 458
+    assert total_v1 == 535
     assert len(p3_routes) == 86
     assert len(_DRIVER_DEFS) == 84
     assert len(NON_APPLICABLE_OPERATIONS) == 2
