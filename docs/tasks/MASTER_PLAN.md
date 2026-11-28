@@ -287,8 +287,8 @@ Expected: PASS（exit code 0）。
 - [x] **Task 15: Stage 8 — `P4-BACKEND` 智能体中心、知识库与平台集成（102 新接口，含 P0 2 接口共 104 P4 路径操作）**
   - 已拆出 [p4/PLAN.md](p4/PLAN.md) 与 `P4-01a/b/c/d`、`P4-02a/b`、`P4-03a` 单功能卡；分 `Stage 8A`（`P4-01` 54 新接口，迁移 `0063`，已合入 `main @ 9fc5ecff`）与 `Stage 8B`（`P4-02` 35 接口 + `P4-03` 13 接口 = 48 新接口，迁移 `0064`）交付全部 **102 新接口**（全库 **174 张业务表**、后端累计 **458 个 `/api/v1` 接口**），完成 P4 权限不扩权/通行证实时作废/密文表隔离与 AEAD 零回显/禁执行代码红线、`21 角色×AI` 全矩阵与三路径一致性隔离 SQLite 关账（MySQL 8.4 按 D4 路径 B 挂账待专用服务器补验），下一步进入 `Task 16: Stage 9 (FE-P4)`。
 
-- [ ] **Task 16: Stage 9 — `FE-P4` 前端智能体中心、知识库与集成切换（累计 198 页）**
-  - 切换 `agent` / `kb` / `integ` service；落地契约调整 `#9–#10`、`#19`、`#21`、`#23–#26`（模型设置密钥只写不回显、AI 模式与自主策略合并端点）；完成隔离端口 `mock / real` 双跑验收并合入 `main`。
+- [x] **Task 16: Stage 9 — `FE-P4` 前端智能体中心、知识库与集成切换（累计 198 页 / 458 接口，详见 [FE-P4-PLAN.md](p4/FE-P4-PLAN.md)）**
+  - 完成 `STAGE9_REAL_MODULES`（22 模块）与动态代理 `HttpAgentAdapter`（SSE 流式问答），切换 `agent` / `kb` / `integ` service 与 `gap-d` 智能体页面 `G04`/`G18–G26`、`gap-b` `INT01–INT05`（`HR`/`AM` 与 `W08`/`SYS19`/`SYS20` 保持 mock）；落地契约 `#9–#10`、`#19`、`#21`、`#23–#26`（模型与账套密钥只写不回显、`***` 掩码拦截）；经 [verify_fe_real_p4.py](../../scripts/verify_fe_real_p4.py) 隔离端口 `18125/18126/18127` 下 `mock / real` 双跑全绿验收（默认保持 `mock` 零回归；MySQL 8.4 按 D4 路径 B 挂账），下一步进入 `Task 17: Stage 10 (P5-BACKEND)`。
 
 - [ ] **Task 17: Stage 10 — `P5-BACKEND` 人事薪资、行政 CRM 广告与可插拔 IM 审批（77 接口）**
   - 先拆 `p5/` 单功能卡；微批次串行交付 `P5-01`（HR 组织/考勤/算薪/工资条，24 接口，算薪发薪 `critical` 仅真人必审 + 薪资字段脱敏）、`P5-02`（行政 15 + CRM 24 + 广告 6，45 接口）、`P5-03`（可插拔 `ApprovalChannel` 标准接口 + 签名回调验签器 + 防重放 + 确定性沙盒回调桩，8 接口）；完成 P5 包级验收合入 `main`。
