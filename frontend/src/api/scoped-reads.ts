@@ -2,7 +2,7 @@ import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, canPermission, delay, getRealPermissionSnapshot } from '@/api/mock-client'
 import { FlowError } from '@/mocks/services/errors'
 import { dataScopesFor, shopsForSubject } from '@/mocks/services/gap-c'
-import { type ScopedExpense, type ScopedOrder, listScopedEmployees, listScopedExpenses, listScopedOrders } from '@/mocks/services/scoped-reads'
+import { type ScopedEmployee, type ScopedExpense, type ScopedOrder, listScopedEmployees, listScopedExpenses, listScopedOrders } from '@/mocks/services/scoped-reads'
 import { type MeDataScope, type MePayload, useSessionStore } from '@/stores/session'
 import type { CurrencyCode } from '@/types/domain'
 import { type Minor, addMinor, minorFromDecimal, mulQty, toDisplay } from '@/utils/money'
@@ -74,6 +74,18 @@ interface BackendChannelItem {
   name: string
 }
 
+interface BackendHrEmployee {
+  id: string
+  userId?: string | null
+  name?: string | null
+  departmentCode?: string | null
+  currency?: string | null
+  baseSalary?: BackendMoney | string | null
+  baseSalaryAmount?: string | number | null
+  idNumber?: string | null
+  bankAccount?: string | null
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
@@ -127,6 +139,39 @@ function parseLineUnitPriceMinor(raw: unknown): Minor {
   }
 
   return 0
+}
+
+function isMaskedField(raw: unknown): boolean {
+  if (typeof raw !== 'string')
+    return false
+
+  return raw.includes('*') || raw.includes('•')
+}
+
+function extractOptionalSalaryDisplay(
+  baseSalary: unknown,
+  baseSalaryAmount: unknown,
+  currency: CurrencyCode,
+): number | undefined {
+  if (isRecord(baseSalary) && baseSalary.amountMinor !== undefined && baseSalary.amountMinor !== null && !isMaskedField(baseSalary.amountMinor)) {
+    const salaryMinor = parseLineUnitPriceMinor(baseSalary)
+
+    return toDisplay(salaryMinor, currency)
+  }
+
+  if (typeof baseSalaryAmount === 'number' && Number.isFinite(baseSalaryAmount))
+    return baseSalaryAmount
+
+  if (typeof baseSalaryAmount === 'string') {
+    const trimmed = baseSalaryAmount.trim()
+    if (trimmed.length > 0 && !isMaskedField(trimmed)) {
+      const parsed = Number(trimmed)
+      if (Number.isFinite(parsed))
+        return parsed
+    }
+  }
+
+  return undefined
 }
 
 async function fetchAllPages<T>(path: string): Promise<T[]> {
@@ -283,7 +328,47 @@ export async function fetchScopedExpenses() {
   })
 }
 
+// 真实接口: GET /api/v1/hr/employees
 export async function fetchScopedEmployees() {
+  if (isRealModule('hr')) {
+    try {
+      const employees = await fetchAllPages<BackendHrEmployee>('/api/v1/hr/employees')
+
+      return employees.map((emp): Partial<ScopedEmployee> => {
+        const currency = normalizeCurrency(
+          isRecord(emp.baseSalary) ? emp.baseSalary.currency ?? emp.currency : emp.currency,
+        )
+
+        const salary = extractOptionalSalaryDisplay(emp.baseSalary, emp.baseSalaryAmount, currency)
+
+        return {
+          id: emp.id,
+          name: emp.name ?? '',
+          ownerId: emp.userId ?? '',
+          department: emp.departmentCode ?? '',
+          shopId: '',
+          ...(salary !== undefined ? { salary } : {}),
+          ...(typeof emp.idNumber === 'string' && emp.idNumber.length > 0 && !isMaskedField(emp.idNumber)
+            ? { idCard: emp.idNumber }
+            : {}),
+          ...(typeof emp.bankAccount === 'string' && emp.bankAccount.length > 0 && !isMaskedField(emp.bankAccount)
+            ? { bankAccount: emp.bankAccount }
+            : {}),
+        }
+      })
+    }
+    catch (err: unknown) {
+      if (
+        isAccessFallbackError(err)
+        && !canPermission('employee_record:read')
+        && !canPermission('employee_record:read_own')
+      )
+        assertPermission('employee_record:read')
+
+      throw err
+    }
+  }
+
   await delay()
 
   if (getRealPermissionSnapshot() !== null) {
@@ -304,7 +389,7 @@ export async function fetchScopedEmployees() {
 
 // 真实接口: GET /api/v1/auth/me + GET /api/v1/stores
 export async function fetchScopedContext(): Promise<ScopedContext> {
-  if (!isRealModule('sales') && !isRealModule('exp') && !isRealModule('auth')) {
+  if (!isRealModule('sales') && !isRealModule('exp') && !isRealModule('hr') && !isRealModule('auth')) {
     await delay()
 
     const current = subject()

@@ -1,4 +1,5 @@
 import type { AgentAutonomyLevel, AiMode } from '@/types/foundation'
+import type { Minor } from '@/utils/money'
 
 export type GapDPageId =
   | 'G04'
@@ -52,8 +53,8 @@ export interface GapDPayrollRule {
   medicalRate: number
   unemploymentRate: number
   housingFundRate: number
-  baseMinCents: number
-  baseMaxCents: number
+  baseMinAmountMinor: Minor
+  baseMaxAmountMinor: Minor
   verified: boolean
 }
 
@@ -62,7 +63,7 @@ export interface GapDDeduction {
   employeeId: string
   employeeName: string
   category: string
-  monthlyCents: number
+  monthlyAmountMinor: Minor
   effectiveFrom: string
   effectiveTo?: string
   status: 'active' | 'pending'
@@ -79,7 +80,7 @@ export interface GapDEmployee {
   manager?: string
   managerUserId: string
   leaveBalanceDays: number
-  salaryCents?: number
+  salaryAmountMinor?: Minor
   idNumber?: string
 }
 
@@ -89,12 +90,12 @@ export interface GapDPayslip {
   employeeUserId: string
   employeeName: string
   period: string
-  grossCents: number
-  socialPersonalCents: number
-  housingFundPersonalCents: number
-  taxableCumulativeCents: number
-  taxCents: number
-  netCents: number
+  grossAmountMinor: Minor
+  socialPersonalAmountMinor: Minor
+  housingFundPersonalAmountMinor: Minor
+  taxableCumulativeAmountMinor: Minor
+  taxAmountMinor: Minor
+  netAmountMinor: Minor
   ruleVersion: string
   status: '待复核' | '待审批' | '已出凭证' | '已发布'
 }
@@ -140,8 +141,8 @@ export interface GapDAsset {
   name: string
   status: '可领用' | '已领用' | '已归还'
   holderEmployeeId?: string
-  purchaseCents: number
-  monthlyDepreciationCents: number
+  purchaseAmountMinor: Minor
+  monthlyDepreciationAmountMinor: Minor
   updatedAt: string
 }
 

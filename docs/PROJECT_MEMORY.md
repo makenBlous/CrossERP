@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-11-29（Asia/Shanghai） / Stage 10 (`P5-BACKEND`) 收口 / 交付 `0065_p5_hr_office_crm_ads_im`（全库 **201 表**）与 P5 全部 **77 个新 `/api/v1` 接口**（后端累计 **535 / 535** 全接口大满贯），通过 535 接口 `21 角色×AI` 矩阵、三路径一致性与薪资/IM 安全红线隔离 SQLite 关账（MySQL 8.4 继续按 D4 路径 B 挂账待专用服务器补验），下一步进入 `Stage 11 (FE-P5-FINAL)` 收官。
+> **最后更新：** 2026-11-29（Asia/Shanghai） / Stage 11 (`FE-P5-FINAL`) 全项目收官 / 全库 **201 张业务表**（`0065_p5_hr_office_crm_ads_im`）、后端 **535 / 535** `/api/v1` 接口、前端 `STAGE11_REAL_MODULES` 27 模块 **237 个有效页面 / 535 接口** `mock / real` 双跑（默认保持 `mock` 零回归）、`iam.py` 清债与 `web/app.py` 历史 Jinja 受控收口（`lifespan` 消警）及全仓终极回归均已通过隔离 SQLite 关账（MySQL 8.4 按 D4 路径 B 挂账待专用服务器就绪后补验）。
 
 ## 1. 项目定位
 
@@ -16,7 +16,7 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 
 - 后端：Python 3.12+、uv、FastAPI、SQLAlchemy 2、Alembic、Pydantic 2、Typer；包名 `src/crosserp`，CLI `crosserp`，环境变量 `CROSSERP_` 前缀。
 - 数据库：正式环境 MySQL 8.4；本机演示和默认测试用 SQLite（默认路径 `~/.crosserp/data.db`，测试不得使用）；PostgreSQL 仅在明确满足替换条件时采用。金额 `Money = {amountMinor: int, currency}`，万分位整数（SCALE = 10000），禁止浮点。
-- 前端：`frontend/` 为 Vue 3 + TypeScript + Vuetify 3 + Vite（复用 Vuexy 参考实现）；默认仍以 `VITE_API_MODE=mock` 运行保持静态演示零回归，已完成 `FE-P0P1`（61 页 / 155 接口）、`FE-P2`（109 页 / 270 接口）、`FE-P3`（152 页 / 356 接口）与 `FE-P4`（`STAGE9_REAL_MODULES` 共 22 模块，累计真实接入 **198 页 / 458 个 `/api/v1` 接口**），`P5` 模块（`W08`、`SYS19–SYS20`、HR/Office/CRM/Ads 等）仍挂在 mock 下随后端交付滚动接入。历史 Jinja 网页仍在 `src/crosserp/web`。
+- 前端：`frontend/` 为 Vue 3 + TypeScript + Vuetify 3 + Vite（复用 Vuexy 参考实现）；默认以 `VITE_API_MODE=mock` 运行保持静态演示零回归；`VITE_API_MODE=real` 已完成 `FE-P0P1`（61 页 / 155 接口）、`FE-P2`（109 页 / 270 接口）、`FE-P3`（152 页 / 356 接口）、`FE-P4`（198 页 / 458 接口）至 **`FE-P5-FINAL`（`STAGE11_REAL_MODULES` 全 27 模块，累计真实接入 237 个有效页面 / 535 个 `/api/v1` 接口）** 收官。`src/crosserp/web/` 历史 Jinja 路由已支持通过 `CROSSERP_LEGACY_JINJA_ENABLED=false` 关闭并可选由 `CROSSERP_FRONTEND_DIST_DIR` 托管 Vue SPA。
 - 目标接口：Vue 前端所需 `/api/v1` JSON 以 08 v4、实体目录和 OpenAPI 草案为准，不要从页面 mock 反推。
 
 仓库根目录（`D:\make\write\work\CrossERP`）主要包含：`src/crosserp/`（后端，含 `api`、`platform`、`iam`、`catalog`、`connectors`、`recon`、`profit`、`ledger`、`approval`、`audit`、`agent` 等）、`tests/`、`frontend/`、`docs/`（`design/`、`tasks/`、`backend/`、`dev/`、`domains/`、`adr/`）、`scripts/`、`config/`、`deploy/`、`AGENTS.md`。功能工作树在仓库外的 `D:\make\write\work\CrossERP-wt\<树名>`，不是仓库内目录。
@@ -99,15 +99,13 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 
 ## 6. 当前状态
 
-核实时间：2026-11-29（Asia/Shanghai）。命令：`git log -n 12 --oneline`、`pytest`、`check_doc_links.py`、`check_api_contract.py`、`check_grants_cover_all_tables.py`、`check_merge_guard.py`。
+核实时间：2026-11-29（Asia/Shanghai）。命令：`git log -n 12 --oneline`、`pytest`、`verify_fe_real_p5.py`、`check_doc_links.py`、`check_api_contract.py`、`check_grants_cover_all_tables.py`、`check_merge_guard.py`。
 
-- **main 基线 + Stage 10 (`P5-BACKEND`) 收口：** `Stage 1`–`Stage 9`（`main @ 672287fa`）→ `Stage 10 (P5-BACKEND)` 完成（全库 **201 张业务表**、单链头 `0065_p5_hr_office_crm_ads_im`、后端累计 **535 / 535 个 `/api/v1` 接口**；前端已完成至 `Stage 9 (FE-P4)` **198 页 / 458 接口**，默认保持 `mock` 零回归）。
-  - **Stage 1–Stage 7**：完成 P0+P1（155 接口）、`FE-P0P1`（61 页）、P2（115 接口，迁移 `0043`–`0060`，120 表）、`FE-P2`（109 页）、P3（86 接口，迁移 `0061`–`0062`，146 表）、`FE-P3`（152 页）与 `P4-00-SPIKE` 技术探针（[09 探针实测报告](design/09-P4-DeerFlow-SDK-Worker探针实测报告.md)）。
-  - **Stage 8 (`P4-BACKEND`) & Stage 9 (`FE-P4`)**：交付 `P4` **102 新接口**（迁移 `0063`–`0064`，174 表，累计 458 接口；`main @ f338328e`）与 `STAGE9_REAL_MODULES`（22 模块，`verify_fe_real_p4.py` 双跑全绿，累计 **198 页 / 458 接口**，`main @ 672287fa`）。
-  - **Stage 10 (`P5-BACKEND`)**：交付单链迁移 `0065_p5_hr_office_crm_ads_im`（+27 表至 **201 表**）及 `hr`(24) + `crm`(24) + `office`(15) + `ads`(6) + `im`(8) 共 **77 新接口**（后端累计 **535 / 535** 全接口收官），补齐四模块 `_dispatcher` 与数据库 `ai_mode` 联动，完成全站 535 接口 `21 角色×AI` 矩阵、三路径一致性与薪资/IM 安全红线隔离 SQLite 关账。
-- **当前待执行队列**：进入 **`Stage 11: FE-P5-FINAL`**（237 页收官切换、历史技术债清理、全仓终极回归与项目收官）。
-- **MySQL 8.4 挂账项**：按 2026-11-27 拍板（D4 路径 B），本机 SQLite 放行推进，`Stage 1`–`Stage 10` MySQL 8.4 迁移往返与 `-m db` 实测继续记为「未验证（待专用服务器部署就绪后补验）」并在此挂账。
-- **工作树状态**：各阶段临时开发工作树随审随拆；不触碰 `~/.crosserp/`。
+- **全周期收官状态（`Stage 1`–`Stage 11` 全部完成）：**
+  - **后端全量（535 / 535 接口 · 201 张业务表 · 迁移链头 `0065_p5_hr_office_crm_ads_im`）**：完成 P0–P5 全部领域服务、`21 角色×AI` 矩阵、三路径一致性、AI 防护与字段/密文表隔离；完成 `iam.py` 类型清债（0 忽略标记）与 `web/app.py` 历史 Jinja 受控收口 + `lifespan` 消警，以及 `ads/service.py` `AdCampaign EntityVersion` 乐观锁同步修复。
+  - **前端全量（237 个有效页面 · 27 个 `STAGE11_REAL_MODULES` · 27 处契约收齐）**：完成 `Stage 2`/`4`/`6`/`9`/`11` 全站点真实 API 双轨适配与 `gap-d` `*Cents → *AmountMinor` 迁移；经 `verify_fe_real_p0p1`～`verify_fe_real_p5` 隔离端口 `mock / real` 双跑全绿，同时保持默认 `VITE_API_MODE=mock` 零回归。
+- **MySQL 8.4 挂账项**：按 2026-11-27 拍板（D4 路径 B），本机未配置 `CROSSERP_MYSQL_TEST_URL` 或 `%TEMP%\cx-pw\backend\mysql84\test-url.txt`，全周期以隔离 SQLite 全套门禁验收放行，`Stage 1`–`Stage 11` MySQL 8.4 库级迁移往返与 `-m db` 实测继续记为「未验证（待专用服务器部署就绪后补验）」。
+- **工作树状态**：各阶段临时开发工作树已全部随审拆除，零遗留工作树；严禁触碰 `~/.crosserp/`。
 
 ## 7. 自主决策记录摘要
 
@@ -187,6 +185,7 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 72. Stage 8（2026-11-29，`P4-BACKEND` 收口）：拆卡并分 `Stage 8A`（`P4-01` 智能体中心 54 新接口，迁移 `0063_p4_agent_core`，`main @ 9fc5ecff`）+ `Stage 8B`（`P4-02` 知识库与新人上手 35 接口 + `P4-03` 平台连接器与外部账套 13 接口 = 48 新接口，迁移 `0064_p4_kb_integrations`）交付 P4 全包 **102 新接口**（含 P0 2 接口共 104 路径操作，全库 **174 张业务表**，后端累计 **458 个 `/api/v1` 接口**）；落地词边界禁执行白名单、无感委托通行证实时作废、密文表 `grant_{pg,mysql}.sql` 隔离与 `AES-256-GCM` 零回显、`kb/acl.py` 敏感读审计与空间隔离、金蝶/用友/ERPNext 及平台确定性沙盒桩与 24h 撤销联动；在三路径测试中定位并修复 `conversation_service._dispatcher` 与 `ops_usage_service._dispatcher` 未同步读取数据库 `ai_mode` 状态的缺陷并保持测试切面兼容；完成全 104 接口 `21 角色×AI` 矩阵、安全红线与三路径一致性隔离 SQLite 关账，MySQL 8.4 按 D4 路径 B 挂账待专用服务器补验，下一步进入 `Stage 9 (FE-P4)`。
 73. Stage 9（2026-11-29，`FE-P4` 收口）：启用 `STAGE9_REAL_MODULES`（22 模块：`STAGE6_REAL_MODULES` + `agent`/`kb`/`integ`），经 4 窗口滑动并发池完成 `agent.ts`/`agent-module.ts`/`workflows.ts`/`agent/http-adapter.ts`（动态路由与 `POST /threads/{id}/messages` SSE 流式问答、契约 `#9–#10`、`#21`、每日摘要与 24h 撤销）、`foundation.ts`/`gap-d.ts`（契约 `#23–#26`、模型/工具密钥只写不回显与 `***` 掩码拦截、仅 `G04`/`G18–G26` 切真而 `HR`/`AM` 保持 mock）、`gap-e.ts`（25 个 `kb`/`onboarding` 函数全接入与 `FormData` 附件/个人档案审计）、`admin.ts`/`gap-b.ts`（契约 `#19` 平台授权、`INT01–INT05` 导入/同步/金蝶/ERPNext/用友/日志接入，保留 `W08`/`SYS19`/`SYS20` 于 mock），将前端累计真实接入推进至 **198 页 / 458 个 `/api/v1` 接口**（默认 `mock` 零回归）；经 `scripts/verify_fe_real_p4.py` 在隔离端口 `18125/18126` 与本地 `FakeOpenAISSE` `18127` 下 `mock / real` 双跑全绿验收（核实 `P4-01c` 第 26 条约定：`ai_mode='off'` 下 `POST /agent/runs` 与 `POST /agent/threads/{id}/messages` 对登录用户阻断返回 `409 AI_MODE_OFF`），MySQL 8.4 继续按 D4 路径 B 挂账待专用服务器补验，下一步进入 `Stage 10 (P5-BACKEND)`。
 74. Stage 10（2026-11-29，`P5-BACKEND` 收口）：先串行完成 `S10-0` 底座（迁移 `0065_p5_hr_office_crm_ads_im` 新增 27 表至全库 **201 表**、`grant_{mysql,pg}.sql` 隔离密文表 `im_approval_setting` 禁授 `crosserp_agent`、`src/crosserp/hr/scope.py` 与 `undo_restore.py` 14 个 `medium` 24h 撤销注册），随后经 4 窗口滑动并发池交付 `P5-01a` HR 薪资（24 接口，`UNVERIFIED_RULE_VERSION` 校验与薪资字段脱敏）、`P5-02a` CRM 工单（24 接口，修复 `Lead.convert` / `Opportunity.win` 生成草稿 `SalesOrder` 断点）、`P5-02b` 行政广告（21 接口，固定资产折旧凭证与 `Decimal` 广告效果/分摊）与 `P5-03a` 可插拔 `ApprovalChannel` 及五重安全门控回调（8 接口，`AES-256-GCM` 密文隔离、`SecurityEvent` 与防重放），将全站后端推进至 **535 / 535** `/api/v1` 全接口大满贯；依据 `S10-5B` 三路径验证统一补齐 `hr`/`office`/`ads`/`im` 四模块 `_dispatcher` 与数据库 `ai_mode` 联动（与 `crm` 对齐）；完成全站 535 接口 `21 角色×AI` 矩阵、三路径一致性及薪资/IM 安全红线隔离 SQLite 关账（MySQL 8.4 按 D4 路径 B 挂账待专用服务器补验），下一步进入 `Stage 11 (FE-P5-FINAL)` 收官。
+75. Stage 11（2026-11-29，`FE-P5-FINAL` 全项目收官）：完成 `STAGE11_REAL_MODULES` 全站 **27 模块**与剩余 **39 页**（HR `HR01–HR12`、Office `AM01–AM05`、CRM `R01–R14`、Ads `AD01–AD04`、IM `W08`/`SYS19`/`SYS20` 与 `D05` `'win-opportunity'`）切换，收齐 08 第 6 节最后 3 处契约调整（`#7`、`#8`、`#20`）与 `gap-d` 全部 12 个 `*Cents → *AmountMinor: Minor` 迁移，累计达成前端 **237 个有效页面 / 535 个 `/api/v1` 接口**真实双轨适配并保持默认 `VITE_API_MODE=mock` 零回归；双跑联调中定位并根治 `src/crosserp/ads/service.py` 导入建活动与 `EntityVersion` 版本错位缺陷；完成技术债清零（移除 `src/crosserp/api/routers/iam.py` 顶部 `# mypy: ignore-errors` / `# ruff: noqa`、`src/crosserp/web/app.py` 升级 `lifespan` 消警并增设 `CROSSERP_LEGACY_JINJA_ENABLED` 受控收口开关与 `CROSSERP_FRONTEND_DIST_DIR` SPA 托管、更新过时文档），并在全仓终极回归中定位并收口 [test_p1_three_paths.py](../tests/api/test_p1_three_paths.py) 与 P3 `/api/v1/finance/` 路由模块的前缀盘点边界重叠；经 [verify_fe_real_p5.py](../scripts/verify_fe_real_p5.py)（端口 `18135/18136`）、`ruff`/`mypy`/`check_api_contract`/`check_grants_cover_all_tables`/`check_merge_guard` 与四路全仓 `pytest` 终极回归全绿收官（MySQL 8.4 继续按 D4 路径 B 挂账待专用服务器部署就绪后补验）。
 
 ## 8. 更新规则
 

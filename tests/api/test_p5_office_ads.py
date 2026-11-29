@@ -1056,3 +1056,109 @@ def test_p5_ads_import_dedup_undo_decimal_performance_and_allocation_l2(
                 )
     finally:
         app.state.database_engine.dispose()
+
+
+def test_p5_ads_allocation_optimistic_lock_after_import(api_database: str) -> None:
+    """导入创建的广告活动提交分摊比例时，校验 EntityVersion 与 AdCampaign.version 乐观锁一致。"""
+    app = create_app(api_database)
+    engine = app.state.database_engine
+    try:
+        seeded = _seed_env(engine)
+        store_a: UUID = seeded["store_a"]
+
+        ad_ops = _make_user(
+            engine,
+            "ad_ops_lock",
+            roles=("advertising",),
+            permissions=_ALL_P5_OFFICE_ADS_PERMS,
+            store_ids=(store_a,),
+        )
+        ad_approver = _make_user(
+            engine,
+            "ad_approver_lock",
+            roles=("finance",),
+            permissions=_ALL_P5_OFFICE_ADS_PERMS,
+            store_ids=(store_a,),
+        )
+        now = datetime(2026, 11, 20, 10, 0, tzinfo=UTC)
+        with Session(engine) as session, session.begin():
+            session.add(
+                WorkflowRule(
+                    id=uuid4(),
+                    approval_type="adcampaign",
+                    version=1,
+                    steps_json=[{"kind": "role", "role": "finance"}],
+                    enabled=True,
+                    updated_by=ad_approver.user_id,
+                    updated_at=now,
+                )
+            )
+
+        csv_bytes = (
+            "store_id,campaign_code,campaign_name,platform,spend_date,currency,"
+            "spend_amount,sales_revenue_amount,impressions,clicks\n"
+            f"{store_a},CAMP-LOCK-01,乐观锁验证活动,amazon,2026-11-12,USD,50.00,150.00,800,40\n"
+        ).encode()
+
+        app.dependency_overrides[get_principal] = lambda: ad_ops
+        with TestClient(app) as client:
+            imp_res = client.post(
+                "/api/v1/ads/imports",
+                files={"file": ("lock_ads.csv", csv_bytes, "text/csv")},
+                data={"meta": f'{{"storeId": "{store_a}", "platform": "amazon"}}'},
+            )
+            assert imp_res.status_code == 201, imp_res.text
+
+            camps = client.get("/api/v1/ads/campaigns")
+            assert camps.status_code == 200, camps.text
+            camp_item = next(
+                item for item in camps.json()["items"] if item["campaignCode"] == "CAMP-LOCK-01"
+            )
+            camp_id = camp_item["id"]
+            current_version = int(camp_item["version"])
+            assert current_version == 2
+
+            stale_res = client.put(
+                f"/api/v1/ads/campaigns/{camp_id}/allocation",
+                json={
+                    "period": "2026-11",
+                    "expectedVersion": current_version - 1,
+                    "items": [{"internalSku": "SKU-US-1", "ratio": "1"}],
+                },
+            )
+            assert stale_res.status_code == 409, stale_res.text
+            assert stale_res.json()["code"] == "CONFLICT_VERSION"
+
+            ok_res = client.put(
+                f"/api/v1/ads/campaigns/{camp_id}/allocation",
+                json={
+                    "period": "2026-11",
+                    "expectedVersion": current_version,
+                    "items": [
+                        {"internalSku": "SKU-US-1", "ratio": "0.6000"},
+                        {"internalSku": "SKU-US-2", "ratio": "0.4000"},
+                    ],
+                },
+            )
+            assert ok_res.status_code == 200, ok_res.text
+            assert ok_res.json()["applied"] is False
+            approval_id = ok_res.json()["approvalId"]
+
+            app.dependency_overrides[get_principal] = lambda: ad_approver
+            dec_res = client.post(
+                f"/api/v1/approvals/{approval_id}/decide",
+                json={"decision": "approve", "comment": "确认版本同步并批准"},
+            )
+            assert dec_res.status_code == 200, dec_res.text
+
+            app.dependency_overrides[get_principal] = lambda: ad_ops
+            camps_after = client.get("/api/v1/ads/campaigns")
+            assert camps_after.status_code == 200
+            updated_item = next(
+                item
+                for item in camps_after.json()["items"]
+                if item["campaignCode"] == "CAMP-LOCK-01"
+            )
+            assert int(updated_item["version"]) == current_version + 1
+    finally:
+        app.state.database_engine.dispose()

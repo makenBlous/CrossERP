@@ -367,6 +367,24 @@ function mapModuleSwitch(raw: unknown): ModuleSwitch {
   }
 }
 
+function mapDepartment(raw: unknown): Department {
+  const item = isRecord(raw) ? raw : {}
+  const status = typeof item.status === 'string' ? item.status : 'active'
+
+  const managerUserId = typeof item.headUserId === 'string' && item.headUserId.length > 0
+    ? item.headUserId
+    : (typeof item.managerUserId === 'string' && item.managerUserId.length > 0 ? item.managerUserId : null)
+
+  return {
+    id: String(item.id ?? ''),
+    code: String(item.code ?? ''),
+    name: String(item.name ?? ''),
+    parentId: typeof item.parentId === 'string' && item.parentId.length > 0 ? item.parentId : null,
+    managerUserId,
+    active: typeof item.active === 'boolean' ? item.active : status === 'active',
+  }
+}
+
 export async function fetchCurrentMe(): Promise<MePayload> {
   if (isRealModule('auth'))
     return httpRequest<MePayload>('GET', '/api/v1/auth/me')
@@ -512,12 +530,14 @@ export async function saveAutonomyPolicy(policy: AgentAutonomyPolicy, level: Age
   return updateAutonomyPolicy(policy, level)
 }
 
-// 未来: GET /api/v1/org/departments
+// 真实接口(#20): GET /api/v1/hr/departments
 export async function listDepartments(): Promise<Department[]> {
   if (isRealModule('hr')) {
-    const payload = await httpRequest<unknown>('GET', '/api/v1/org/departments')
+    const payload = await httpRequest<unknown>('GET', '/api/v1/hr/departments', {
+      query: { pageSize: 200 },
+    })
 
-    return extractItems(payload) as Department[]
+    return extractItems(payload).map(mapDepartment)
   }
 
   await delay()
