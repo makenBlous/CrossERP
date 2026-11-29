@@ -6,13 +6,44 @@ import io
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from types import ModuleType
 from typing import Any
 from uuid import UUID, uuid4
 
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from crosserp.api.routers import (
+    catalog_brand,
+    catalog_bundles,
+    catalog_category,
+    catalog_cost,
+    catalog_dedup,
+    catalog_ing_issue,
+    catalog_ingest,
+    catalog_ingest_project,
+    catalog_ingest_rules,
+    catalog_listing,
+    catalog_mapping,
+    catalog_sku,
+    fin_exports,
+    fin_feemap,
+    fin_imports,
+    fin_p3_funds,
+    fin_profit,
+    fin_recon,
+    fin_reconissue,
+    fin_ref,
+    fin_rows,
+    fin_settle,
+    gl_cost_accounting,
+    gl_periods_opening,
+    gl_statements_fx,
+    gl_vouchers,
+    tax,
+)
 from crosserp.auth.roles import Role
 from crosserp.catalog import ingest_project
 from crosserp.db.repo.users import create_user
@@ -82,8 +113,60 @@ TWO_PATH_ONLY_REASONS: dict[str, str] = {
 
 _P1_PREFIXES = ("/api/v1/catalog/", "/api/v1/ingest/", "/api/v1/finance/")
 
+_P1_ROUTER_MODULES: tuple[ModuleType, ...] = (
+    catalog_brand,
+    catalog_bundles,
+    catalog_category,
+    catalog_cost,
+    catalog_dedup,
+    catalog_ing_issue,
+    catalog_ingest,
+    catalog_ingest_project,
+    catalog_ingest_rules,
+    catalog_listing,
+    catalog_mapping,
+    catalog_sku,
+    fin_exports,
+    fin_feemap,
+    fin_imports,
+    fin_profit,
+    fin_recon,
+    fin_reconissue,
+    fin_ref,
+    fin_rows,
+    fin_settle,
+)
+
+# P3 总账/资金/税务模块共享 /api/v1/finance/ 前缀, 其写动作已由 test_p3_three_paths.py 100% 盘点.
+_P3_SHARED_FINANCE_ROUTERS: tuple[ModuleType, ...] = (
+    fin_p3_funds,
+    gl_vouchers,
+    gl_cost_accounting,
+    gl_statements_fx,
+    gl_periods_opening,
+    tax,
+)
+
+
+def _router_operations(modules: tuple[ModuleType, ...]) -> set[tuple[str, str]]:
+    """收集给定路由模块列表在 /api/v1 下的全部 (method, path) 操作集合."""
+    operations: set[tuple[str, str]] = set()
+    for mod in modules:
+        for route in mod.router.routes:
+            if not isinstance(route, APIRoute) or not route.methods:
+                continue
+            for method in route.methods:
+                operations.add((method.lower(), "/api/v1" + route.path))
+    return operations
+
 
 def _p1_write_actions_from_openapi(database_url: str) -> set[str]:
+    p1_ops = _router_operations(_P1_ROUTER_MODULES)
+    p3_ops = _router_operations(_P3_SHARED_FINANCE_ROUTERS)
+    overlap = p1_ops & p3_ops
+    if overlap:
+        raise RuntimeError(f"P1 与 P3 路由操作存在重叠: {sorted(overlap)}")
+
     app = create_app(database_url)
     try:
         paths: dict[str, Any] = app.openapi()["paths"]
@@ -95,8 +178,18 @@ def _p1_write_actions_from_openapi(database_url: str) -> set[str]:
                 if method not in {"post", "put", "patch", "delete"}:
                     continue
                 x_meta = operation["x-crosserp"]
-                if x_meta["riskTier"] != "none":
+                if x_meta["riskTier"] == "none":
+                    continue
+                key = (method, path)
+                if key in p1_ops:
                     actions.add(x_meta["action"])
+                elif key in p3_ops:
+                    continue
+                else:
+                    raise RuntimeError(
+                        f"_P1_PREFIXES 下存在未归属 P1/P3 路由模块的写接口: "
+                        f"{method.upper()} {path} ({x_meta['action']})"
+                    )
         return actions
     finally:
         app.state.database_engine.dispose()
