@@ -7,6 +7,8 @@ export interface AgentPageContext {
   route: string
   selectedId: string | null
   locale: 'zh-CN' | 'en'
+  threadId?: string | null
+  model?: string | null
 }
 
 export interface AgentCardLine {
@@ -26,10 +28,17 @@ export interface AgentCard {
   expiresAt?: string
 }
 
+export interface AgentPartMeta {
+  threadId?: string
+  runId?: string
+  model?: string
+}
+
 export interface AgentPart {
   kind: 'text' | 'card'
   text?: string
   card?: AgentCard
+  meta?: AgentPartMeta
 }
 
 export interface AgentAdapter {

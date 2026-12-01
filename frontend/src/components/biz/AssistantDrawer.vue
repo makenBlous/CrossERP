@@ -2,6 +2,7 @@
 import type { AgentCard, AgentPart } from '@/agent/adapter'
 import { createAgentAdapter } from '@/agent/index'
 import { submitAgentSuggestion } from '@/api/agent-module'
+import { fetchAgentModelConfig } from '@/api/foundation'
 import ChatThread from '@/components/chat/ChatThread.vue'
 import type { ChatState, ChatSuggestion } from '@/components/chat/types'
 import { useChatHistory } from '@/components/chat/useChatHistory'
@@ -35,7 +36,19 @@ const bubbles = ref<Bubble[]>([])
 const state = ref<ChatState>('idle')
 const statusText = ref('')
 const lastPrompt = ref('')
+const selectedModel = ref('')
+const availableModels = ref<string[]>([])
+const modelsLoaded = ref(false)
 const adapter = createAgentAdapter()
+
+const drawerModelOptions = computed(() => {
+  const list = [...availableModels.value]
+  const current = selectedModel.value.trim()
+  if (current && !list.includes(current))
+    list.unshift(current)
+
+  return list
+})
 
 const inflight = useChatInflight({
   userId: () => session.userId,
@@ -83,9 +96,27 @@ function onWindowKeydown(event: KeyboardEvent) {
     open.value = false
 }
 
+async function loadDrawerModels() {
+  if (modelsLoaded.value || !session.isLoggedIn)
+    return
+
+  try {
+    const cfg = await fetchAgentModelConfig()
+
+    availableModels.value = cfg.availableModels.length > 0 ? cfg.availableModels : [cfg.model]
+    if (!selectedModel.value)
+      selectedModel.value = cfg.model
+    modelsLoaded.value = true
+  }
+  catch {
+    // 忽略无权限或未初始化异常
+  }
+}
+
 function openAssistant() {
   minimized.value = false
   open.value = true
+  loadDrawerModels()
 }
 
 function closeAssistant() {
@@ -150,10 +181,14 @@ const selectedId = computed(() => {
 })
 
 function pushPart(part: AgentPart) {
+  const textVal = part.text ?? ''
+  if (!textVal && !part.card)
+    return
+
   const last = bubbles.value[bubbles.value.length - 1]
 
   if (part.kind === 'text' && last?.local && last.role === 'assistant' && !last.card) {
-    last.text += part.text ?? ''
+    last.text += textVal
 
     return
   }
@@ -161,7 +196,7 @@ function pushPart(part: AgentPart) {
   bubbles.value.push({
     id: `a-${bubbles.value.length + 1}`,
     role: 'assistant',
-    text: part.text ?? '',
+    text: textVal,
     card: part.card,
     local: true,
   })
@@ -172,11 +207,12 @@ async function sendMessage(text: string) {
     return
 
   const ticket = inflight.begin()
+  const modelLabel = selectedModel.value.trim()
 
   draft.value = ''
   sending.value = true
   state.value = 'loading'
-  statusText.value = '正在读取只读数据…'
+  statusText.value = modelLabel ? `正在使用 ${modelLabel} 分析与读取数据…` : '正在读取只读数据…'
   lastPrompt.value = text
   bubbles.value.push({ id: `u-${bubbles.value.length + 1}`, role: 'user', text, local: true })
 
@@ -186,6 +222,7 @@ async function sendMessage(text: string) {
       route: route.path,
       selectedId: selectedId.value,
       locale: String(locale.value).startsWith('en') ? 'en' : 'zh-CN',
+      model: modelLabel || null,
     }, text, part => {
       inflight.writeIfCurrent(ticket, () => pushPart(part))
     })
@@ -330,6 +367,22 @@ async function submit(message: { id: string }) {
         <span v-else> · {{ t('assistant.noSelection') }}</span>
         <div class="mt-1">
           {{ t('assistant.disclaimer') }}
+        </div>
+        <div
+          v-if="drawerModelOptions.length > 0"
+          class="d-flex align-center gap-2 mt-2"
+        >
+          <span class="text-caption text-medium-emphasis flex-shrink-0">对话模型</span>
+          <VSelect
+            v-model="selectedModel"
+            :items="drawerModelOptions"
+            :disabled="sending"
+            density="compact"
+            variant="outlined"
+            hide-details
+            data-testid="drawer-model-select"
+            class="flex-grow-1"
+          />
         </div>
         <VAlert
           v-if="!aiMode.isEnabled"

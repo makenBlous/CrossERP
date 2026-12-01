@@ -13,11 +13,12 @@ const DEFAULT_OFFLINE_BASE_URL = 'offline://deterministic'
 const DEFAULT_OFFLINE_MODEL = 'deterministic-worker-v1'
 
 const RECOMMENDED_ONLINE_MODELS = [
-  'qwen-plus',
-  'qwen-max',
-  'qwen-turbo',
-  'qwen3.5-plus',
-  'deepseek-v3',
+  'auto',
+  'qwen3.7-max',
+  'qwen3.7-plus',
+  'qwen3.8-flash',
+  'deepseek-v4-pro',
+  'glm-5.3',
 ]
 
 const loading = ref(true)
@@ -275,7 +276,11 @@ async function handleSaveAndTest() {
     if (dirty)
       await persistForm()
 
-    const result = await testAgentModelConfig({ reason: '页面手动测试连接' })
+    const result = await testAgentModelConfig({
+      reason: '页面手动测试连接',
+      baseUrl: baseUrl.value.trim(),
+      model: model.value.trim(),
+    })
 
     lastTestResult.value = result
     if (config.value) {
@@ -388,7 +393,7 @@ onMounted(loadConfig)
                 color="primary"
                 variant="tonal"
                 prepend-icon="tabler-sparkles"
-                @click="applyPreset(BAILIAN_TOKEN_PLAN_BASE_URL, 'qwen-plus', '已填入阿里云百炼 Token Plan（北京）服务地址，请填写专属 API Key 后拉取或选择模型。')"
+                @click="applyPreset(BAILIAN_TOKEN_PLAN_BASE_URL, 'auto', '已填入阿里云百炼 Token Plan（北京）服务地址，请填写专属 API Key 后拉取或选择模型。')"
               >
                 阿里云百炼 Token Plan（北京）
               </VBtn>

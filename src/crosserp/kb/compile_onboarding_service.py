@@ -2176,7 +2176,8 @@ def ask_onboarding(
                     )
 
         if snippets:
-            answer = "\n".join(snippets)
+            dedup_snippets = list(dict.fromkeys(snippets))
+            answer = "\n".join(dedup_snippets)
         elif recommended_routes:
             answer = "已为您匹配上手引导步骤，请通过下方引导链接前往操作。"
         else:

@@ -69,12 +69,40 @@ def list_issues(
 ) -> ToolResult:
     _limit(limit)
     with agent_session() as session:
-        statement = select(Issue).order_by(Issue.created_at.desc()).limit(limit)
+        statement = select(Issue).order_by(Issue.created_at.desc())
         if status:
             statement = statement.where(Issue.status == status)
         if kind:
             statement = statement.where(Issue.kind == kind)
-        rows = list(session.scalars(statement))
+        if store is not None and store.strip():
+            cleaned_store = store.strip()
+            store_uuid = _uuid_or_none(cleaned_store)
+            store_row = (
+                session.get(Store, store_uuid)
+                if store_uuid is not None
+                else session.scalar(select(Store).where(Store.name == cleaned_store))
+            )
+            if store_row is None:
+                return ToolResult(data=[], citations=[])
+            run_ids = list(
+                session.scalars(select(ReconRun.id).where(ReconRun.store_id == store_row.id))
+            )
+            rows_all = list(session.scalars(statement.limit(min(limit * 4, 200))))
+            rows: list[Issue] = []
+            target_sid = str(store_row.id)
+            run_id_set = set(run_ids)
+            for item in rows_all:
+                detail_store = (
+                    str(item.detail_json["store_id"])
+                    if "store_id" in item.detail_json and item.detail_json["store_id"] is not None
+                    else ""
+                )
+                if (item.recon_run_id in run_id_set) or (detail_store == target_sid):
+                    rows.append(item)
+                    if len(rows) >= limit:
+                        break
+        else:
+            rows = list(session.scalars(statement.limit(limit)))
     data = [
         {"id": str(row.id), "kind": row.kind, "status": row.status, "detail": row.detail_json}
         for row in rows
