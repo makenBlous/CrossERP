@@ -65,6 +65,7 @@ def test_legacy_jinja_disable_flag_keeps_health_and_api_only(tmp_path: Path) -> 
             health_resp = client.get("/health")
             assert health_resp.status_code == 200
             assert health_resp.json() == {"status": "ok", "version": __version__}
+            assert health_resp.headers["content-security-policy"] == "default-src 'self'"
 
             api_resp = client.get("/api/v1/auth/me")
             assert api_resp.status_code == 401
@@ -101,6 +102,9 @@ def test_legacy_jinja_disable_flag_mounts_spa_dist(tmp_path: Path) -> None:
             index_resp = client.get("/")
             assert index_resp.status_code == 200
             assert "Vue SPA" in index_resp.text
+            spa_csp = index_resp.headers["content-security-policy"]
+            assert "style-src 'self' 'unsafe-inline'" in spa_csp
+            assert "img-src 'self' data: blob:" in spa_csp
             fallback_resp = client.get("/orders/list")
             assert fallback_resp.status_code == 200
             assert "Vue SPA" in fallback_resp.text

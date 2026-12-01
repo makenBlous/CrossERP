@@ -79,6 +79,15 @@ from crosserp.web.deps import require
 
 _WEB_DIR = Path(__file__).parent
 _DUMMY_HASH = hash_password("CrossERP dummy password value")
+_LEGACY_CSP = "default-src 'self'"
+_SPA_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    "img-src 'self' data: blob:; "
+    "font-src 'self' data: https://fonts.gstatic.com; "
+    "connect-src 'self'"
+)
 
 
 def plain_text(content: str, status_code: int) -> PlainTextResponse:
@@ -180,13 +189,15 @@ def create_app(
         )
         return plain_text("你没有权限做这件事", 403)
 
+    csp_policy = _LEGACY_CSP
+
     @app.middleware("http")
     async def security_headers(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["Content-Security-Policy"] = "default-src 'self'"
+        response.headers["Content-Security-Policy"] = csp_policy
         return response
 
     @app.get("/health")
@@ -194,7 +205,8 @@ def create_app(
         return {"status": "ok", "version": __version__}
 
     if not _legacy_jinja_enabled():
-        _mount_frontend_dist(app)
+        if _mount_frontend_dist(app):
+            csp_policy = _SPA_CSP
         return app
 
     templates = Jinja2Templates(directory=_WEB_DIR / "templates")
