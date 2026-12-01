@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import json
+import socket
+import threading
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import httpx
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -417,4 +425,176 @@ def test_copilot_rich_citations_ui_commands_and_full_actions(
                     },
                 )
     finally:
+        engine.dispose()
+
+
+def _pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def test_concurrent_slow_llm_stream_does_not_lock_sqlite(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """慢速流式 LLM 推理并发期间, 同会话并发对话与读写接口不得触发 database is locked 500."""
+    monkeypatch.setenv("CROSSERP_SECRET_KEY", "test-master-key-for-wal-concurrency-2026")
+    db_file = tmp_path / "concurrent_wal.db"
+    db_url = sqlite_file_url(db_file)
+    monkeypatch.setenv("CROSSERP_DATABASE_URL", db_url)
+    monkeypatch.setenv("CROSSERP_FILES_DIR", str(tmp_path / "files"))
+    monkeypatch.setenv("CROSSERP_LEGACY_JINJA_ENABLED", "false")
+    monkeypatch.setenv("CROSSERP_FORCE_DEMO_SEED", "true")
+
+    class _SlowSseHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            _ = (format, args)
+
+        def do_POST(self) -> None:
+            length_raw = self.headers.get("Content-Length")
+            length = int(length_raw) if length_raw is not None else 0
+            if length > 0:
+                _ = self.rfile.read(length)
+            time.sleep(1.2)
+            payload_chunk = json.dumps(
+                {
+                    "id": "chatcmpl-slow-1",
+                    "object": "chat.completion.chunk",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"content": "并发慢响应测试完成"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 6},
+                },
+                ensure_ascii=False,
+            )
+            body = f"data: {payload_chunk}\n\ndata: [DONE]\n\n".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    llm_port = _pick_free_port()
+    llm_srv = ThreadingHTTPServer(("127.0.0.1", llm_port), _SlowSseHandler)
+    llm_thread = threading.Thread(target=llm_srv.serve_forever, daemon=True)
+    llm_thread.start()
+
+    app = create_app(db_url, file_storage_dir=tmp_path / "files")
+    engine = app.state.database_engine
+    admin_id_str = ""
+    try:
+        with Session(engine) as session, session.begin():
+            admin_user = get_by_username(session, "admin")
+            assert admin_user is not None
+            admin_id_str = str(admin_user.id)
+            key_ver, cipher = SecretKeyRing.from_env().encrypt(
+                "sk-slow-concurrent-test-key", aad=DEFAULT_MODEL_CONFIG_AAD
+            )
+            session.add(
+                ModelConfigRecord(
+                    id=uuid.uuid4(),
+                    config_key="default",
+                    base_url=f"http://127.0.0.1:{llm_port}/v1",
+                    model="slow-concurrent-v1",
+                    api_key_ciphertext=cipher,
+                    masked_api_key="sk-****-key",
+                    key_version=key_ver,
+                    temperature_text="0.2",
+                    max_tokens=512,
+                    revision=1,
+                    last_test_at=datetime.now(UTC),
+                    last_test_ok=True,
+                    updated_by=admin_user.id,
+                    updated_at=datetime.now(UTC),
+                )
+            )
+
+        app_port = _pick_free_port()
+        uv_cfg = uvicorn.Config(app, host="127.0.0.1", port=app_port, log_level="warning")
+        uv_srv = uvicorn.Server(uv_cfg)
+        uv_thread = threading.Thread(target=uv_srv.run, daemon=True)
+        uv_thread.start()
+        try:
+            deadline = time.monotonic() + 8.0
+            while time.monotonic() < deadline:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                    if s.connect_ex(("127.0.0.1", app_port)) == 0:
+                        break
+                time.sleep(0.05)
+
+            base = f"http://127.0.0.1:{app_port}"
+            with httpx.Client(base_url=base, timeout=30.0) as setup_client:
+                login_res = setup_client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "admin", "password": "CrossERP-2026!"},
+                )
+                assert login_res.status_code == 200
+                cookies = dict(setup_client.cookies)
+                csrf = cookies["crosserp_csrf"]
+                thread_res = setup_client.post(
+                    "/api/v1/agent/threads",
+                    json={"title": "并发去锁测试会话"},
+                    headers={"X-CSRF-Token": csrf, "Idempotency-Key": "conc-thread-1"},
+                )
+                assert thread_res.status_code == 201
+                thread_id = str(thread_res.json()["id"])
+
+            def _send_chat(idx: int) -> int:
+                with httpx.Client(base_url=base, cookies=cookies, timeout=30.0) as cli:
+                    r = cli.post(
+                        f"/api/v1/agent/threads/{thread_id}/messages",
+                        json={
+                            "content": f"并发提问 {idx}",
+                            "initiator": {"userId": admin_id_str, "role": "admin"},
+                            "stream": True,
+                        },
+                        headers={
+                            "X-CSRF-Token": csrf,
+                            "Idempotency-Key": f"conc-msg-{idx}-{uuid.uuid4()}",
+                        },
+                    )
+                    return r.status_code
+
+            def _burst_reads() -> list[int]:
+                statuses: list[int] = []
+                with httpx.Client(base_url=base, cookies=cookies, timeout=15.0) as cli:
+                    for _ in range(5):
+                        statuses.append(cli.get("/api/v1/auth/me").status_code)
+                        statuses.append(cli.get("/api/v1/catalog/skus").status_code)
+                return statuses
+
+            def _write_brand() -> int:
+                with httpx.Client(base_url=base, cookies=cookies, timeout=15.0) as cli:
+                    r = cli.post(
+                        "/api/v1/catalog/brands",
+                        json={"name": f"并发品牌-{uuid.uuid4().hex[:6]}"},
+                        headers={
+                            "X-CSRF-Token": csrf,
+                            "Idempotency-Key": f"conc-brand-{uuid.uuid4()}",
+                        },
+                    )
+                    return r.status_code
+
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                f_chat1 = pool.submit(_send_chat, 1)
+                time.sleep(0.08)
+                f_chat2 = pool.submit(_send_chat, 2)
+                f_reads = pool.submit(_burst_reads)
+                f_brand = pool.submit(_write_brand)
+
+                assert f_chat1.result(timeout=30) == 200
+                assert f_chat2.result(timeout=30) == 200
+                assert all(code == 200 for code in f_reads.result(timeout=20))
+                assert f_brand.result(timeout=20) == 201
+        finally:
+            uv_srv.should_exit = True
+            uv_thread.join(timeout=5.0)
+    finally:
+        llm_srv.shutdown()
+        llm_srv.server_close()
         engine.dispose()

@@ -71,7 +71,8 @@ def find_user(
     user = session.get(AppUser, row.user_id)
     if user is None or not user.is_active:
         return None
-    row.last_seen_at = moment
+    if row.last_seen_at + timedelta(seconds=60) <= moment:
+        row.last_seen_at = moment
     return user
 
 

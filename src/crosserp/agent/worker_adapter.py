@@ -322,6 +322,7 @@ class WorkerRunRequest:
     page_context: dict[str, Any]
     raw_session_token: str | None
     model_override: str | None
+    release_lock_before_http: bool = False
 
 
 @dataclass(frozen=True)
@@ -374,7 +375,7 @@ def save_checkpoint_optimistic(
     existing = session.scalar(
         select(AgentCheckpoint)
         .where(AgentCheckpoint.thread_id == thread_id)
-        .order_by(AgentCheckpoint.step_seq.desc())
+        .order_by(AgentCheckpoint.expected_version.desc(), AgentCheckpoint.updated_at.desc())
     )
     if existing is None:
         if expected_version != 0:
@@ -872,6 +873,8 @@ class DeterministicWorkerAdapter:
                     raw_session_token=req.raw_session_token,
                     required_permission=None,
                 )
+                if req.release_lock_before_http and session.in_transaction():
+                    session.commit()
                 round_text, tool_calls, r_in, r_out = _consume_openai_sse(
                     base_url=cfg.base_url,
                     api_key=plain_key,
@@ -990,6 +993,8 @@ class DeterministicWorkerAdapter:
                         ),
                     }
                 )
+                if req.release_lock_before_http and session.in_transaction():
+                    session.commit()
                 final_text, _, f_in, f_out = _consume_openai_sse(
                     base_url=cfg.base_url,
                     api_key=plain_key,
@@ -1091,18 +1096,43 @@ class DeterministicWorkerAdapter:
             latest_cp = session.scalar(
                 select(AgentCheckpoint)
                 .where(AgentCheckpoint.thread_id == req.thread_id)
-                .order_by(AgentCheckpoint.step_seq.desc())
+                .order_by(
+                    AgentCheckpoint.expected_version.desc(), AgentCheckpoint.updated_at.desc()
+                )
             )
             expected_ver = 0 if latest_cp is None else int(latest_cp.expected_version)
-            save_checkpoint_optimistic(
-                session,
-                thread_id=req.thread_id,
-                run_id=req.run_id,
-                step_seq=len(steps) + 1,
-                state={"question": req.question, "answer": answer_text, "stepCount": len(steps)},
-                expected_version=expected_ver,
-            )
+            cp_state = {"question": req.question, "answer": answer_text, "stepCount": len(steps)}
+            try:
+                save_checkpoint_optimistic(
+                    session,
+                    thread_id=req.thread_id,
+                    run_id=req.run_id,
+                    step_seq=len(steps) + 1,
+                    state=cp_state,
+                    expected_version=expected_ver,
+                )
+            except APIError as exc:
+                if exc.code is not ErrorCode.CONFLICT_VERSION:
+                    raise
+                reloaded_cp = session.scalar(
+                    select(AgentCheckpoint)
+                    .where(AgentCheckpoint.thread_id == req.thread_id)
+                    .order_by(
+                        AgentCheckpoint.expected_version.desc(), AgentCheckpoint.updated_at.desc()
+                    )
+                )
+                retry_ver = 0 if reloaded_cp is None else int(reloaded_cp.expected_version)
+                save_checkpoint_optimistic(
+                    session,
+                    thread_id=req.thread_id,
+                    run_id=req.run_id,
+                    step_seq=len(steps) + 1,
+                    state=cp_state,
+                    expected_version=retry_ver,
+                )
         session.flush()
+        if req.release_lock_before_http and session.in_transaction():
+            session.commit()
         return WorkerRunResult(
             answer=answer_text,
             model=selected_model,

@@ -2,7 +2,9 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-12-01（Asia/Shanghai） / 强制真实模拟数据引擎、主流 AI 流式文档 UI（行内悬浮跳转角标）与全权限页面助理闭环完成 / 全库 **201 张业务表**（`0065_p5_hr_office_crm_ads_im`）、后端 **535 / 535** `/api/v1` 接口、前端 `STAGE11_REAL_MODULES` 27 模块 **237 个有效页面 / 535 接口**双轨适配；新增 `src/crosserp/demo/realistic_seed.py`（支持 `serve` 默认 `CROSSERP_FORCE_DEMO_SEED=true` 启动时保留 `ModelConfigRecord`、保护设置及 `admin` 会话并强制清空重置全业务域真实模拟数据），新增内置 `crosserp_ui` 页面控制工具并扩展 `erp_queries.py` 全权限受控执行（`Sku.create`/`Sku.update`/`Brand.create`/`Category.create`/`Warehouse.create`/`Supplier.create`/`PurchaseOrder.create`），重构 `AiMessageList.vue` / `InlineCitationBadge.vue` / `ChatThread.vue` / `useAgentUiBridge.ts` 实现现代流式文档排版、行内数据源悬浮角标跳转与跨页表单预填/抽屉接力（MySQL 8.4 按 D4 路径 B 挂账待专用服务器就绪后补验）。
+> **最后更新：** 2026-12-01（Asia/Shanghai） / SQLite WAL 并发去锁与智能体长流式推理分段事务修复 / 修复慢速大模型 SSE 推理期间同会话并发提问与 `last_seen_at` 抢占 SQLite 写锁导致的 500 错误：在 `src/crosserp/db/session.py` 为磁盘库启用 `PRAGMA journal_mode=WAL` 与 30s `busy_timeout`，在 `src/crosserp/auth/sessions.py` + `principal.py` 节流会话续期（60s）并禁止 `autoflush` 隐式写锁，在 `conversation_service.py` / `worker_adapter.py` / `agent_conversations.py` 拆分为「短事务落库准备态 -> 释放锁调用远端 LLM -> 短事务落库终态」，并为聊天输入框增加 IME 组合输入与发送中误触拦截。
+>
+> **前序交付：** 全库 **201 张业务表**（`0065_p5_hr_office_crm_ads_im`）、后端 **535 / 535** `/api/v1` 接口、前端 `STAGE11_REAL_MODULES` 27 模块 **237 个有效页面 / 535 接口**双轨适配；`src/crosserp/demo/realistic_seed.py`、`crosserp_ui` 页面控制工具及主流流式行内角标 UI 均已合入 `main`（MySQL 8.4 按 D4 路径 B 挂账待专用服务器就绪后补验）。
 
 ## 1. 项目定位
 

@@ -75,16 +75,25 @@ def _query_param(url: URL, key: str) -> str | None:
     return None
 
 
-def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) -> None:
-    cursor = dbapi_connection.cursor()
-    try:
-        cursor.execute("PRAGMA foreign_keys=ON")
-    finally:
-        cursor.close()
+def _configure_sqlite_connection(*, enable_wal: bool) -> Any:
+    """为 SQLite 连接开启外键与 30 秒锁等待, 磁盘读写连接额外开启 WAL 模式."""
+
+    def _on_connect(dbapi_connection: Any, _connection_record: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA busy_timeout=30000")
+            if enable_wal:
+                cursor.execute("PRAGMA journal_mode=WAL")
+                cursor.execute("PRAGMA synchronous=NORMAL")
+        finally:
+            cursor.close()
+
+    return _on_connect
 
 
 def make_engine(url: str) -> Engine:
-    """创建引擎。SQLite 打开外键。MySQL URL 没有 charset=utf8mb4 就拒绝。"""
+    """创建引擎。SQLite 打开外键与 WAL 并发。MySQL URL 没有 charset=utf8mb4 就拒绝。"""
     sa_url = make_url(url)
     backend = sa_url.get_backend_name()
     if backend == "mysql":
@@ -94,10 +103,16 @@ def make_engine(url: str) -> Engine:
                 "MySQL 连接串必须带 charset=utf8mb4。否则中文和 emoji 可能乱码。"
                 "示例: mysql+pymysql://user:password@127.0.0.1:3306/crosserp?charset=utf8mb4"
             )
-    engine = create_engine(sa_url)
     if backend == "sqlite":
-        event.listen(engine, "connect", _enable_sqlite_foreign_keys)
-    return engine
+        is_file_rw = (
+            bool(sa_url.database)
+            and sa_url.database != ":memory:"
+            and _query_param(sa_url, "mode") != "ro"
+        )
+        engine = create_engine(sa_url, connect_args={"timeout": 30.0})
+        event.listen(engine, "connect", _configure_sqlite_connection(enable_wal=is_file_rw))
+        return engine
+    return create_engine(sa_url)
 
 
 def make_readonly_engine(url: str) -> Engine:
@@ -108,10 +123,12 @@ def make_readonly_engine(url: str) -> Engine:
             raise DatabaseConfigError("SQLite 只读会话必须连接已有文件，不能使用内存库")  # noqa: RUF001
         database = Path(sa_url.database).expanduser().resolve()
         # 使用 SQLite URI 原文, 避免 URL.create 把 ``file:`` 编码成普通文件名。
-        return create_engine(
+        engine = create_engine(
             f"sqlite:///file:{database}?mode=ro&uri=true",
-            connect_args={"uri": True},
+            connect_args={"uri": True, "timeout": 30.0},
         )
+        event.listen(engine, "connect", _configure_sqlite_connection(enable_wal=False))
+        return engine
     engine = make_engine(url)
     return engine
 
