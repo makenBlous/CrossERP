@@ -1,4 +1,12 @@
-import type { AgentAdapter, AgentCard, AgentPageContext, AgentPart } from '@/agent/adapter'
+import type {
+  AgentAdapter,
+  AgentCard,
+  AgentCitation,
+  AgentPageContext,
+  AgentPart,
+  AgentStepSummary,
+  AgentUiAction,
+} from '@/agent/adapter'
 import { getCsrfToken, httpRequest } from '@/api/http'
 import { FlowError } from '@/mocks/services/errors'
 import { useSessionStore } from '@/stores/session'
@@ -100,45 +108,77 @@ function parseSseBlock(blockText: string): SseEventBlock | null {
   }
 }
 
-function buildCitationsCard(rawCitations: unknown, locale: AgentPageContext['locale']): AgentCard | null {
+export function normalizeCitations(rawCitations: unknown): AgentCitation[] {
   if (!Array.isArray(rawCitations))
-    return null
+    return []
 
-  const items = rawCitations.filter(isRecord)
-  if (items.length === 0)
-    return null
-
-  return {
-    kind: 'query',
-    title: locale === 'en' ? 'Sources & Citations' : '数据引用与出处',
-    lines: items.map((citation, index) => ({
-      label: String(citation.source ?? citation.table ?? citation.title ?? `#${index + 1}`),
-      value: String(citation.label ?? citation.summary ?? citation.refId ?? citation.id ?? JSON.stringify(citation)),
-    })),
-    evidence: items.map(citation => ({
-      label: String(citation.label ?? citation.title ?? citation.source ?? '引用'),
+  return rawCitations
+    .filter(isRecord)
+    .map((citation, idx) => ({
+      index: typeof citation.index === 'number' && Number.isFinite(citation.index) ? citation.index : idx + 1,
+      table: String(citation.table ?? 'record'),
+      id: String(citation.id ?? ''),
+      field: String(citation.field ?? ''),
+      value: String(citation.value ?? ''),
+      entityLabel: typeof citation.entityLabel === 'string' ? citation.entityLabel : undefined,
+      label: typeof citation.label === 'string' ? citation.label : undefined,
+      summary: typeof citation.summary === 'string' ? citation.summary : undefined,
       href: typeof citation.href === 'string' ? citation.href : undefined,
-      recordId: typeof citation.recordId === 'string'
-        ? citation.recordId
-        : (typeof citation.id === 'string' ? citation.id : undefined),
-    })),
+    }))
+}
+
+export function normalizeStepsAndUiActions(rawSteps: unknown): {
+  steps: AgentStepSummary[]
+  uiActions: AgentUiAction[]
+} {
+  if (!Array.isArray(rawSteps))
+    return { steps: [], uiActions: [] }
+
+  const steps: AgentStepSummary[] = []
+  const uiActions: AgentUiAction[] = []
+
+  for (const [idx, step] of rawSteps.filter(isRecord).entries()) {
+    const toolName = String(step.toolName ?? step.stepKind ?? 'tool')
+    const status = String(step.status ?? 'succeeded')
+    const latencyMs = typeof step.latencyMs === 'number' ? step.latencyMs : undefined
+    const outputObj = isRecord(step.output) ? step.output : null
+    const uiObj = outputObj && isRecord(outputObj.uiAction) ? outputObj.uiAction : null
+
+    if (uiObj && typeof uiObj.href === 'string' && uiObj.href.startsWith('/')) {
+      uiActions.push({
+        type: uiObj.type === 'open_form' ? 'open_form' : 'navigate',
+        href: uiObj.href,
+        title: typeof uiObj.title === 'string' ? uiObj.title : undefined,
+        keyword: typeof uiObj.keyword === 'string' ? uiObj.keyword : null,
+        selectedId: typeof uiObj.selectedId === 'string' ? uiObj.selectedId : null,
+        formTarget: typeof uiObj.formTarget === 'string' ? uiObj.formTarget : undefined,
+        fields: isRecord(uiObj.fields) ? uiObj.fields : undefined,
+      })
+    }
+
+    const summary = typeof outputObj?.message === 'string'
+      ? outputObj.message
+      : (typeof uiObj?.title === 'string' ? uiObj.title : undefined)
+
+    steps.push({
+      seq: typeof step.seq === 'number' ? step.seq : idx + 1,
+      toolName,
+      status,
+      latencyMs,
+      summary,
+    })
   }
+
+  return { steps, uiActions }
 }
 
 function emitCardIfPresent(
   payload: Record<string, unknown>,
-  locale: AgentPageContext['locale'],
+  _locale: AgentPageContext['locale'],
   emit: (part: AgentPart) => void,
 ) {
-  if (isRecord(payload.card)) {
+  if (isRecord(payload.card))
     emit({ kind: 'card', card: payload.card as unknown as AgentCard })
-
-    return
-  }
-
-  const citationsCard = buildCitationsCard(payload.citations, locale)
-  if (citationsCard)
-    emit({ kind: 'card', card: citationsCard })
 }
 
 export class HttpAgentAdapter implements AgentAdapter {
@@ -270,8 +310,22 @@ export class HttpAgentAdapter implements AgentAdapter {
     }
 
     const text = payload.answer ?? payload.content ?? payload.text
+    const citations = normalizeCitations(payload.citations)
+    const { steps, uiActions } = normalizeStepsAndUiActions(payload.steps)
+
+    const meta = {
+      threadId: typeof payload.threadId === 'string' ? payload.threadId : undefined,
+      runId: typeof payload.runId === 'string' ? payload.runId : undefined,
+      model: typeof payload.model === 'string' ? payload.model : undefined,
+      citations,
+      steps,
+      uiActions,
+    }
+
     if (typeof text === 'string' && text.length > 0)
-      emit({ kind: 'text', text })
+      emit({ kind: 'text', text, meta })
+    else
+      emit({ kind: 'text', text: '', meta })
 
     emitCardIfPresent(payload, context.locale, emit)
   }
@@ -308,10 +362,16 @@ export class HttpAgentAdapter implements AgentAdapter {
 
       if (block.event === 'done') {
         if (payload) {
+          const citations = normalizeCitations(payload.citations)
+          const { steps, uiActions } = normalizeStepsAndUiActions(payload.steps)
+
           const meta = {
             threadId: typeof payload.threadId === 'string' ? payload.threadId : undefined,
             runId: typeof payload.runId === 'string' ? payload.runId : undefined,
             model: typeof payload.model === 'string' ? payload.model : undefined,
+            citations,
+            steps,
+            uiActions,
           }
 
           if (!emittedText && typeof payload.answer === 'string' && payload.answer.length > 0) {

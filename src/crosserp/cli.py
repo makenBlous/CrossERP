@@ -491,11 +491,18 @@ def serve(
     port: int = typer.Option(8000, "--port", help="监听端口。"),
     host: str = typer.Option("127.0.0.1", "--host", help="监听地址。"),
     i_understand_https: bool = typer.Option(False, "--i-understand-https"),
+    force_demo_seed: bool = typer.Option(
+        True,
+        "--force-demo-seed/--no-force-demo-seed",
+        help="每次启动强制重置为标准真实模拟数据 (保留AI模型密钥配置).",
+    ),
 ) -> None:
     """启动网页服务。对外监听必须确认 HTTPS 反向代理。"""
     if host not in {"127.0.0.1", "localhost", "::1"} and not i_understand_https:
         typer.echo("警告：必须放在 HTTPS 反向代理后面，并设置 CROSSERP_COOKIE_SECURE=1。", err=True)  # noqa: RUF001
         raise typer.Exit(code=1)
+    if force_demo_seed and "CROSSERP_FORCE_DEMO_SEED" not in os.environ:
+        os.environ["CROSSERP_FORCE_DEMO_SEED"] = "true"
     typer.echo(f"CrossERP 服务启动 http://{host}:{port}")
     uvicorn.run(create_app(), host=host, port=port)
 

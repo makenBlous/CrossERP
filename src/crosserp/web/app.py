@@ -68,6 +68,7 @@ from crosserp.db.schema import (
     VoucherLine,
 )
 from crosserp.db.session import get_database_url, make_engine, session_scope
+from crosserp.demo.realistic_seed import force_reset_demo_dataset
 from crosserp.issues.catalog import definition, render
 from crosserp.issues.service import transition as transition_issue
 from crosserp.ledger.write_service import ApprovalRequired
@@ -138,6 +139,14 @@ def _mount_frontend_dist(app: FastAPI) -> bool:
     return False
 
 
+def _force_demo_seed_enabled() -> bool:
+    """判断启动时是否强制重置标准模拟数据集。"""
+    if "CROSSERP_FORCE_DEMO_SEED" not in os.environ:
+        return False
+    raw = os.environ["CROSSERP_FORCE_DEMO_SEED"].strip().casefold()
+    return raw in {"1", "true", "yes", "on"}
+
+
 def create_app(
     database_url: str | None = None, *, file_storage_dir: str | Path | None = None
 ) -> FastAPI:
@@ -147,6 +156,8 @@ def create_app(
     ensure_database_directory(resolved)
     upgrade_head(resolved)
     engine = make_engine(resolved)
+    if _force_demo_seed_enabled():
+        force_reset_demo_dataset(engine, resolved)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:

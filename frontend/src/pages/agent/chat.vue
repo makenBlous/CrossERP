@@ -2,7 +2,7 @@
 import { useDisplay } from 'vuetify'
 import { PerfectScrollbar } from 'vue3-perfect-scrollbar'
 import { createAgentAdapter } from '@/agent/index'
-import type { AgentCard, AgentPart } from '@/agent/adapter'
+import type { AgentCard, AgentCitation, AgentPart, AgentStepSummary, AgentUiAction } from '@/agent/adapter'
 import { fetchChat, fetchThreadMessages } from '@/api/agent'
 import { recordSuggestionStep, submitAgentSuggestion } from '@/api/agent-module'
 import { fetchAgentModelConfig, fetchRemoteAgentModels, saveAgentModelConfig } from '@/api/foundation'
@@ -10,6 +10,7 @@ import ChatThread from '@/components/chat/ChatThread.vue'
 import type { ChatState, ChatSuggestion } from '@/components/chat/types'
 import { useChatHistory } from '@/components/chat/useChatHistory'
 import { useChatInflight } from '@/components/chat/useChatInflight'
+import { useAgentUiBridge } from '@/composables/useAgentUiBridge'
 import { useAiModeStore } from '@/stores/ai-mode'
 import { useSessionStore } from '@/stores/session'
 import type { ChatMessage, ChatThread as ChatThreadModel } from '@/types/domain'
@@ -24,8 +25,10 @@ interface Bubble extends ChatMessage {
 }
 
 const { t, locale } = useI18n({ useScope: 'global' })
+const router = useRouter()
 const session = useSessionStore()
 const aiMode = useAiModeStore()
+const uiBridge = useAgentUiBridge()
 const vuetifyDisplays = useDisplay()
 const { isLeftSidebarOpen } = useResponsiveLeftSidebar(vuetifyDisplays.smAndDown)
 const threads = ref<ChatThreadModel[]>([])
@@ -80,31 +83,31 @@ const modelOptions = computed(() => {
 const chatSuggestions = computed<ChatSuggestion[]>(() => {
   const items: ChatSuggestion[] = [
     {
-      id: 'overview-recon',
-      label: '全店对账与经营概览',
-      prompt: '请概览当前各店铺的对账运行汇总与开放异常分布，并标出最需关注的项目。',
-      icon: 'tabler-chart-dots-3',
-    },
-    {
-      id: 'profit-overview',
-      label: '查看利润快照',
-      prompt: '请读取当前已存储的 SKU 利润快照，说明各 SKU 利润与成本缺失情况，不要重新计算金额。',
+      id: 'cup-profit-sales',
+      label: '分析保温杯 INT-CUP-500 销售与利润',
+      prompt: '请分析保温杯 INT-CUP-500 的详细销售订单与利润情况，并附上可跳转的数据来源角标。',
       icon: 'tabler-chart-line',
     },
     {
-      id: 'inventory-procurement',
-      label: '查询库存与采购单',
-      prompt: '请查询当前仓库库存结存与采购订单状态，列出主要记录与出处。',
-      icon: 'tabler-package',
+      id: 'jump-order-exc',
+      label: '排查异常订单 SO-US-2026-9901 并跳转',
+      prompt: '请查看当前未关闭的异常订单情况，并直接带我跳转到异常订单页面查看 SO-US-2026-9901。',
+      icon: 'tabler-alert-triangle',
+    },
+    {
+      id: 'prefill-sku-form',
+      label: '打开新建商品表单并预填',
+      prompt: '帮我在商品管理页面打开新建商品表单，预填内部编码 INT-BELT-01、名称 户外尼龙战术腰带、品牌 UrbanTrail 城市户外、类目 通勤收纳。',
+      icon: 'tabler-forms',
     },
   ]
 
   if (canSuggest.value) {
     items.push({
-      id: 'approval-draft',
-      label: '起草待审批建议',
-      prompt: '请结合当前开放的异常数据，调用受控执行工具提交一条待审批建议，不要直接修改账务或订单。',
-      icon: 'tabler-bulb',
+      id: 'create-sku-direct',
+      label: '创建新品并跳转查看',
+      prompt: '请调用执行工具直接创建一款新商品：内部编码 INT-GLASS-01，标题 高硼硅耐热冷水壶 1.5L，品牌 AeroSip 极简饮具，类目 保温杯壶，并带我查看该商品。',
+      icon: 'tabler-plus',
     })
   }
 
@@ -273,25 +276,54 @@ inflight.watchIdentity(() => {
   loadChat()
 })
 
-function pushPart(part: AgentPart) {
+function pushPart(part: AgentPart, pendingUiActions: AgentUiAction[]) {
   if (part.meta?.threadId && !activeId.value)
     activeId.value = part.meta.threadId
   if (part.meta?.runId)
     latestRunId.value = part.meta.runId
 
   const textVal = part.text ?? ''
-  if (!textVal && !part.card)
+
+  const hasMetaData = Boolean(
+    part.meta?.citations?.length
+    || part.meta?.steps?.length
+    || part.meta?.uiActions?.length
+    || part.meta?.model,
+  )
+
+  if (!textVal && !part.card && !hasMetaData)
     return
+
+  if (part.meta?.uiActions?.length)
+    pendingUiActions.push(...part.meta.uiActions)
 
   const last = bubbles.value[bubbles.value.length - 1]
 
   if (part.kind === 'text' && last?.local && last.role === 'assistant' && !last.card) {
     last.text += textVal
+    if (part.meta?.model)
+      last.model = part.meta.model
+    if (part.meta?.citations?.length)
+      last.citations = part.meta.citations as AgentCitation[]
+    if (part.meta?.steps?.length)
+      last.steps = part.meta.steps as AgentStepSummary[]
+    if (part.meta?.uiActions?.length)
+      last.uiActions = part.meta.uiActions as AgentUiAction[]
 
     return
   }
 
-  bubbles.value.push({ id: `local-${bubbles.value.length + 1}`, role: 'assistant', text: textVal, card: part.card, local: true })
+  bubbles.value.push({
+    id: `local-${bubbles.value.length + 1}`,
+    role: 'assistant',
+    text: textVal,
+    card: part.card,
+    model: part.meta?.model,
+    citations: part.meta?.citations,
+    steps: part.meta?.steps,
+    uiActions: part.meta?.uiActions,
+    local: true,
+  })
 }
 
 async function sendMessage(text: string) {
@@ -300,11 +332,12 @@ async function sendMessage(text: string) {
 
   const ticket = inflight.begin()
   const modelLabel = selectedModel.value.trim()
+  const pendingUiActions: AgentUiAction[] = []
 
   draft.value = ''
   sending.value = true
   state.value = 'loading'
-  statusText.value = modelLabel ? `正在使用 ${modelLabel} 分析与读取数据…` : '正在读取只读数据…'
+  statusText.value = modelLabel ? `正在使用 ${modelLabel} 分析与调度能力…` : '正在调用页面助理…'
   lastPrompt.value = text
   bubbles.value.push({ id: `local-${bubbles.value.length + 1}`, role: 'user', text, local: true })
 
@@ -317,7 +350,7 @@ async function sendMessage(text: string) {
       threadId: activeId.value || null,
       model: modelLabel || null,
     }, text, part => {
-      inflight.writeIfCurrent(ticket, () => pushPart(part))
+      inflight.writeIfCurrent(ticket, () => pushPart(part, pendingUiActions))
     })
     if (inflight.isLatest(ticket)) {
       state.value = 'idle'
@@ -326,6 +359,15 @@ async function sendMessage(text: string) {
         if (inflight.isLatest(ticket))
           threads.value = res.threads
       }).catch(() => undefined)
+
+      const lastAction = pendingUiActions[pendingUiActions.length - 1]
+      if (lastAction) {
+        uiBridge.triggerUiAction(router, '/agent/chat', lastAction, {
+          threadId: activeId.value,
+          model: selectedModel.value,
+          bubbles: bubbles.value as unknown as Array<Record<string, unknown>>,
+        })
+      }
     }
   }
   catch (error) {
@@ -539,14 +581,16 @@ async function submitSuggestion(message: { id: string }) {
           :status-text="statusText"
           :ai-enabled="aiMode.isEnabled"
           :disabled-reason="t('assistant.aiClosed')"
-          empty-title="欢迎来到智能体对话"
-          empty-text="从一个问题开始。助手只读取 CrossERP 已存储的快照，写操作会进入人工审批。"
+          empty-title="欢迎来到 CrossERP 页面助理"
+          empty-text="可直接分析业务数据与利润、通过行内角标悬浮看详情并点击跳转，也可指挥助理自动跳页、预填表单或直接创建业务单据。"
           :suggestions="chatSuggestions"
-          source-label="只读数据 · CrossERP 已存储记录"
+          source-label="已核验数据源 · 继承当前账户权限"
           @send="send"
           @suggestion="sendMessage"
           @retry="retry"
           @cancel="cancel"
+          @navigate-citation="cite => cite.href && uiBridge.navigateWithAssistant(router, '/agent/chat', cite.href, cite.label || cite.entityLabel, { threadId: activeId, model: selectedModel, bubbles: bubbles as unknown as Array<Record<string, unknown>> })"
+          @trigger-action="act => uiBridge.triggerUiAction(router, '/agent/chat', act, { threadId: activeId, model: selectedModel, bubbles: bubbles as unknown as Array<Record<string, unknown>> })"
         >
           <template #message-after="{ message }">
             <VCard

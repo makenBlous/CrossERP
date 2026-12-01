@@ -5,6 +5,7 @@ import ListPage from '@/components/biz/ListPage.vue'
 import PermissionGate from '@/components/biz/PermissionGate.vue'
 import StatusChip from '@/components/biz/StatusChip.vue'
 import { useConfirm } from '@/composables/useConfirm'
+import { useAgentUiBridge } from '@/composables/useAgentUiBridge'
 import { usePageContext } from '@/composables/usePageContext'
 import { useSessionStore } from '@/stores/session'
 import type { LookupOption, SkuListRow } from '@/types/domain'
@@ -15,6 +16,7 @@ const { t } = useI18n({ useScope: 'global' })
 const router = useRouter()
 const session = useSessionStore()
 const { confirm } = useConfirm()
+const uiBridge = useAgentUiBridge()
 const { setSelected } = usePageContext()
 const rows = ref<SkuListRow[]>([])
 const brands = ref<LookupOption[]>([])
@@ -46,6 +48,44 @@ async function load() {
 }
 
 onMounted(load)
+
+function applyPrefill() {
+  const prefill = uiBridge.pendingFormPrefill.value
+  if (!prefill || prefill.formTarget !== 'sku')
+    return
+
+  startCreate()
+
+  const fields = prefill.fields
+  if (typeof fields.internalSku === 'string')
+    form.internalSku = fields.internalSku
+  if (typeof fields.title === 'string')
+    form.title = fields.title
+  if (typeof fields.titleEn === 'string')
+    form.titleEn = fields.titleEn
+  if (typeof fields.brandId === 'string') {
+    form.brandId = fields.brandId
+  }
+  else if (typeof fields.brandName === 'string') {
+    const matchedBrand = brands.value.find(b => b.label.includes(String(fields.brandName)))
+    if (matchedBrand)
+      form.brandId = matchedBrand.id
+  }
+  if (typeof fields.categoryId === 'string') {
+    form.categoryId = fields.categoryId
+  }
+  else if (typeof fields.categoryName === 'string') {
+    const matchedCat = categories.value.find(c => c.label.includes(String(fields.categoryName)))
+    if (matchedCat)
+      form.categoryId = matchedCat.id
+  }
+  uiBridge.clearPendingPrefill()
+}
+
+watch(() => [uiBridge.pendingFormPrefill.value?.nonce, loading.value], () => {
+  if (!loading.value)
+    applyPrefill()
+}, { immediate: true })
 
 const columns = computed(() => [
   { key: 'internalSku', title: t('catalog.sku') },

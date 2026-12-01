@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import AiMessageList from './AiMessageList.vue'
 import ChatStatusLine from './ChatStatusLine.vue'
 import type { ChatDisplayMessage, ChatState, ChatSuggestion } from './types'
-import ChatLog from '@/views/apps/chat/ChatLog.vue'
+import type { AgentCitation, AgentUiAction } from '@/agent/adapter'
 import ChatMessageForm from '@/views/apps/chat/ChatMessageForm.vue'
 
 const props = withDefaults(defineProps<{
@@ -25,10 +26,10 @@ const props = withDefaults(defineProps<{
   statusText: '',
   aiEnabled: true,
   disabledReason: '',
-  emptyTitle: '从一个问题开始',
-  emptyText: '助手只读取已存储的数据，并把写操作整理成待审批建议。',
+  emptyTitle: 'CrossERP 页面助理已就绪',
+  emptyText: '可直接查询全站经营/订单/库存数据、悬停角标溯源并跳转详情，也可让助理直接控制页面或建档操作。',
   suggestions: () => [],
-  sourceLabel: '只读数据 · CrossERP 已存储记录',
+  sourceLabel: '已核验业务数据源',
 })
 
 const emit = defineEmits<{
@@ -36,6 +37,8 @@ const emit = defineEmits<{
   retry: []
   cancel: []
   suggestion: [prompt: string]
+  navigateCitation: [citation: AgentCitation, message: ChatDisplayMessage]
+  triggerAction: [action: AgentUiAction, message: ChatDisplayMessage]
 }>()
 
 const draft = defineModel<string>({ required: true })
@@ -76,48 +79,61 @@ async function copyMessage(message: ChatDisplayMessage) {
     >
       <div
         v-if="!messages.length"
-        class="chat-thread__empty"
+        class="chat-thread__hero"
       >
-        <div class="chat-thread__empty-icon">
-          <VIcon
-            icon="tabler-message-chatbot"
-            size="28"
-          />
+        <div class="chat-thread__empty">
+          <div class="chat-thread__empty-icon">
+            <VIcon
+              icon="tabler-sparkles"
+              size="30"
+            />
+          </div>
+          <div>
+            <p class="chat-thread__empty-title">
+              {{ emptyTitle }}
+            </p>
+            <p class="chat-thread__empty-text">
+              {{ emptyText }}
+            </p>
+          </div>
         </div>
-        <div>
-          <p class="chat-thread__empty-title">{{ emptyTitle }}</p>
-          <p class="chat-thread__empty-text">{{ emptyText }}</p>
-        </div>
-      </div>
-      <div
-        v-if="!messages.length && suggestions.length"
-        class="chat-thread__suggestions"
-      >
-        <VBtn
-          v-for="suggestion in suggestions"
-          :key="suggestion.id"
-          variant="tonal"
-          color="primary"
-          size="small"
-          rounded="pill"
-          :disabled="!aiEnabled"
-          @click="emit('suggestion', suggestion.prompt)"
+        <div
+          v-if="suggestions.length"
+          class="chat-thread__suggestions-grid"
         >
-          <VIcon
-            v-if="suggestion.icon"
-            :icon="suggestion.icon"
-            size="16"
-            class="me-1"
-          />
-          {{ suggestion.label }}
-        </VBtn>
+          <button
+            v-for="suggestion in suggestions"
+            :key="suggestion.id"
+            type="button"
+            class="chat-suggestion-card"
+            :disabled="!aiEnabled"
+            @click="emit('suggestion', suggestion.prompt)"
+          >
+            <VIcon
+              v-if="suggestion.icon"
+              :icon="suggestion.icon"
+              size="18"
+              color="primary"
+              class="flex-shrink-0"
+            />
+            <span class="chat-suggestion-card__label">{{ suggestion.label }}</span>
+            <VIcon
+              icon="tabler-arrow-up-right"
+              size="15"
+              class="ms-auto text-disabled"
+            />
+          </button>
+        </div>
       </div>
-      <ChatLog
+
+      <AiMessageList
+        v-if="messages.length"
         :messages="messages"
-        :contact-name="assistantName"
+        :assistant-name="assistantName"
         :self-name="selfName"
         :source-label="sourceLabel"
-        :padded="false"
+        @navigate-citation="(cite, msg) => emit('navigateCitation', cite, msg)"
+        @trigger-action="(act, msg) => emit('triggerAction', act, msg)"
       >
         <template #after="{ message }">
           <slot
@@ -154,7 +170,8 @@ async function copyMessage(message: ChatDisplayMessage) {
             </VBtn>
           </div>
         </template>
-      </ChatLog>
+      </AiMessageList>
+
       <ChatStatusLine
         :state="state"
         :text="statusText"
@@ -189,63 +206,97 @@ async function copyMessage(message: ChatDisplayMessage) {
   min-block-size: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 1.4rem clamp(.9rem, 3vw, 2.4rem) .4rem;
+  padding: 1.5rem clamp(.9rem, 3vw, 2.5rem) .65rem;
   scroll-behavior: smooth;
 }
 
+.chat-thread__hero {
+  max-inline-size: 740px;
+  margin-inline: auto;
+  padding-block: 1.5rem;
+}
+
 .chat-thread__empty {
-  display: grid;
-  align-content: center;
-  justify-content: center;
-  gap: 1rem;
-  min-block-size: 12rem;
-  margin-block-start: 2rem;
-  color: rgba(var(--v-theme-on-surface), .72);
-  text-align: start;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .85rem;
+  margin-block-end: 1.5rem;
+  text-align: center;
 }
 
 .chat-thread__empty-icon {
   display: grid;
   place-items: center;
-  inline-size: 3.25rem;
-  block-size: 3.25rem;
+  inline-size: 3.5rem;
+  block-size: 3.5rem;
   border-radius: 1.1rem;
-  background: rgba(var(--v-theme-primary), .12);
+  background: linear-gradient(135deg, rgba(var(--v-theme-primary), .16), rgba(var(--v-theme-info), .14));
   color: rgb(var(--v-theme-primary));
 }
 
 .chat-thread__empty-title {
   margin: 0;
   color: rgb(var(--v-theme-on-surface));
-  font-size: 1rem;
-  font-weight: 600;
+  font-size: 1.15rem;
+  font-weight: 700;
 }
 
 .chat-thread__empty-text {
-  max-inline-size: 38rem;
+  max-inline-size: 36rem;
   margin: .35rem 0 0;
-  color: rgba(var(--v-theme-on-surface), .58);
+  color: rgba(var(--v-theme-on-surface), .62);
   font-size: .875rem;
   line-height: 1.6;
 }
 
-.chat-thread__suggestions {
+.chat-thread__suggestions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: .7rem;
+}
+
+.chat-suggestion-card {
   display: flex;
-  flex-wrap: wrap;
-  gap: .55rem;
-  margin-block: 0 1.5rem;
+  align-items: center;
+  gap: .6rem;
+  padding: .75rem .95rem;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: .85rem;
+  background: rgba(var(--v-theme-on-surface), .02);
+  color: rgb(var(--v-theme-on-surface));
+  font-size: .85rem;
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+
+.chat-suggestion-card:hover:not(:disabled) {
+  border-color: rgba(var(--v-theme-primary), .48);
+  background: rgba(var(--v-theme-primary), .05);
+}
+
+.chat-suggestion-card:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
+
+.chat-suggestion-card__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-thread__message-actions {
   display: flex;
-  gap: .15rem;
-  margin-block: .15rem .45rem;
+  gap: .2rem;
+  margin-block: .45rem 0;
   color: rgba(var(--v-theme-on-surface), .52);
 }
 
 @media (max-width: 600px) {
   .chat-thread__log { padding-inline: .75rem; }
-  .chat-thread__empty { min-block-size: 10rem; }
   .chat-thread__message-actions span { display: none; }
 }
 </style>

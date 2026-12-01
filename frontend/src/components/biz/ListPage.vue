@@ -1,4 +1,6 @@
 <script setup lang="ts" generic="T extends { id: string }">
+import { useAgentUiBridge } from '@/composables/useAgentUiBridge'
+
 export interface ListColumn {
   key: string
   title: string
@@ -57,6 +59,8 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n({ useScope: 'global' })
+const route = useRoute()
+const uiBridge = useAgentUiBridge()
 const keyword = ref('')
 const dateFrom = ref('')
 const dateTo = ref('')
@@ -97,6 +101,21 @@ watch(() => props.filters, filters => {
       selects[filter.key] = 'all'
   }
 }, { immediate: true })
+
+watch(() => route.query, queryObj => {
+  if (typeof queryObj.q === 'string')
+    keyword.value = queryObj.q
+
+  for (const filter of props.filters ?? []) {
+    const val = queryObj[filter.key]
+    if (typeof val === 'string' && val.length > 0)
+      selects[filter.key] = val
+  }
+}, { immediate: true })
+
+watch(uiBridge.refreshSignal, () => {
+  emit('retry')
+})
 
 const visibleColumns = computed(() => props.columns.filter(column => !hidden.value.includes(column.key)))
 

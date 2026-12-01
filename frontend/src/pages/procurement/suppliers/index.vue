@@ -5,6 +5,7 @@ import ListPage from '@/components/biz/ListPage.vue'
 import PermissionGate from '@/components/biz/PermissionGate.vue'
 import StatusChip from '@/components/biz/StatusChip.vue'
 import { useConfirm } from '@/composables/useConfirm'
+import { useAgentUiBridge } from '@/composables/useAgentUiBridge'
 import { usePageContext } from '@/composables/usePageContext'
 import { useSessionStore } from '@/stores/session'
 import type { CurrencyCode, SupplierRow } from '@/types/domain'
@@ -15,6 +16,7 @@ const { t } = useI18n({ useScope: 'global' })
 const router = useRouter()
 const session = useSessionStore()
 const { confirm } = useConfirm()
+const uiBridge = useAgentUiBridge()
 const { setSelected } = usePageContext()
 const rows = ref<SupplierRow[]>([])
 const loading = ref(true)
@@ -51,6 +53,31 @@ async function load() {
 }
 
 onMounted(load)
+
+watch(() => [uiBridge.pendingFormPrefill.value?.nonce, loading.value], () => {
+  const prefill = uiBridge.pendingFormPrefill.value
+  if (loading.value || !prefill || prefill.formTarget !== 'supplier')
+    return
+
+  startCreate()
+
+  const fields = prefill.fields
+  if (typeof fields.name === 'string')
+    form.name = fields.name
+  if (typeof fields.country === 'string')
+    form.country = fields.country
+  if (typeof fields.currency === 'string')
+    form.currency = fields.currency as CurrencyCode
+  if (typeof fields.contactName === 'string')
+    form.contactName = fields.contactName
+  if (typeof fields.email === 'string')
+    form.email = fields.email
+  if (typeof fields.phone === 'string')
+    form.phone = fields.phone
+  if (typeof fields.remark === 'string')
+    form.remark = fields.remark
+  uiBridge.clearPendingPrefill()
+}, { immediate: true })
 
 const columns = computed(() => [
   { key: 'name', title: t('procurement.supplier') },

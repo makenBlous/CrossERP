@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AgentCard, AgentPart } from '@/agent/adapter'
+import type { AgentCard, AgentCitation, AgentPart, AgentStepSummary, AgentUiAction } from '@/agent/adapter'
 import { createAgentAdapter } from '@/agent/index'
 import { submitAgentSuggestion } from '@/api/agent-module'
 import { fetchAgentModelConfig } from '@/api/foundation'
@@ -8,6 +8,7 @@ import type { ChatState, ChatSuggestion } from '@/components/chat/types'
 import { useChatHistory } from '@/components/chat/useChatHistory'
 import { useChatInflight } from '@/components/chat/useChatInflight'
 import PermissionGate from '@/components/biz/PermissionGate.vue'
+import { useAgentUiBridge } from '@/composables/useAgentUiBridge'
 import { usePageContext } from '@/composables/usePageContext'
 import { pageCatalog } from '@/config/pages'
 import { useSessionStore } from '@/stores/session'
@@ -18,6 +19,10 @@ interface Bubble {
   id: string
   role: 'user' | 'assistant'
   text: string
+  model?: string
+  citations?: AgentCitation[]
+  steps?: AgentStepSummary[]
+  uiActions?: AgentUiAction[]
   card?: AgentCard
   submitted?: boolean
   local?: boolean
@@ -25,10 +30,13 @@ interface Bubble {
 
 const { t, locale } = useI18n({ useScope: 'global' })
 const route = useRoute()
+const router = useRouter()
 const session = useSessionStore()
 const aiMode = useAiModeStore()
+const uiBridge = useAgentUiBridge()
 const pageContext = usePageContext()
-const open = ref(false)
+const open = uiBridge.drawerOpen
+const activeThreadId = ref('')
 const minimized = ref(false)
 const draft = ref('')
 const sending = ref(false)
@@ -180,15 +188,62 @@ const selectedId = computed(() => {
   return Array.isArray(value) ? value[0] ?? null : value ?? null
 })
 
-function pushPart(part: AgentPart) {
-  const textVal = part.text ?? ''
-  if (!textVal && !part.card)
+watch(() => uiBridge.handoffPayload.value?.nonce, () => {
+  const payload = uiBridge.consumeHandoff()
+  if (!payload)
     return
+
+  minimized.value = false
+  open.value = true
+  activeThreadId.value = payload.threadId
+  if (payload.model)
+    selectedModel.value = payload.model
+  hydrating.value = true
+  bubbles.value = payload.bubbles as unknown as Bubble[]
+  nextTick(() => {
+    hydrating.value = false
+  })
+  loadDrawerModels()
+})
+
+watch(open, value => {
+  if (value) {
+    minimized.value = false
+    loadDrawerModels()
+  }
+})
+
+function pushPart(part: AgentPart, pendingUiActions: AgentUiAction[]) {
+  if (part.meta?.threadId && !activeThreadId.value)
+    activeThreadId.value = part.meta.threadId
+
+  const textVal = part.text ?? ''
+
+  const hasMetaData = Boolean(
+    part.meta?.citations?.length
+    || part.meta?.steps?.length
+    || part.meta?.uiActions?.length
+    || part.meta?.model,
+  )
+
+  if (!textVal && !part.card && !hasMetaData)
+    return
+
+  if (part.meta?.uiActions?.length)
+    pendingUiActions.push(...part.meta.uiActions)
 
   const last = bubbles.value[bubbles.value.length - 1]
 
   if (part.kind === 'text' && last?.local && last.role === 'assistant' && !last.card) {
     last.text += textVal
+    if (part.meta?.model)
+      last.model = part.meta.model
+    if (part.meta?.citations?.length)
+      last.citations = part.meta.citations as AgentCitation[]
+    if (part.meta?.steps?.length)
+      last.steps = part.meta.steps as AgentStepSummary[]
+    if (part.meta?.uiActions?.length)
+      last.uiActions = part.meta.uiActions as AgentUiAction[]
 
     return
   }
@@ -198,6 +253,10 @@ function pushPart(part: AgentPart) {
     role: 'assistant',
     text: textVal,
     card: part.card,
+    model: part.meta?.model,
+    citations: part.meta?.citations,
+    steps: part.meta?.steps,
+    uiActions: part.meta?.uiActions,
     local: true,
   })
 }
@@ -208,11 +267,12 @@ async function sendMessage(text: string) {
 
   const ticket = inflight.begin()
   const modelLabel = selectedModel.value.trim()
+  const pendingUiActions: AgentUiAction[] = []
 
   draft.value = ''
   sending.value = true
   state.value = 'loading'
-  statusText.value = modelLabel ? `正在使用 ${modelLabel} 分析与读取数据…` : '正在读取只读数据…'
+  statusText.value = modelLabel ? `正在使用 ${modelLabel} 分析与联动页面…` : '正在调用页面助理…'
   lastPrompt.value = text
   bubbles.value.push({ id: `u-${bubbles.value.length + 1}`, role: 'user', text, local: true })
 
@@ -222,13 +282,18 @@ async function sendMessage(text: string) {
       route: route.path,
       selectedId: selectedId.value,
       locale: String(locale.value).startsWith('en') ? 'en' : 'zh-CN',
+      threadId: activeThreadId.value || null,
       model: modelLabel || null,
     }, text, part => {
-      inflight.writeIfCurrent(ticket, () => pushPart(part))
+      inflight.writeIfCurrent(ticket, () => pushPart(part, pendingUiActions))
     })
     if (inflight.isLatest(ticket)) {
       state.value = 'idle'
       statusText.value = ''
+
+      const lastAction = pendingUiActions[pendingUiActions.length - 1]
+      if (lastAction)
+        uiBridge.triggerUiAction(router, route.path, lastAction)
     }
   }
   catch (error) {
@@ -408,13 +473,15 @@ async function submit(message: { id: string }) {
         :ai-enabled="aiMode.isEnabled"
         :disabled-reason="t('assistant.aiClosed')"
         :empty-title="`欢迎使用${t('assistant.title')}`"
-        empty-text="我会结合当前页面和权限读取已存储数据；写操作只会形成待审批建议。"
+        empty-text="我能随时帮你查询全站数据、点击角标跳转详情，或直接帮你控制页面、预填并创建业务单据。"
         :suggestions="suggestions"
-        source-label="只读数据 · CrossERP 已存储记录"
+        source-label="已核验数据源 · 继承当前账户权限"
         @send="send"
         @suggestion="sendMessage"
         @retry="retry"
         @cancel="cancel"
+        @navigate-citation="cite => cite.href && uiBridge.navigateWithAssistant(router, route.path, cite.href, cite.label || cite.entityLabel)"
+        @trigger-action="act => uiBridge.triggerUiAction(router, route.path, act)"
       >
         <template #message-after="{ message }">
           <VCard

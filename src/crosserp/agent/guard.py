@@ -42,6 +42,7 @@ BUILTIN_INPROCESS_TOOLS: frozenset[str] = frozenset(
         "crosserp_dry_run",
         "crosserp_execute",
         "crosserp_lineage",
+        "crosserp_ui",
         "ask_clarification",
         "present_files",
         "task",

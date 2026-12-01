@@ -2,6 +2,8 @@
  * 旧五角色继续保留，16 个模板角色使用稳定 slug。模板角色通过权限表引擎
  * 映射到旧角色能力，确保现有 128 页的访问结果不变。
  */
+import type { AgentCitation, AgentStepSummary, AgentUiAction } from '@/agent/adapter'
+
 export type Role =
   | 'admin' | 'operator' | 'finance' | 'viewer' | 'auditor'
   | 'owner_manager' | 'operations_manager' | 'store_operator' | 'advertising'
@@ -354,6 +356,10 @@ export interface ChatMessage {
   text: string
   toolCall?: ChatToolCall
   suggestion?: ChatSuggestion
+  model?: string
+  citations?: AgentCitation[]
+  steps?: AgentStepSummary[]
+  uiActions?: AgentUiAction[]
 }
 
 export interface SkuListRow {
