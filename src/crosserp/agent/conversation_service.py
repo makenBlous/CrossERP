@@ -35,6 +35,7 @@ from crosserp.auth.roles import Role
 from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
 from crosserp.db.dialects import uuid_text_match
 from crosserp.db.schema import (
+    AgentDefinitionRecord,
     AgentMessage,
     AgentRun,
     AgentRunStep,
@@ -63,6 +64,7 @@ class ChatMessageCreateInput(CamelModel):
     content: str = Field(min_length=1)
     initiator: InitiatorSnapshot
     stream: bool = True
+    model: str | None = Field(default=None, max_length=200)
 
 
 class AgentRunCreateInput(CamelModel):
@@ -70,6 +72,7 @@ class AgentRunCreateInput(CamelModel):
     question: str = Field(min_length=1)
     initiator: InitiatorSnapshot
     page_context: dict[str, Any] = Field(default_factory=dict)
+    model: str | None = Field(default=None, max_length=200)
 
 
 class SuggestionStepInput(CamelModel):
@@ -432,6 +435,7 @@ def _execute_worker_turn(
     initiator: InitiatorSnapshot,
     page_context: dict[str, Any],
     raw_session_token: str | None,
+    requested_model: str | None,
     on_delta: Callable[[str], None] | None,
 ) -> tuple[AgentRun, UUID, WorkerRunResult]:
     """落库运行记录、签发委托并调用确定性/SSE Worker 执行问答。"""
@@ -504,6 +508,28 @@ def _execute_worker_turn(
         raw_session_token=raw_session_token,
         required_permission=None,
     )
+    resolved_model: str | None
+    if requested_model is not None and requested_model.strip():
+        resolved_model = requested_model.strip()
+    elif (
+        "model" in page_context
+        and page_context["model"] is not None
+        and str(page_context["model"]).strip()
+    ):
+        resolved_model = str(page_context["model"]).strip()
+    elif thread is not None and thread.agent_definition_id is not None:
+        def_row = session.get(AgentDefinitionRecord, thread.agent_definition_id)
+        if (
+            def_row is not None
+            and def_row.model_override is not None
+            and def_row.model_override.strip()
+        ):
+            resolved_model = def_row.model_override.strip()
+        else:
+            resolved_model = None
+    else:
+        resolved_model = None
+
     worker_result = DeterministicWorkerAdapter().execute(
         session,
         principal=exec_principal,
@@ -515,7 +541,7 @@ def _execute_worker_turn(
             question=question,
             page_context=page_context,
             raw_session_token=raw_session_token,
-            model_override=None,
+            model_override=resolved_model,
         ),
         on_delta=on_delta,
     )
@@ -574,6 +600,7 @@ def send_thread_message(
         "content": body.content,
         "initiator": {"userId": body.initiator.user_id, "role": body.initiator.role},
         "stream": body.stream,
+        "model": body.model,
     }
 
     def business_action() -> dict[str, Any]:
@@ -591,6 +618,7 @@ def send_thread_message(
             initiator=body.initiator,
             page_context=thread.page_context_json,
             raw_session_token=raw_session_token,
+            requested_model=body.model,
             on_delta=on_delta,
         )
         msg_id = uuid4()
@@ -752,6 +780,7 @@ def create_run(
         "question": body.question,
         "initiator": {"userId": body.initiator.user_id, "role": body.initiator.role},
         "pageContext": body.page_context,
+        "model": body.model,
     }
 
     def business_action() -> dict[str, Any]:
@@ -784,6 +813,7 @@ def create_run(
             initiator=body.initiator,
             page_context=body.page_context,
             raw_session_token=raw_session_token,
+            requested_model=body.model,
             on_delta=None,
         )
         serialized_steps = _serialize_steps(worker_result)

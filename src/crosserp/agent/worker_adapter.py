@@ -20,6 +20,27 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from crosserp.agent.crypto import DEFAULT_MODEL_CONFIG_AAD, SecretKeyRing
+from crosserp.agent.erp_queries import (
+    QUERY_TARGET_PERMISSIONS,
+    arg_limit,
+    arg_text,
+    describe_catalog,
+    dry_run_action,
+    execute_controlled_action,
+    query_approvals,
+    query_catalog,
+    query_inventory,
+    query_kb,
+    query_lineage,
+    query_orders,
+    query_overview,
+    query_procurement,
+    query_profit_list,
+    query_recon_list,
+    query_settlements,
+    query_stores,
+    query_vouchers,
+)
 from crosserp.agent.guard import (
     BUILTIN_INPROCESS_TOOLS,
     CrossErpGuardMiddleware,
@@ -27,6 +48,7 @@ from crosserp.agent.guard import (
     serialize_tool_call_safe,
 )
 from crosserp.agent.tools import (
+    compare_profit,
     get_profit,
     get_recon_summary,
     list_issues,
@@ -49,10 +71,20 @@ from crosserp.platform.principal import Principal
 _CATALOG = load_catalog()
 
 _SYSTEM_TOOL_PROMPT = (
-    "你是 CrossERP 智能体助手。当用户询问对账异常、SKU 利润快照、"
-    "对账运行汇总、业务规则文档或本体实体定义时，请先调用内置工具 "
-    "crosserp_query、crosserp_describe、crosserp_dry_run 或 crosserp_lineage "
-    "读取数据库中的确定性结果，严禁自行编造数字或心算金额。"
+    "你是 CrossERP 确定性智能体助手，严格遵守当前登录人的权限与店铺数据范围。\n"
+    "可用内置工具：\n"
+    "1) crosserp_query：按权限查询全业务域只读数据，target 可选 "
+    "overview(经营对账总览)、stores(店铺)、issues(对账异常)、recon(对账运行)、"
+    "profit(SKU利润快照/对比)、orders(销售订单)、settlements(平台结算单)、"
+    "vouchers(凭证与分录)、approvals(审批与建议)、catalog(商品SKU/品牌/Listing)、"
+    "inventory(仓库库存)、procurement(供应商/采购单)、kb(知识库文档)、rules(业务规则)。\n"
+    "2) crosserp_describe：查询实体定义、字段结构与动作目录。\n"
+    "3) crosserp_dry_run：预演动作权限、风险档与审批路径（不落库）。\n"
+    "4) crosserp_lineage：追溯导入批次、异常、结算或对账运行的真实源头与审计哈希链。\n"
+    "5) crosserp_execute：受控动作执行与建议提交；Brand.create 可带 24h 撤销直达，"
+    "所有写账或高风险动作（如凭证提交、采购、调账、异常处理提案）仅生成待审批建议，"
+    "极高风险(critical)与权限审批决定禁止 AI 执行。\n"
+    "回复要求：先调工具获取确定性结果后再回答；严禁编造或心算金额。"
 )
 
 _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
@@ -60,29 +92,50 @@ _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "crosserp_query",
-            "description": (
-                "按当前登录人权限与范围查询只读业务数据（对账异常、利润快照、对账汇总、规则文档）。"
-            ),
+            "description": "按当前登录人权限与范围查询 CrossERP 全业务域只读数据。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "target": {
                         "type": "string",
-                        "enum": ["issues", "profit", "recon", "rules"],
+                        "enum": [
+                            "overview",
+                            "stores",
+                            "issues",
+                            "recon",
+                            "profit",
+                            "orders",
+                            "settlements",
+                            "vouchers",
+                            "approvals",
+                            "catalog",
+                            "inventory",
+                            "procurement",
+                            "kb",
+                            "rules",
+                        ],
                         "description": (
-                            "查询目标：issues=异常清单，"
-                            "profit=SKU 利润快照（必须同时提供 store 与 period），"
-                            "recon=对账运行汇总（必须提供 runId 或 store+period；"
-                            "未知期间时先查 issues），rules=业务规则文档。"
+                            "查询目标：overview=全局概览，stores=店铺列表，issues=异常清单，"
+                            "recon=对账运行(无参列表，单查需 runId 或 store+period)，"
+                            "profit=利润快照，orders=订单，settlements=结算单，"
+                            "vouchers=凭证，approvals=审批与建议，catalog=商品SKU，inventory=库存，"
+                            "procurement=采购，kb=知识库，rules=规则文档。"
                         ),
                     },
                     "store": {"type": "string", "description": "店铺名称或 UUID。"},
                     "period": {"type": "string", "description": "会计期间，例如 2026-10。"},
-                    "status": {"type": "string", "description": "异常状态筛选，例如 open。"},
+                    "comparePeriod": {"type": "string", "description": "利润对比目标期间。"},
+                    "status": {"type": "string", "description": "状态筛选，如 open/pending。"},
+                    "kind": {"type": "string", "description": "异常原因码或单据类型。"},
                     "runId": {"type": "string", "description": "对账运行 ID。"},
-                    "q": {"type": "string", "description": "规则文档搜索关键词。"},
+                    "orderNo": {"type": "string", "description": "平台订单号筛选。"},
+                    "sku": {"type": "string", "description": "SKU 筛选关键词。"},
+                    "id": {"type": "string", "description": "单据 UUID 或外部单号。"},
+                    "q": {"type": "string", "description": "搜索关键词。"},
+                    "limit": {"type": "integer", "description": "返回条数上限（1–100）。"},
                     "entity": {"type": "string", "description": "关联本体实体名称。"},
                 },
+                "required": ["target"],
             },
         },
     },
@@ -90,16 +143,15 @@ _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "crosserp_describe",
-            "description": "查询本体实体定义、字段结构与可用业务动作清单。",
+            "description": "查询本体实体定义、动作列表、所需权限与风险等级。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "entity": {
                         "type": "string",
-                        "description": (
-                            "实体名称，例如 ProfitSnapshot、Settlement、Voucher、Issue。"
-                        ),
+                        "description": "实体名称，如 Voucher、Settlement、PurchaseOrder、Issue。",
                     },
+                    "q": {"type": "string", "description": "按关键字搜索实体列表。"},
                 },
             },
         },
@@ -114,7 +166,7 @@ _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
                 "properties": {
                     "action": {
                         "type": "string",
-                        "description": "动作标识，例如 AgentSuggestion.create。",
+                        "description": "动作标识，例如 AgentSuggestion.create、Voucher.submit。",
                     },
                 },
                 "required": ["action"],
@@ -125,13 +177,44 @@ _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "crosserp_lineage",
-            "description": "追溯业务单据或统计指标的原始导入批次与审计血缘。",
+            "description": "追溯导入批次、结算、对账、异常或单据的真实来源与审计日志血缘。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "id": {"type": "string", "description": "业务记录 UUID 或批次标识。"},
+                    "id": {"type": "string", "description": "业务记录或导入批次 UUID。"},
                 },
                 "required": ["id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "crosserp_execute",
+            "description": (
+                "受控执行进程内动作：高风险/写账/跟进动作仅创建待审批建议并关联审批单；"
+                "Brand.create 中风险动作直达并支持 24 小时一键撤销；极高风险动作严格禁用。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "description": "动作标识，例如 AgentSuggestion.create、Brand.create。",
+                    },
+                    "title": {"type": "string", "description": "建议或动作标题。"},
+                    "summary": {"type": "string", "description": "建议原因与依据说明。"},
+                    "module": {"type": "string", "description": "所属模块，如 finance/catalog。"},
+                    "targetType": {
+                        "type": "string",
+                        "description": "目标对象类型，如 issue/voucher。",
+                    },
+                    "targetId": {"type": "string", "description": "目标对象 ID。"},
+                    "name": {"type": "string", "description": "实体名称（如 Brand.create 必填）。"},
+                    "amount": {"type": "string", "description": "涉及金额字符串（不做计算）。"},
+                    "currency": {"type": "string", "description": "币种 ISO 代码。"},
+                },
+                "required": ["action"],
             },
         },
     },
@@ -279,6 +362,7 @@ def _invoke_inprocess_tool(
     principal: Principal,
     permission_service: PermissionService,
     delegation_id: UUID,
+    run_id: UUID,
     raw_session_token: str | None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """统一经过词边界检查 + 实时守卫 + 受控进程内执行。"""
@@ -286,9 +370,12 @@ def _invoke_inprocess_tool(
         name=tool_name,
         kind="erp",
         execution_mode="in_process",
-        side_effect="none",
+        side_effect="propose" if tool_name == "crosserp_execute" else "none",
         subagent_type="general-purpose",
     )
+    if "_invalid_json" in arguments:
+        raise ValueError("工具调用参数 JSON 格式无效，请重新传入合法 JSON 对象")
+
     reg = session.scalar(select(AgentToolReg).where(AgentToolReg.name == tool_name))
     if reg is not None and not reg.enabled:
         raise APIError(ErrorCode.FORBIDDEN, f"工具已停用: {tool_name}", status_code=403)
@@ -297,20 +384,29 @@ def _invoke_inprocess_tool(
 
     required_perm: str | None
     if tool_name == "crosserp_query":
-        entity_name = str(arguments["entity"]) if "entity" in arguments else "Issue"
-        entity_def = _CATALOG.entity_by_id.get(entity_name)
-        if entity_def is not None and entity_def.actions:
-            perm_raw = entity_def.actions[0].permission
-            if (
-                isinstance(perm_raw, Sequence)
-                and not isinstance(perm_raw, (bytes, bytearray))
-                and perm_raw != str(perm_raw)
-            ):
-                required_perm = str(perm_raw[0])
-            else:
-                required_perm = str(perm_raw)
+        target_key = arg_text(arguments, "target")
+        if target_key is not None and target_key in QUERY_TARGET_PERMISSIONS:
+            required_perm = QUERY_TARGET_PERMISSIONS[target_key]
         else:
-            required_perm = None
+            entity_name = str(arguments["entity"]) if "entity" in arguments else "Issue"
+            entity_def = _CATALOG.entity_by_id.get(entity_name)
+            if entity_def is not None and entity_def.actions:
+                perm_raw = entity_def.actions[0].permission
+                if (
+                    isinstance(perm_raw, Sequence)
+                    and not isinstance(perm_raw, (bytes, bytearray))
+                    and perm_raw != str(perm_raw)
+                ):
+                    required_perm = str(perm_raw[0])
+                else:
+                    required_perm = str(perm_raw)
+            else:
+                required_perm = "system:read"
+    elif tool_name == "crosserp_execute":
+        exec_action = arg_text(arguments, "action")
+        required_perm = (
+            "brand:create" if exec_action == "Brand.create" else "agent_suggestion:create"
+        )
     else:
         required_perm = None
 
@@ -324,109 +420,166 @@ def _invoke_inprocess_tool(
     )
 
     if tool_name == "crosserp_describe":
-        entity_key = str(arguments["entity"]) if "entity" in arguments else ""
-        if entity_key and entity_key in _CATALOG.entity_by_id:
-            ent = _CATALOG.entity_by_id[entity_key]
-            return {
-                "entity": ent.id,
-                "nameZh": ent.name_zh,
-                "module": ent.module,
-                "actions": [a.id for a in ent.actions],
-            }, []
-        return {"entities": sorted(_CATALOG.entity_by_id)[:20]}, []
+        return describe_catalog(
+            _CATALOG,
+            arg_text(arguments, "entity"),
+            arg_text(arguments, "q"),
+        ), []
 
     if tool_name == "crosserp_query":
-        target = str(arguments["target"]) if "target" in arguments else "issues"
+        target = arg_text(arguments, "target")
+        if target is None:
+            target = "issues"
+        limit = arg_limit(arguments, 30, 100)
+        store_arg = arg_text(arguments, "store")
+        period_arg = arg_text(arguments, "period")
+        status_arg = arg_text(arguments, "status")
+        q_arg = arg_text(arguments, "q")
+
+        if target == "overview":
+            return query_overview(
+                session, principal=principal, permission_service=permission_service
+            )
+        if target == "stores":
+            return query_stores(
+                session, principal=principal, permission_service=permission_service
+            )
         if target == "profit":
-            store = (
-                str(arguments["store"]).strip()
-                if "store" in arguments and arguments["store"] is not None
-                else ""
+            compare_period = arg_text(arguments, "comparePeriod")
+            if store_arg is not None and period_arg is not None and compare_period is not None:
+                res = compare_profit(store_arg, period_arg, compare_period)
+                return {"items": res.data}, [c.model_dump() for c in res.citations]
+            if store_arg is not None and period_arg is not None:
+                res = get_profit(store_arg, period_arg)
+                return {"items": res.data}, [c.model_dump() for c in res.citations]
+            return query_profit_list(
+                session,
+                principal=principal,
+                permission_service=permission_service,
+                store_name=store_arg,
+                period=period_arg,
+                limit=limit,
             )
-            period = (
-                str(arguments["period"]).strip()
-                if "period" in arguments and arguments["period"] is not None
-                else ""
-            )
-            if not store or not period:
-                raise ValueError("查询 profit 必须同时提供 store 和 period")
-            res = get_profit(store, period)
-            return {"items": res.data}, [c.model_dump() for c in res.citations]
         if target == "recon":
-            run_arg = (
-                str(arguments["runId"]).strip()
-                if "runId" in arguments
-                and arguments["runId"] is not None
-                and str(arguments["runId"]).strip()
-                else None
-            )
-            store_arg = (
-                str(arguments["store"]).strip()
-                if "store" in arguments
-                and arguments["store"] is not None
-                and str(arguments["store"]).strip()
-                else None
-            )
-            period_arg = (
-                str(arguments["period"]).strip()
-                if "period" in arguments
-                and arguments["period"] is not None
-                and str(arguments["period"]).strip()
-                else None
-            )
+            run_arg = arg_text(arguments, "runId")
+            if run_arg is None and store_arg is None and period_arg is None:
+                return query_recon_list(
+                    session,
+                    principal=principal,
+                    permission_service=permission_service,
+                    store_name=None,
+                    period=None,
+                    limit=limit,
+                )
             res = get_recon_summary(run_id=run_arg, store=store_arg, period=period_arg)
             return {"summary": res.data}, [c.model_dump() for c in res.citations]
+        if target == "orders":
+            return query_orders(
+                session,
+                principal=principal,
+                permission_service=permission_service,
+                order_no=arg_text(arguments, "orderNo"),
+                sku=arg_text(arguments, "sku"),
+                store_name=store_arg,
+                status=status_arg,
+                limit=limit,
+            )
+        if target == "settlements":
+            return query_settlements(
+                session,
+                principal=principal,
+                permission_service=permission_service,
+                settlement_ref=arg_text(arguments, "id"),
+                store_name=store_arg,
+                limit=limit,
+            )
+        if target == "vouchers":
+            return query_vouchers(
+                session,
+                principal=principal,
+                permission_service=permission_service,
+                voucher_ref=arg_text(arguments, "id"),
+                period=period_arg,
+                status=status_arg,
+                limit=limit,
+            )
+        if target == "approvals":
+            return query_approvals(
+                session,
+                principal=principal,
+                status=status_arg,
+                limit=limit,
+            )
+        if target == "catalog":
+            return query_catalog(
+                session,
+                principal=principal,
+                permission_service=permission_service,
+                q=q_arg,
+                limit=limit,
+            )
+        if target == "inventory":
+            return query_inventory(session, q=q_arg, limit=limit)
+        if target == "procurement":
+            return query_procurement(session, status=status_arg, q=q_arg, limit=limit)
+        if target == "kb":
+            return query_kb(session, principal=principal, q=q_arg, limit=limit)
         if target == "rules":
-            q_arg = str(arguments["q"]) if "q" in arguments else ""
-            res = search_rules_doc(q_arg)
+            res = search_rules_doc(q_arg if q_arg is not None else "")
             return {"matches": res.data}, [c.model_dump() for c in res.citations]
-        status_arg = str(arguments["status"]) if "status" in arguments else None
-        res = list_issues(status=status_arg)
-        return {"items": res.data}, [c.model_dump() for c in res.citations]
+        if target == "issues":
+            res = list_issues(
+                status=status_arg,
+                kind=arg_text(arguments, "kind"),
+                store=store_arg,
+                limit=limit,
+            )
+            return {"items": res.data}, [c.model_dump() for c in res.citations]
+        raise ValueError(f"不支持的查询目标 target: {target}")
 
     if tool_name == "crosserp_dry_run":
-        action_id = str(arguments["action"]) if "action" in arguments else "AgentSuggestion.create"
-        action_def = _CATALOG.action_by_id.get(action_id)
-        return {
-            "action": action_id,
-            "allowed": action_def is not None,
-            "riskTier": action_def.risk_tier if action_def is not None else "unknown",
-            "wouldRequireApproval": action_def is not None and "高" in action_def.risk_tier,
-        }, []
+        action_id = arg_text(arguments, "action")
+        return dry_run_action(
+            _CATALOG,
+            permission_service,
+            principal,
+            action_id if action_id is not None else "AgentSuggestion.create",
+        ), []
 
     if tool_name == "crosserp_execute":
-        action_id = str(arguments["action"]) if "action" in arguments else ""
-        if not action_id:
-            raise APIError(
-                ErrorCode.VALIDATION_FAILED, "crosserp_execute 缺少 action 参数", status_code=422
-            )
-        return {
-            "action": action_id,
-            "status": "draft_or_queued",
-            "message": "受控进程内动作已按当前登录人委托身份登记并校验权限",
-        }, []
+        return execute_controlled_action(
+            session,
+            catalog=_CATALOG,
+            principal=principal,
+            permission_service=permission_service,
+            run_id=run_id,
+            arguments=arguments,
+        )
 
     if tool_name == "crosserp_lineage":
-        ref_id = str(arguments["id"]) if "id" in arguments else "unknown"
-        return {"id": ref_id, "provenance": {"source": "deterministic_lineage"}}, []
+        ref_id = arg_text(arguments, "id")
+        if ref_id is None:
+            raise ValueError("crosserp_lineage 缺少必填参数 id")
+        return query_lineage(session, ref_id)
 
     return {"ok": True, "tool": tool_name}, []
 
 
 class _SseFunctionDelta(BaseModel):
-    name: str = ""
-    arguments: str = ""
+    name: str | None = Field(default=None)
+    arguments: str | None = Field(default=None)
 
 
 class _SseToolCallDelta(BaseModel):
     index: int = 0
-    id: str = ""
+    id: str | None = Field(default=None)
     function: _SseFunctionDelta = Field(default_factory=_SseFunctionDelta)
 
 
 class _SseDelta(BaseModel):
-    content: str = ""
-    tool_calls: list[_SseToolCallDelta] = Field(default_factory=list)
+    content: str | None = Field(default=None)
+    reasoning_content: str | None = Field(default=None)
+    tool_calls: list[_SseToolCallDelta] | None = Field(default_factory=list)
 
 
 class _SseChoice(BaseModel):
@@ -449,73 +602,98 @@ def _consume_openai_sse(
     api_key: str,
     model: str,
     messages: list[dict[str, Any]],
+    include_tools: bool,
+    temperature: float | None,
+    max_tokens: int | None,
     on_delta: Callable[[str], None] | None,
 ) -> tuple[str, list[dict[str, Any]], int, int]:
     """向 OpenAI 兼容 /chat/completions 发送流式请求并聚合文本与 tool_calls 分片。"""
     url = base_url.rstrip("/") + "/chat/completions"
     headers = {"Authorization": f"Bearer {api_key}", "Accept": "text/event-stream"}
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
-        "tools": list(_OPENAI_TOOLS_SCHEMA),
         "stream": True,
+        "stream_options": {"include_usage": True},
     }
+    if include_tools:
+        payload["tools"] = list(_OPENAI_TOOLS_SCHEMA)
+    if temperature is not None:
+        payload["temperature"] = temperature
+    if max_tokens is not None:
+        payload["max_tokens"] = max_tokens
+
     content_parts: list[str] = []
     tool_builders: dict[int, dict[str, Any]] = {}
     in_tokens = 0
     out_tokens = 0
+    timeout_cfg = httpx.Timeout(connect=10.0, read=90.0, write=15.0, pool=10.0)
 
-    with (
-        httpx.Client(timeout=20.0) as client,
-        client.stream("POST", url, headers=headers, json=payload) as resp,
-    ):
-        if resp.status_code >= 400:
-            raise APIError(
-                ErrorCode.UPSTREAM_UNAVAILABLE,
-                f"模型接口返回异常状态: {resp.status_code}",
-                status_code=502,
-            )
-        for line in resp.iter_lines():
-            cleaned = line.strip()
-            if not cleaned or not cleaned.startswith("data:"):
-                continue
-            body_str = cleaned[5:].strip()
-            if body_str == "[DONE]":
-                break
-            chunk = _SseChunk.model_validate_json(body_str)
-            if chunk.usage is not None:
-                if chunk.usage.prompt_tokens > 0:
-                    in_tokens = chunk.usage.prompt_tokens
-                if chunk.usage.completion_tokens > 0:
-                    out_tokens = chunk.usage.completion_tokens
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
-            if delta.content:
-                content_parts.append(delta.content)
-                if on_delta is not None:
-                    on_delta(delta.content)
-            for tc in delta.tool_calls:
-                idx = tc.index
-                if idx not in tool_builders:
-                    tool_builders[idx] = {
-                        "id": tc.id if tc.id else f"call_{idx}",
-                        "name": "",
-                        "arguments_parts": [],
-                    }
-                entry = tool_builders[idx]
-                if tc.id:
-                    entry["id"] = tc.id
-                if tc.function.name:
-                    entry["name"] += tc.function.name
-                if tc.function.arguments:
-                    entry["arguments_parts"].append(tc.function.arguments)
+    try:
+        with (
+            httpx.Client(timeout=timeout_cfg) as client,
+            client.stream("POST", url, headers=headers, json=payload) as resp,
+        ):
+            if resp.status_code >= 400:
+                raise APIError(
+                    ErrorCode.UPSTREAM_UNAVAILABLE,
+                    f"模型接口返回异常状态: {resp.status_code}",
+                    status_code=502,
+                )
+            for line in resp.iter_lines():
+                cleaned = line.strip()
+                if not cleaned or not cleaned.startswith("data:"):
+                    continue
+                body_str = cleaned[5:].strip()
+                if body_str == "[DONE]":
+                    break
+                chunk = _SseChunk.model_validate_json(body_str)
+                if chunk.usage is not None:
+                    if chunk.usage.prompt_tokens > 0:
+                        in_tokens = chunk.usage.prompt_tokens
+                    if chunk.usage.completion_tokens > 0:
+                        out_tokens = chunk.usage.completion_tokens
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                if delta.content:
+                    content_parts.append(delta.content)
+                    if on_delta is not None:
+                        on_delta(delta.content)
+                delta_calls = delta.tool_calls if delta.tool_calls is not None else ()
+                for tc in delta_calls:
+                    idx = tc.index
+                    if idx not in tool_builders:
+                        tool_builders[idx] = {
+                            "id": tc.id if tc.id else f"call_{idx}",
+                            "name": "",
+                            "arguments_parts": [],
+                        }
+                    entry = tool_builders[idx]
+                    if tc.id:
+                        entry["id"] = tc.id
+                    if tc.function.name:
+                        entry["name"] += tc.function.name
+                    if tc.function.arguments:
+                        entry["arguments_parts"].append(tc.function.arguments)
+    except httpx.HTTPError as exc:
+        raise APIError(
+            ErrorCode.UPSTREAM_UNAVAILABLE,
+            f"模型服务连接异常: {type(exc).__name__}",
+            status_code=502,
+        ) from exc
 
     assembled_calls: list[dict[str, Any]] = []
     for idx in sorted(tool_builders):
         b = tool_builders[idx]
         raw_args = "".join(b["arguments_parts"])
-        parsed_args: dict[str, Any] = json.loads(raw_args) if raw_args.strip() else {}
+        if raw_args.strip():
+            try:
+                parsed_args = json.loads(raw_args)
+            except json.JSONDecodeError:
+                parsed_args = {"_invalid_json": raw_args}
+        else:
+            parsed_args = {}
         assembled_calls.append({"id": b["id"], "name": b["name"], "arguments": parsed_args})
     return "".join(content_parts), assembled_calls, in_tokens, out_tokens
 
@@ -566,12 +744,16 @@ class DeterministicWorkerAdapter:
         if has_live_endpoint and cfg is not None and cfg.api_key_ciphertext is not None:
             keyring = SecretKeyRing.from_env()
             plain_key = keyring.decrypt(cfg.api_key_ciphertext, aad=DEFAULT_MODEL_CONFIG_AAD)
+            temp_val = (
+                float(Decimal(cfg.temperature_text)) if cfg.temperature_text is not None else None
+            )
+            max_tok_val = cfg.max_tokens
             messages: list[dict[str, Any]] = [
                 {"role": "system", "content": _SYSTEM_TOOL_PROMPT},
                 {"role": "user", "content": req.question},
             ]
             seq = 1
-            for _round_idx in range(3):
+            for _round_idx in range(6):
                 CrossErpGuardMiddleware.check_before_call(
                     session,
                     permission_service=permission_service,
@@ -585,6 +767,9 @@ class DeterministicWorkerAdapter:
                     api_key=plain_key,
                     model=selected_model,
                     messages=messages,
+                    include_tools=True,
+                    temperature=temp_val,
+                    max_tokens=max_tok_val,
                     on_delta=on_delta,
                 )
                 total_in += r_in
@@ -619,6 +804,7 @@ class DeterministicWorkerAdapter:
                             principal=principal,
                             permission_service=permission_service,
                             delegation_id=req.delegation_id,
+                            run_id=req.run_id,
                             raw_session_token=req.raw_session_token,
                         )
                     except (ValueError, LookupError) as exc:
@@ -660,6 +846,29 @@ class DeterministicWorkerAdapter:
                             "content": json.dumps(out, ensure_ascii=False),
                         }
                     )
+            if not answer_text:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": (
+                            "请基于以上已获取的工具确定性数据，直接用简体中文总结回答我的问题，"
+                            "严禁编造任何未出现在工具结果中的数字。"
+                        ),
+                    }
+                )
+                final_text, _, f_in, f_out = _consume_openai_sse(
+                    base_url=cfg.base_url,
+                    api_key=plain_key,
+                    model=selected_model,
+                    messages=messages,
+                    include_tools=False,
+                    temperature=temp_val,
+                    max_tokens=max_tok_val,
+                    on_delta=on_delta,
+                )
+                total_in += f_in
+                total_out += f_out
+                answer_text = final_text.strip()
         else:
             t0 = time.monotonic_ns()
             tool_out, tool_cites = _invoke_inprocess_tool(
@@ -669,6 +878,7 @@ class DeterministicWorkerAdapter:
                 principal=principal,
                 permission_service=permission_service,
                 delegation_id=req.delegation_id,
+                run_id=req.run_id,
                 raw_session_token=req.raw_session_token,
             )
             citations.extend(tool_cites)

@@ -182,3 +182,42 @@ export async function fetchChat() {
 
   return projectChat(database().db)
 }
+
+// 真实接口: GET /api/v1/agent/threads/{id}/messages
+export async function fetchThreadMessages(threadId: string): Promise<ChatMessage[]> {
+  if (isRealModule('agent')) {
+    const msgPayload = await httpRequest<unknown>(
+      'GET',
+      `/api/v1/agent/threads/${encodeURIComponent(threadId)}/messages`,
+    )
+
+    return extractItems(msgPayload).map(mapChatMessage)
+  }
+
+  await delay()
+  assertPermission('agent_tool:read')
+
+  return projectChat(database().db).messages
+}
+
+// 真实接口: POST /api/v1/agent/threads
+export async function createChatThread(title?: string): Promise<ChatThread> {
+  const cleanedTitle = title?.trim() || '新对话'
+
+  if (isRealModule('agent')) {
+    const payload = await httpRequest<unknown>('POST', '/api/v1/agent/threads', {
+      body: { title: cleanedTitle },
+    })
+
+    return mapChatThread(payload)
+  }
+
+  await delay()
+  assertPermission('agent_tool:read')
+
+  return {
+    id: `th-${Date.now()}`,
+    title: cleanedTitle,
+    updatedAt: new Date().toISOString(),
+  }
+}

@@ -52,6 +52,7 @@ export interface AgentModelConfig {
   revision: number
   lastTestAt: string | null
   lastTestOk: boolean | null
+  availableModels: string[]
 }
 
 export interface AgentModelConfigSaveInput {
@@ -96,6 +97,7 @@ const mockModelConfig: AgentModelConfig = {
   revision: 0,
   lastTestAt: null,
   lastTestOk: null,
+  availableModels: ['deterministic-worker-v1'],
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -288,12 +290,19 @@ function mapAgentModelConfig(raw: unknown): AgentModelConfig {
   const item = isRecord(raw) ? raw : {}
   const hasApiKey = Boolean(item.hasApiKey ?? item.apiKeyConfigured)
   const revision = typeof item.revision === 'number' && Number.isFinite(item.revision) ? item.revision : 0
+  const model = String(item.model ?? 'deterministic-worker-v1')
+
+  const rawModels = Array.isArray(item.availableModels)
+    ? item.availableModels.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+    : []
+
+  const availableModels = rawModels.includes(model) || model.length === 0 ? rawModels : [model, ...rawModels]
 
   cachedModelRevision = revision
 
   return {
     baseUrl: String(item.baseUrl ?? 'offline://deterministic'),
-    model: String(item.model ?? 'deterministic-worker-v1'),
+    model,
     apiKeyConfigured: hasApiKey,
     hasApiKey,
     maskedApiKey: typeof item.maskedApiKey === 'string' ? item.maskedApiKey : null,
@@ -302,6 +311,7 @@ function mapAgentModelConfig(raw: unknown): AgentModelConfig {
     revision,
     lastTestAt: typeof item.lastTestAt === 'string' ? item.lastTestAt : null,
     lastTestOk: typeof item.lastTestOk === 'boolean' ? item.lastTestOk : null,
+    availableModels,
   }
 }
 

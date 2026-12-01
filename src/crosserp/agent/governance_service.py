@@ -68,6 +68,73 @@ DEFAULT_MODEL_BASE_URL = "offline://deterministic"
 DEFAULT_MODEL_NAME = "deterministic-worker-v1"
 _ALLOWED_MODEL_SCHEMES = ("http://", "https://", "offline://")
 _STR_LIST_ADAPTER = TypeAdapter(list[str])
+_AVAILABLE_MODELS_SETTING_KEY = "agent_available_models"
+_NON_CHAT_MODEL_TOKENS = (
+    "image",
+    "video",
+    "wan2",
+    "wan3",
+    "-asr",
+    "-tts",
+    "realtime",
+    "embedding",
+    "rerank",
+    "whisper",
+    "paraformer",
+    "cosyvoice",
+    "sambert",
+)
+
+
+class _AvailableModelsPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    models: list[str] = Field(default_factory=list)
+
+
+def _is_chat_capable_model(model_id: str) -> bool:
+    folded = model_id.strip().casefold()
+    if not folded:
+        return False
+    return not any(tok in folded for tok in _NON_CHAT_MODEL_TOKENS)
+
+
+def _load_available_models(session: Session, *, base_url: str, current_model: str) -> list[str]:
+    if base_url.strip().startswith("offline://"):
+        return [DEFAULT_MODEL_NAME]
+    row = session.get(AppSetting, _AVAILABLE_MODELS_SETTING_KEY)
+    models: list[str] = []
+    if row is not None and row.value_json is not None:
+        try:
+            parsed = _AvailableModelsPayload.model_validate(row.value_json)
+            models = [m.strip() for m in parsed.models if m.strip()]
+        except ValidationError:
+            models = []
+    cleaned_current = current_model.strip()
+    if cleaned_current and cleaned_current not in models:
+        return [cleaned_current, *models]
+    return models
+
+
+def _save_available_models(
+    session: Session, *, models: list[str], updated_by: UUID | None
+) -> None:
+    now = _utc_now()
+    row = session.get(AppSetting, _AVAILABLE_MODELS_SETTING_KEY)
+    if row is None:
+        session.add(
+            AppSetting(
+                key=_AVAILABLE_MODELS_SETTING_KEY,
+                value_json={"models": models},
+                updated_by=updated_by,
+                updated_at=now,
+            )
+        )
+    else:
+        row.value_json = {"models": models}
+        row.updated_by = updated_by
+        row.updated_at = now
+    session.flush()
 
 
 def _serialize_temperature(value: Decimal | None) -> Any:
@@ -106,6 +173,7 @@ class ModelConfigOut(CamelModel):
     revision: int
     last_test_at: str | None = Field(default=None, alias="lastTestAt")
     last_test_ok: bool | None = Field(default=None, alias="lastTestOk")
+    available_models: list[str] = Field(default_factory=list, alias="availableModels")
 
 
 class ModelConfigUpdateBody(CamelModel):
@@ -514,7 +582,9 @@ def update_agent_mode(
     return result
 
 
-def _model_config_to_out(row: ModelConfigRecord | None) -> dict[str, Any]:
+def _model_config_to_out(
+    row: ModelConfigRecord | None, available_models: list[str]
+) -> dict[str, Any]:
     if row is None:
         out = ModelConfigOut(
             baseUrl=DEFAULT_MODEL_BASE_URL,
@@ -526,6 +596,7 @@ def _model_config_to_out(row: ModelConfigRecord | None) -> dict[str, Any]:
             revision=0,
             lastTestAt=None,
             lastTestOk=None,
+            availableModels=available_models,
         )
         return out.model_dump(by_alias=True)
 
@@ -540,6 +611,7 @@ def _model_config_to_out(row: ModelConfigRecord | None) -> dict[str, Any]:
         revision=int(row.revision),
         lastTestAt=_iso_utc(row.last_test_at),
         lastTestOk=row.last_test_ok,
+        availableModels=available_models,
     )
     return out.model_dump(by_alias=True)
 
@@ -567,7 +639,12 @@ def get_model_config(
     """读取 OpenAI 兼容模型设置（永不回显 apiKey 明文/密文）。"""
     permission_service.require(principal, "agent_tool:read")
     row = session.scalar(select(ModelConfigRecord).where(ModelConfigRecord.config_key == "default"))
-    return _model_config_to_out(row)
+    avail = (
+        [DEFAULT_MODEL_NAME]
+        if row is None
+        else _load_available_models(session, base_url=row.base_url, current_model=row.model)
+    )
+    return _model_config_to_out(row, avail)
 
 
 def update_model_config(
@@ -698,7 +775,10 @@ def update_model_config(
             request_id=request_id,
             reason=None,
         )
-        return _model_config_to_out(row)
+        avail = _load_available_models(
+            session, base_url=row.base_url, current_model=row.model
+        )
+        return _model_config_to_out(row, avail)
 
     result: dict[str, Any] = dispatcher.dispatch(
         principal=principal,
@@ -785,8 +865,9 @@ def _fetch_remote_models(*, base_url: str, api_key: str) -> tuple[bool, str, lis
             f"远端模型列表接口返回状态 {status_code}，可直接手动输入或选择推荐模型",
             [],
         )
-    models = sorted(raw_models)
-    return True, f"已从远端获取 {len(models)} 个可用模型", models
+    chat_models = [m for m in raw_models if _is_chat_capable_model(m)]
+    models = sorted(chat_models if chat_models else raw_models)
+    return True, f"已从远端获取 {len(models)} 个可用对话模型", models
 
 
 def test_model_config(
@@ -837,6 +918,10 @@ def test_model_config(
                 base_url=target_base_url,
                 api_key=plain_key,
             )
+            if test_ok and models and not target_base_url.startswith("offline://"):
+                _save_available_models(
+                    session, models=models, updated_by=principal.effective_user_id
+                )
         elif target_base_url.startswith("offline://"):
             test_ok = True
             message = "离线确定性模式自检通过"

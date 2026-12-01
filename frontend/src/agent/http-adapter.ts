@@ -155,6 +155,17 @@ export class HttpAgentAdapter implements AgentAdapter {
       this.threadOwnerId = userId
     }
 
+    if (context.threadId !== undefined) {
+      if (context.threadId === null || context.threadId.trim().length === 0) {
+        this.threadId = null
+      }
+      else {
+        this.threadId = context.threadId.trim()
+
+        return this.threadId
+      }
+    }
+
     if (this.threadId)
       return this.threadId
 
@@ -192,6 +203,12 @@ export class HttpAgentAdapter implements AgentAdapter {
     const boundRole = session.role
     const threadId = await this.ensureThreadId(context, message, boundUserId)
 
+    const requestedModel = typeof context.model === 'string' && context.model.trim().length > 0
+      ? context.model.trim()
+      : undefined
+
+    emit({ kind: 'text', text: '', meta: { threadId } })
+
     if (!session.isLoggedIn || session.userId !== boundUserId || session.role !== boundRole)
       throw new FlowError('会话已变更，已放弃发起智能体问答')
 
@@ -205,20 +222,25 @@ export class HttpAgentAdapter implements AgentAdapter {
     if (csrfToken !== null && csrfToken.length > 0)
       headers['X-CSRF-Token'] = csrfToken
 
+    const requestBody: Record<string, unknown> = {
+      content: message,
+      initiator: {
+        userId: boundUserId,
+        role: boundRole,
+      },
+      stream: true,
+    }
+
+    if (requestedModel)
+      requestBody.model = requestedModel
+
     const response = await fetch(
       buildAgentEndpointUrl(`/api/v1/agent/threads/${encodeURIComponent(threadId)}/messages`),
       {
         method: 'POST',
         credentials: 'include',
         headers,
-        body: JSON.stringify({
-          content: message,
-          initiator: {
-            userId: boundUserId,
-            role: boundRole,
-          },
-          stream: true,
-        }),
+        body: JSON.stringify(requestBody),
       },
     )
 
@@ -286,9 +308,18 @@ export class HttpAgentAdapter implements AgentAdapter {
 
       if (block.event === 'done') {
         if (payload) {
+          const meta = {
+            threadId: typeof payload.threadId === 'string' ? payload.threadId : undefined,
+            runId: typeof payload.runId === 'string' ? payload.runId : undefined,
+            model: typeof payload.model === 'string' ? payload.model : undefined,
+          }
+
           if (!emittedText && typeof payload.answer === 'string' && payload.answer.length > 0) {
             emittedText = true
-            emit({ kind: 'text', text: payload.answer })
+            emit({ kind: 'text', text: payload.answer, meta })
+          }
+          else {
+            emit({ kind: 'text', text: '', meta })
           }
 
           emitCardIfPresent(payload, locale, emit)
