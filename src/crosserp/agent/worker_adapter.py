@@ -27,6 +27,7 @@ from crosserp.agent.erp_queries import (
     describe_catalog,
     dry_run_action,
     execute_controlled_action,
+    execute_ui_command,
     query_approvals,
     query_catalog,
     query_inventory,
@@ -71,20 +72,26 @@ from crosserp.platform.principal import Principal
 _CATALOG = load_catalog()
 
 _SYSTEM_TOOL_PROMPT = (
-    "你是 CrossERP 确定性智能体助手，严格遵守当前登录人的权限与店铺数据范围。\n"
+    "你是 CrossERP 页面助理与确定性智能体，继承当前登录人的几乎全部业务权限与数据范围。\n"
     "可用内置工具：\n"
     "1) crosserp_query：按权限查询全业务域只读数据，target 可选 "
-    "overview(经营对账总览)、stores(店铺)、issues(对账异常)、recon(对账运行)、"
-    "profit(SKU利润快照/对比)、orders(销售订单)、settlements(平台结算单)、"
-    "vouchers(凭证与分录)、approvals(审批与建议)、catalog(商品SKU/品牌/Listing)、"
-    "inventory(仓库库存)、procurement(供应商/采购单)、kb(知识库文档)、rules(业务规则)。\n"
-    "2) crosserp_describe：查询实体定义、字段结构与动作目录。\n"
-    "3) crosserp_dry_run：预演动作权限、风险档与审批路径（不落库）。\n"
-    "4) crosserp_lineage：追溯导入批次、异常、结算或对账运行的真实源头与审计哈希链。\n"
-    "5) crosserp_execute：受控动作执行与建议提交；Brand.create 可带 24h 撤销直达，"
-    "所有写账或高风险动作（如凭证提交、采购、调账、异常处理提案）仅生成待审批建议，"
-    "极高风险(critical)与权限审批决定禁止 AI 执行。\n"
-    "回复要求：先调工具获取确定性结果后再回答；严禁编造或心算金额。"
+    "overview(经营对账总览)、stores(店铺)、issues(对账异常)、order_exceptions(异常订单)、"
+    "recon(对账运行)、profit(SKU利润快照/按sku筛选)、orders(销售订单与异常订单)、"
+    "settlements(平台结算单)、vouchers(凭证与分录)、approvals(审批与建议)、"
+    "catalog(商品SKU/品牌/类目/Listing)、inventory(仓库/库存/预警)、"
+    "procurement(供应商/采购单)、kb(知识库文档)、rules(业务规则)。\n"
+    "2) crosserp_ui：页面助理控制工具！当用户表达「带我去看/打开/跳转/定位到某页面、"
+    "某商品详细销售或某异常订单」，或「在页面打开新建商品表单并填好信息」时，"
+    "先查数据定位关键词，再调用 crosserp_ui(command='navigate'|'open_form') 控制前端跳转。\n"
+    "3) crosserp_execute：全权限受控业务执行。可直接创建/更新商品(Sku.create/Sku.update)、"
+    "品牌(Brand.create)、类目(Category.create)、仓库(Warehouse.create)、"
+    "采购单草稿(PurchaseOrder.create) 并自动附带跳转目标详情页；高风险与写账动作"
+    "(如凭证提交、供应商创建、调账提案)提交待审批建议；极高风险(Approval.*/IamRole.*/User.*)禁用。\n"
+    "4) crosserp_describe/dry_run/lineage：查实体定义、预演风险与溯源真实文件与审计链。\n"
+    "回复规范：\n"
+    "- 先调工具获取确定性结果后再回答；严禁编造或心算金额。\n"
+    "- 工具结果带 `_citations` 列表（含 `ref: '[1]'`），引用具体金额、数量、商品、订单、"
+    "异常或文件数据时，请在紧邻右侧标注 `[1]`、`[2]` 角标，供前端悬浮查看与点击跳转。"
 )
 
 _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
@@ -102,6 +109,7 @@ _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
                             "overview",
                             "stores",
                             "issues",
+                            "order_exceptions",
                             "recon",
                             "profit",
                             "orders",
@@ -115,11 +123,10 @@ _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
                             "rules",
                         ],
                         "description": (
-                            "查询目标：overview=全局概览，stores=店铺列表，issues=异常清单，"
-                            "recon=对账运行(无参列表，单查需 runId 或 store+period)，"
-                            "profit=利润快照，orders=订单，settlements=结算单，"
-                            "vouchers=凭证，approvals=审批与建议，catalog=商品SKU，inventory=库存，"
-                            "procurement=采购，kb=知识库，rules=规则文档。"
+                            "查询目标：overview=全局概览，stores=店铺，issues=对账异常，order_exceptions=异常订单，"
+                            "recon=对账运行，profit=利润快照(支持sku筛选)，orders=订单与异常订单，"
+                            "settlements=结算单，vouchers=凭证，approvals=审批，catalog=商品SKU/品牌/类目，"
+                            "inventory=仓库库存预警，procurement=采购，kb=知识库，rules=规则文档。"
                         ),
                     },
                     "store": {"type": "string", "description": "店铺名称或 UUID。"},
@@ -129,13 +136,62 @@ _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
                     "kind": {"type": "string", "description": "异常原因码或单据类型。"},
                     "runId": {"type": "string", "description": "对账运行 ID。"},
                     "orderNo": {"type": "string", "description": "平台订单号筛选。"},
-                    "sku": {"type": "string", "description": "SKU 筛选关键词。"},
+                    "sku": {"type": "string", "description": "内部/平台 SKU 或商品关键词。"},
                     "id": {"type": "string", "description": "单据 UUID 或外部单号。"},
                     "q": {"type": "string", "description": "搜索关键词。"},
                     "limit": {"type": "integer", "description": "返回条数上限（1–100）。"},
                     "entity": {"type": "string", "description": "关联本体实体名称。"},
                 },
                 "required": ["target"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "crosserp_ui",
+            "description": (
+                "页面助理前端控制工具：自动跳转至目标详情/筛选列表，或打开新建抽屉并预填表单字段。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "enum": ["navigate", "open_form"],
+                        "description": (
+                            "navigate=跳转目标页面/详情/筛选；"
+                            "open_form=打开新建表单抽屉并预填字段。"
+                        ),
+                    },
+                    "target": {
+                        "type": "string",
+                        "description": (
+                            "navigate 目标：sku_detail、sku_profit、order_detail、"
+                            "order_exceptions、orders、finance_issues、sku_list、inventory、"
+                            "inventory_alerts、warehouses、purchase_orders、suppliers、"
+                            "vouchers、approvals、brands、categories、ads、crm、kb、dashboard。"
+                        ),
+                    },
+                    "keyword": {
+                        "type": "string",
+                        "description": "定位与筛选关键词（商品名、SKU编码、订单号、异常单号）。",
+                    },
+                    "recordId": {"type": "string", "description": "精确实体 UUID（可选）。"},
+                    "formTarget": {
+                        "type": "string",
+                        "enum": ["sku", "brand", "supplier", "warehouse"],
+                        "description": "open_form 的表单目标。",
+                    },
+                    "fields": {
+                        "type": "object",
+                        "description": (
+                            "open_form 预填字段对象，如 "
+                            "internalSku/title/titleEn/brandName/categoryName/name。"
+                        ),
+                    },
+                },
+                "required": ["command"],
             },
         },
     },
@@ -192,25 +248,61 @@ _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
         "function": {
             "name": "crosserp_execute",
             "description": (
-                "受控执行进程内动作：高风险/写账/跟进动作仅创建待审批建议并关联审批单；"
-                "Brand.create 中风险动作直达并支持 24 小时一键撤销；极高风险动作严格禁用。"
+                "全权限受控执行：可直达 Sku.create/Sku.update/Brand.create/"
+                "Category.create/Warehouse.create/PurchaseOrder.create（24h可撤销+跳转）；"
+                "高风险与写账动作提交待审批；极高风险严格禁用。"
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "description": "动作标识，例如 AgentSuggestion.create、Brand.create。",
+                        "description": (
+                            "动作标识，例如 Sku.create、Sku.update、Brand.create、Category.create、"
+                            "Warehouse.create、Supplier.create、PurchaseOrder.create、AgentSuggestion.create。"
+                        ),
                     },
-                    "title": {"type": "string", "description": "建议或动作标题。"},
-                    "summary": {"type": "string", "description": "建议原因与依据说明。"},
-                    "module": {"type": "string", "description": "所属模块，如 finance/catalog。"},
-                    "targetType": {
+                    "internalSku": {
                         "type": "string",
-                        "description": "目标对象类型，如 issue/voucher。",
+                        "description": "内部 SKU 编码（Sku.create 必填）。",
                     },
+                    "platformSku": {
+                        "type": "string",
+                        "description": "平台 SKU 编码（缺省同 internalSku）。",
+                    },
+                    "title": {"type": "string", "description": "商品中文标题或建议标题。"},
+                    "titleEn": {"type": "string", "description": "商品英文名称（可选）。"},
+                    "name": {"type": "string", "description": "品牌/类目/仓库/供应商名称。"},
+                    "brandName": {
+                        "type": "string",
+                        "description": "品牌名称（Sku.create 可自动匹配或建档）。",
+                    },
+                    "categoryName": {
+                        "type": "string",
+                        "description": "类目名称（Sku.create 可自动匹配或建档）。",
+                    },
+                    "store": {"type": "string", "description": "所属店铺名称或 UUID（可选）。"},
+                    "unitCost": {"type": "string", "description": "单位采购成本字符串（可选）。"},
+                    "kind": {"type": "string", "description": "仓库类型：domestic/overseas/FBA。"},
+                    "country": {"type": "string", "description": "仓库国家代码，如 CN/US/DE。"},
+                    "supplierName": {
+                        "type": "string",
+                        "description": "供应商名称（PurchaseOrder.create 可用）。",
+                    },
+                    "warehouseName": {
+                        "type": "string",
+                        "description": "目标仓库名称（PurchaseOrder.create 可用）。",
+                    },
+                    "qty": {"type": "integer", "description": "采购数量。"},
+                    "unitPrice": {"type": "string", "description": "采购单价字符串。"},
+                    "active": {"type": "boolean", "description": "商品启用状态（默认 true）。"},
+                    "summary": {"type": "string", "description": "建议原因与依据说明。"},
+                    "module": {
+                        "type": "string",
+                        "description": "所属模块，如 finance/catalog/orders。",
+                    },
+                    "targetType": {"type": "string", "description": "目标对象类型。"},
                     "targetId": {"type": "string", "description": "目标对象 ID。"},
-                    "name": {"type": "string", "description": "实体名称（如 Brand.create 必填）。"},
                     "amount": {"type": "string", "description": "涉及金额字符串（不做计算）。"},
                     "currency": {"type": "string", "description": "币种 ISO 代码。"},
                 },
@@ -441,9 +533,7 @@ def _invoke_inprocess_tool(
                 session, principal=principal, permission_service=permission_service
             )
         if target == "stores":
-            return query_stores(
-                session, principal=principal, permission_service=permission_service
-            )
+            return query_stores(session, principal=principal, permission_service=permission_service)
         if target == "profit":
             compare_period = arg_text(arguments, "comparePeriod")
             if store_arg is not None and period_arg is not None and compare_period is not None:
@@ -458,6 +548,7 @@ def _invoke_inprocess_tool(
                 permission_service=permission_service,
                 store_name=store_arg,
                 period=period_arg,
+                sku=arg_text(arguments, "sku"),
                 limit=limit,
             )
         if target == "recon":
@@ -473,7 +564,7 @@ def _invoke_inprocess_tool(
                 )
             res = get_recon_summary(run_id=run_arg, store=store_arg, period=period_arg)
             return {"summary": res.data}, [c.model_dump() for c in res.citations]
-        if target == "orders":
+        if target in {"orders", "order_exceptions"}:
             return query_orders(
                 session,
                 principal=principal,
@@ -482,6 +573,7 @@ def _invoke_inprocess_tool(
                 sku=arg_text(arguments, "sku"),
                 store_name=store_arg,
                 status=status_arg,
+                exceptions_only=(target == "order_exceptions"),
                 limit=limit,
             )
         if target == "settlements":
@@ -561,6 +653,14 @@ def _invoke_inprocess_tool(
         if ref_id is None:
             raise ValueError("crosserp_lineage 缺少必填参数 id")
         return query_lineage(session, ref_id)
+
+    if tool_name == "crosserp_ui":
+        return execute_ui_command(
+            session,
+            principal=principal,
+            permission_service=permission_service,
+            arguments=arguments,
+        )
 
     return {"ok": True, "tool": tool_name}, []
 
@@ -730,6 +830,7 @@ class DeterministicWorkerAdapter:
         )
         steps: list[WorkerStepRecord] = []
         citations: list[dict[str, Any]] = []
+        citation_index_map: dict[tuple[str, str, str], int] = {}
         total_in = max(len(req.question) // 2, 1)
         total_out = 0
         answer_text = ""
@@ -748,9 +849,18 @@ class DeterministicWorkerAdapter:
                 float(Decimal(cfg.temperature_text)) if cfg.temperature_text is not None else None
             )
             max_tok_val = cfg.max_tokens
+            raw_route = req.page_context.get("route")
+            raw_page = req.page_context.get("pageName")
+            ctx_route = str(raw_route) if raw_route is not None else ""
+            ctx_page = str(raw_page) if raw_page is not None else ""
+            user_prompt = (
+                f"{req.question}\n\n（当前浏览页面：{ctx_page} {ctx_route}）"
+                if ctx_route or ctx_page
+                else req.question
+            )
             messages: list[dict[str, Any]] = [
                 {"role": "system", "content": _SYSTEM_TOOL_PROMPT},
-                {"role": "user", "content": req.question},
+                {"role": "user", "content": user_prompt},
             ]
             seq = 1
             for _round_idx in range(6):
@@ -796,6 +906,7 @@ class DeterministicWorkerAdapter:
                 )
                 for tc in tool_calls:
                     t0 = time.monotonic_ns()
+                    step_cite_refs: list[dict[str, Any]] = []
                     try:
                         out, tool_cites = _invoke_inprocess_tool(
                             session,
@@ -813,7 +924,27 @@ class DeterministicWorkerAdapter:
                         out = {"ok": False, "error": str(exc)}
                     else:
                         step_status = "succeeded"
-                        citations.extend(tool_cites)
+                        for c_item in tool_cites:
+                            c_key = (
+                                str(c_item["table"]),
+                                str(c_item["id"]),
+                                str(c_item["field"]),
+                            )
+                            if c_key not in citation_index_map:
+                                next_idx = len(citations) + 1
+                                citation_index_map[c_key] = next_idx
+                                indexed_cite = {**c_item, "index": next_idx}
+                                citations.append(indexed_cite)
+                            c_idx = citation_index_map[c_key]
+                            step_cite_refs.append(
+                                {
+                                    "ref": f"[{c_idx}]",
+                                    "label": c_item["label"]
+                                    if "label" in c_item
+                                    else str(c_item["id"]),
+                                    "value": str(c_item["value"]),
+                                }
+                            )
                     elapsed_ms = max((time.monotonic_ns() - t0) // 1_000_000, 1)
                     step = WorkerStepRecord(
                         seq=seq,
@@ -839,11 +970,14 @@ class DeterministicWorkerAdapter:
                         )
                     )
                     seq += 1
+                    llm_payload = dict(out)
+                    if step_cite_refs:
+                        llm_payload["_citations"] = step_cite_refs[:15]
                     messages.append(
                         {
                             "role": "tool",
                             "tool_call_id": tc["id"],
-                            "content": json.dumps(out, ensure_ascii=False),
+                            "content": json.dumps(llm_payload, ensure_ascii=False),
                         }
                     )
             if not answer_text:

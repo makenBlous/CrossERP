@@ -1,4 +1,4 @@
-"""Agent 进程内全业务域确定性查询、血缘追溯与受控动作执行辅助。"""
+"""Agent 进程内全业务域确定性查询、血缘追溯、页面控制与全权限受控动作执行。"""
 
 # ruff: noqa: RUF001, RUF002
 
@@ -8,7 +8,7 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, or_, select
@@ -19,25 +19,34 @@ from crosserp.api.schemas import BrandCreateRequest
 from crosserp.approval.gateway import ApprovalGatewayImpl
 from crosserp.auth.roles import Role
 from crosserp.catalog.brand import BrandService
+from crosserp.catalog.category import CategoryCreatePayload, create_category
+from crosserp.catalog.sku import create_sku, ensure_store_allowed, update_sku
+from crosserp.catalog.undo_restore import CATALOG_UNDO_RESTORE
+from crosserp.core.money import parse_amount
 from crosserp.db.schema import (
     AgentSuggestion,
     Approval,
     AuditLog,
     Brand,
+    Category,
     ImportBatch,
+    InventoryAlert,
     Issue,
     KbPage,
     KbQaPair,
     KbSpace,
     Listing,
+    OrderException,
     OrderLine,
     ProfitSnapshot,
     PurchaseOrder,
     ReconRun,
     SalesOrder,
+    SalesOrderLine,
     Settlement,
     SettlementLine,
     Sku,
+    SkuCost,
     StockBalance,
     Store,
     Supplier,
@@ -46,10 +55,19 @@ from crosserp.db.schema import (
     Warehouse,
 )
 from crosserp.iam.scope import AllStores, StoreScope, apply_store_scope
+from crosserp.inv.warehouse import WarehouseCreateRequest, create_warehouse
 from crosserp.ontology.catalog import OntologyCatalog
 from crosserp.platform.audit import DefaultAuditRecorder
+from crosserp.platform.dispatcher import RiskTier
+from crosserp.platform.factory import make_action_dispatcher
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
+from crosserp.proc.orders import (
+    PurchaseOrderCreateInput,
+    PurchaseOrderLineInput,
+    create_purchase_order,
+)
+from crosserp.proc.suppliers import SupplierCreateInput, create_supplier
 
 _CRITICAL_ACTION_PREFIXES = (
     "Approval.",
@@ -68,6 +86,7 @@ QUERY_TARGET_PERMISSIONS: dict[str, str] = {
     "rules": "system:read",
     "profit": "sku.margin:read",
     "orders": "sales_order:read",
+    "order_exceptions": "sales_order:read",
     "settlements": "payment_reconciliation:read",
     "vouchers": "journal_entry:read",
     "approvals": "approval:read",
@@ -76,7 +95,6 @@ QUERY_TARGET_PERMISSIONS: dict[str, str] = {
     "procurement": "purchase_order:read",
     "kb": "document:read",
 }
-
 
 _UUID_RE = re.compile(
     r"^(?:[0-9a-fA-F]{32}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
@@ -94,7 +112,7 @@ def arg_limit(arguments: dict[str, Any], default_value: int, max_value: int) -> 
     if "limit" not in arguments or arguments["limit"] is None:
         return default_value
     raw = arguments["limit"]
-    if isinstance(raw, bool):
+    if type(raw) is bool:
         raise ValueError("limit 不能为布尔值")
     parsed = int(raw)
     if parsed < 1 or parsed > max_value:
@@ -107,22 +125,49 @@ def _uuid_or_none(raw: str) -> UUID | None:
     return UUID(cleaned) if _UUID_RE.fullmatch(cleaned) is not None else None
 
 
+def _pick_str(mapping: dict[Any, str], key: Any, fallback: str) -> str:
+    val = mapping.get(key)
+    return fallback if val is None else val
+
+
+def _pick_seq(mapping: dict[Any, list[Any]], key: Any) -> list[Any]:
+    val = mapping.get(key)
+    return [] if val is None else val
+
+
 def _money_str(value: Decimal | None) -> str | None:
     return None if value is None else str(value)
 
 
-def _cite(table: str, row_id: str, field: str, value: object) -> dict[str, Any]:
-    return {
+def _cite(
+    table: str,
+    row_id: str,
+    field: str,
+    value: object,
+    *,
+    entity_label: str = "",
+    label: str = "",
+    summary: str = "",
+    href: str = "",
+) -> dict[str, Any]:
+    out: dict[str, Any] = {
         "table": table,
         "id": row_id,
         "field": field,
         "value": "" if value is None else str(value),
     }
+    if entity_label:
+        out["entityLabel"] = entity_label
+    if label:
+        out["label"] = label
+    if summary:
+        out["summary"] = summary
+    if href:
+        out["href"] = href
+    return out
 
 
-def _resolve_store_filter(
-    session: Session, store_text: str, scope: StoreScope
-) -> Store | None:
+def _resolve_store_filter(session: Session, store_text: str, scope: StoreScope) -> Store | None:
     stmt = apply_store_scope(select(Store), Store.id, scope)
     uid = _uuid_or_none(store_text)
     stmt = stmt.where(Store.id == uid) if uid is not None else stmt.where(Store.name == store_text)
@@ -133,13 +178,35 @@ def _scoped_store_ids(scope: StoreScope) -> frozenset[UUID] | None:
     return None if isinstance(scope, AllStores) else scope
 
 
+def _match_sku_by_keyword(session: Session, scope: StoreScope, keyword: str) -> Sku | None:
+    pat = f"%{keyword}%"
+    stmt = apply_store_scope(select(Sku), Sku.store_id, scope).where(
+        or_(
+            Sku.internal_sku.ilike(pat),
+            Sku.platform_sku.ilike(pat),
+            Sku.title.ilike(pat),
+            Sku.title_en.ilike(pat),
+        )
+    )
+    rows = list(session.scalars(stmt.order_by(Sku.internal_sku.asc()).limit(limit=5)))
+    matched = cast(Sku | None, None)
+    if rows:
+        lowered = keyword.casefold()
+        matched = rows[0]
+        for row in rows:
+            if row.internal_sku.casefold() == lowered or row.platform_sku.casefold() == lowered:
+                matched = row
+                break
+    return matched
+
+
 def query_overview(
     session: Session,
     *,
     principal: Principal,
     permission_service: PermissionService,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """查询跨模块经营、对账与审批概览。"""
+    """查询跨模块经营、对账、库存预警与审批概览。"""
     scope = permission_service.store_scope(principal, "Store")
     stores = list(session.scalars(apply_store_scope(select(Store), Store.id, scope)))
     recon_rows = list(
@@ -149,35 +216,39 @@ def query_overview(
             .limit(10)
         )
     )
-    open_issues_count = int(
-        session.scalar(
-            select(func.count()).select_from(Issue).where(Issue.status == "open")
-        )
-        or 0
+    open_issues_scalar = session.scalar(
+        select(func.count()).select_from(Issue).where(Issue.status == "open")
     )
-    profit_count = int(
-        session.scalar(
-            select(func.count()).select_from(
-                apply_store_scope(select(ProfitSnapshot), ProfitSnapshot.store_id, scope).subquery()
-            )
+    open_issues_count = 0 if open_issues_scalar is None else int(open_issues_scalar)
+    open_order_exc_scalar = session.scalar(
+        select(func.count()).select_from(
+            apply_store_scope(
+                select(OrderException).where(OrderException.status == "open"),
+                OrderException.store_id,
+                scope,
+            ).subquery()
         )
-        or 0
     )
-    pending_approvals = int(
-        session.scalar(
-            select(func.count()).select_from(Approval).where(Approval.state == "pending")
+    open_order_exc_count = 0 if open_order_exc_scalar is None else int(open_order_exc_scalar)
+    profit_scalar = session.scalar(
+        select(func.count()).select_from(
+            apply_store_scope(select(ProfitSnapshot), ProfitSnapshot.store_id, scope).subquery()
         )
-        or 0
     )
-    import_count = int(session.scalar(select(func.count()).select_from(ImportBatch)) or 0)
+    profit_count = 0 if profit_scalar is None else int(profit_scalar)
+    pending_scalar = session.scalar(
+        select(func.count()).select_from(Approval).where(Approval.state == "pending")
+    )
+    pending_approvals = 0 if pending_scalar is None else int(pending_scalar)
+    import_scalar = session.scalar(select(func.count()).select_from(ImportBatch))
+    import_count = 0 if import_scalar is None else int(import_scalar)
+
     store_name_by_id = {s.id: s.name for s in stores}
     latest_recons = [
         {
             "id": str(r.id),
             "store": (
-                store_name_by_id[r.store_id]
-                if r.store_id in store_name_by_id
-                else str(r.store_id)
+                store_name_by_id[r.store_id] if r.store_id in store_name_by_id else str(r.store_id)
             ),
             "period": r.period,
             "status": r.status,
@@ -188,7 +259,16 @@ def query_overview(
         for r in recon_rows
     ]
     cites = [
-        _cite("recon_run", str(r.id), "groups_matched", str(r.groups_matched))
+        _cite(
+            "recon_run",
+            str(r.id),
+            "groups_matched",
+            str(r.groups_matched),
+            entity_label="对账运行",
+            label=f"{_pick_str(store_name_by_id, r.store_id, str(r.store_id))} · {r.period}",
+            summary=f"已匹配 {r.groups_matched}/{r.groups_total} 组",
+            href=f"/finance/recon/{r.id}",
+        )
         for r in recon_rows[:5]
     ]
     return {
@@ -198,6 +278,7 @@ def query_overview(
         ],
         "latestReconRuns": latest_recons,
         "openIssuesCount": open_issues_count,
+        "openOrderExceptionsCount": open_order_exc_count,
         "profitSnapshotCount": profit_count,
         "pendingApprovalsCount": pending_approvals,
         "importBatchCount": import_count,
@@ -227,7 +308,19 @@ def query_stores(
         }
         for s in stores
     ]
-    cites = [_cite("store", str(s.id), "name", s.name) for s in stores]
+    cites = [
+        _cite(
+            "store",
+            str(s.id),
+            "name",
+            s.name,
+            entity_label="店铺渠道",
+            label=s.name,
+            summary=f"平台: {s.platform} / 币种: {s.currency}",
+            href=f"/orders/channels?q={s.name}",
+        )
+        for s in stores
+    ]
     return {"items": items}, cites
 
 
@@ -264,7 +357,19 @@ def query_recon_list(
         }
         for r in rows
     ]
-    cites = [_cite("recon_run", str(r.id), "groups_matched", str(r.groups_matched)) for r in rows]
+    cites = [
+        _cite(
+            "recon_run",
+            str(r.id),
+            "groups_matched",
+            str(r.groups_matched),
+            entity_label="对账运行",
+            label=f"{_pick_str(stores, r.store_id, str(r.store_id))} · {r.period}",
+            summary=f"总组数 {r.groups_total}，已匹配 {r.groups_matched}",
+            href=f"/finance/recon/{r.id}",
+        )
+        for r in rows
+    ]
     return {"items": items}, cites
 
 
@@ -275,6 +380,7 @@ def query_profit_list(
     permission_service: PermissionService,
     store_name: str | None,
     period: str | None,
+    sku: str | None,
     limit: int,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """按可见范围与可选筛选列出 SKU 利润快照。"""
@@ -287,6 +393,10 @@ def query_profit_list(
         stmt = stmt.where(ProfitSnapshot.store_id == store_row.id)
     if period is not None:
         stmt = stmt.where(ProfitSnapshot.period == period)
+    if sku is not None:
+        matched_sku = _match_sku_by_keyword(session, scope, sku)
+        needle = matched_sku.internal_sku if matched_sku is not None else sku
+        stmt = stmt.where(ProfitSnapshot.internal_sku.ilike(f"%{needle}%"))
     rows = list(
         session.scalars(
             stmt.order_by(ProfitSnapshot.period.desc(), ProfitSnapshot.internal_sku.asc()).limit(
@@ -298,19 +408,40 @@ def query_profit_list(
     items = [
         {
             "id": str(r.id),
+            "storeId": str(r.store_id),
             "store": stores[r.store_id] if r.store_id in stores else str(r.store_id),
             "period": r.period,
             "internalSku": r.internal_sku,
+            "qtySold": r.qty_sold,
+            "qtyRefunded": r.qty_refunded,
             "revenue": _money_str(r.revenue),
+            "cogs": _money_str(r.cogs),
+            "freight": _money_str(r.freight),
             "fees": _money_str(r.fees),
             "refunds": _money_str(r.refunds),
+            "ads": _money_str(r.ads),
             "profit": _money_str(r.profit),
             "currency": r.currency,
             "status": r.status,
         }
         for r in rows
     ]
-    cites = [_cite("profit_snapshot", str(r.id), "profit", _money_str(r.profit)) for r in rows]
+    cites = [
+        _cite(
+            "profit_snapshot",
+            str(r.id),
+            "profit",
+            _money_str(r.profit),
+            entity_label="SKU 利润快照",
+            label=f"{r.internal_sku} ({r.period})",
+            summary=(
+                f"{_pick_str(stores, r.store_id, str(r.store_id))} · "
+                f"收入 {r.revenue} / 利润 {r.profit} {r.currency}"
+            ),
+            href=f"/finance/profit/sku/{r.internal_sku}?storeId={r.store_id}",
+        )
+        for r in rows
+    ]
     return {"items": items}, cites
 
 
@@ -323,41 +454,114 @@ def query_orders(
     sku: str | None,
     store_name: str | None,
     status: str | None,
+    exceptions_only: bool,
     limit: int,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """查询可见店铺的销售订单与平台订单行。"""
+    """查询可见店铺的销售订单、明细行与异常订单记录。"""
     scope = permission_service.store_scope(principal, "SalesOrder")
+    stores_map = {s.id: s.name for s in session.scalars(select(Store))}
+
+    resolved_sku_code = cast(str | None, None)
+    if sku is not None:
+        matched_sku = _match_sku_by_keyword(session, scope, sku)
+        resolved_sku_code = matched_sku.internal_sku if matched_sku is not None else sku
+
     so_stmt = apply_store_scope(select(SalesOrder), SalesOrder.store_id, scope)
     ol_stmt = apply_store_scope(select(OrderLine), OrderLine.store_id, scope)
+    exc_stmt = apply_store_scope(select(OrderException), OrderException.store_id, scope)
+
     if store_name is not None:
         store_row = _resolve_store_filter(session, store_name, scope)
         if store_row is None:
             raise LookupError(f"未找到可见店铺: {store_name}")
         so_stmt = so_stmt.where(SalesOrder.store_id == store_row.id)
         ol_stmt = ol_stmt.where(OrderLine.store_id == store_row.id)
+        exc_stmt = exc_stmt.where(OrderException.store_id == store_row.id)
+
     if order_no is not None:
-        so_stmt = so_stmt.where(SalesOrder.order_no.ilike(f"%{order_no}%"))
-        ol_stmt = ol_stmt.where(OrderLine.platform_order_id.ilike(f"%{order_no}%"))
+        pat_no = f"%{order_no}%"
+        so_stmt = so_stmt.where(SalesOrder.order_no.ilike(pat_no))
+        ol_stmt = ol_stmt.where(OrderLine.platform_order_id.ilike(pat_no))
+        matched_order_ids = list(
+            session.scalars(select(SalesOrder.id).where(SalesOrder.order_no.ilike(pat_no)))
+        )
+        if matched_order_ids:
+            exc_stmt = exc_stmt.where(OrderException.order_id.in_(matched_order_ids))
+        else:
+            exc_stmt = exc_stmt.where(OrderException.kind.ilike(pat_no))
+
     if status is not None:
         so_stmt = so_stmt.where(SalesOrder.status == status)
-    if sku is not None:
-        ol_stmt = ol_stmt.where(OrderLine.platform_sku.ilike(f"%{sku}%"))
+        exc_stmt = exc_stmt.where(OrderException.status == status)
 
-    sales_orders = list(
-        session.scalars(so_stmt.order_by(SalesOrder.ordered_at.desc()).limit(limit))
+    if resolved_sku_code is not None:
+        sku_pat = f"%{resolved_sku_code}%"
+        orig_pat = f"%{sku}%" if sku is not None else sku_pat
+        ol_stmt = ol_stmt.where(
+            or_(OrderLine.platform_sku.ilike(orig_pat), OrderLine.platform_sku.ilike(sku_pat))
+        )
+        so_line_order_ids = list(
+            session.scalars(
+                select(SalesOrderLine.order_id).where(
+                    or_(
+                        SalesOrderLine.internal_sku.ilike(sku_pat),
+                        SalesOrderLine.title.ilike(orig_pat),
+                    )
+                )
+            )
+        )
+        if so_line_order_ids:
+            so_stmt = so_stmt.where(SalesOrder.id.in_(so_line_order_ids))
+            exc_stmt = exc_stmt.where(OrderException.order_id.in_(so_line_order_ids))
+
+    sales_orders = (
+        []
+        if exceptions_only
+        else list(session.scalars(so_stmt.order_by(SalesOrder.ordered_at.desc()).limit(limit)))
     )
-    order_lines = list(
-        session.scalars(ol_stmt.order_by(OrderLine.order_date.desc()).limit(limit))
+    order_lines = (
+        []
+        if exceptions_only
+        else list(session.scalars(ol_stmt.order_by(OrderLine.order_date.desc()).limit(limit)))
     )
+    exceptions = list(
+        session.scalars(exc_stmt.order_by(OrderException.created_at.desc()).limit(limit))
+    )
+
+    order_id_set = {o.id for o in sales_orders} | {e.order_id for e in exceptions}
+    orders_by_id: dict[UUID, SalesOrder] = {}
+    if order_id_set:
+        for ord_row in session.scalars(select(SalesOrder).where(SalesOrder.id.in_(order_id_set))):
+            orders_by_id[ord_row.id] = ord_row
+
+    lines_by_order: dict[UUID, list[SalesOrderLine]] = {}
+    if order_id_set:
+        for ln in session.scalars(
+            select(SalesOrderLine).where(SalesOrderLine.order_id.in_(order_id_set))
+        ):
+            if ln.order_id not in lines_by_order:
+                lines_by_order[ln.order_id] = []
+            lines_by_order[ln.order_id].append(ln)
+
     so_items = [
         {
             "id": str(o.id),
             "orderNo": o.order_no,
+            "store": stores_map[o.store_id] if o.store_id in stores_map else str(o.store_id),
             "status": o.status,
             "fulfillment": o.fulfillment,
             "orderedAt": o.ordered_at.isoformat(),
             "currency": o.currency,
             "refundAmount": _money_str(o.refund_amount_minor),
+            "lines": [
+                {
+                    "internalSku": ln.internal_sku,
+                    "title": ln.title,
+                    "qty": ln.qty,
+                    "unitPrice": _money_str(ln.unit_price_amount),
+                }
+                for ln in _pick_seq(lines_by_order, o.id)
+            ],
         }
         for o in sales_orders
     ]
@@ -373,12 +577,75 @@ def query_orders(
         }
         for line in order_lines
     ]
-    cites = [
-        _cite("order_line", str(line.id), "item_price", _money_str(line.item_price))
-        for line in order_lines[:10]
+    exc_items = [
+        {
+            "id": str(ex.id),
+            "orderId": str(ex.order_id),
+            "orderNo": (
+                orders_by_id[ex.order_id].order_no
+                if ex.order_id in orders_by_id
+                else str(ex.order_id)
+            ),
+            "store": stores_map[ex.store_id] if ex.store_id in stores_map else str(ex.store_id),
+            "kind": ex.kind,
+            "status": ex.status,
+            "tags": ex.tags_json,
+            "resolutionNote": ex.resolution_note,
+            "createdAt": ex.created_at.isoformat(),
+        }
+        for ex in exceptions
     ]
-    cites.extend(_cite("sales_order", str(o.id), "order_no", o.order_no) for o in sales_orders[:10])
-    return {"salesOrders": so_items, "orderLines": ol_items}, cites
+
+    cites: list[dict[str, Any]] = []
+    for ex in exceptions[:10]:
+        ord_no = (
+            orders_by_id[ex.order_id].order_no if ex.order_id in orders_by_id else str(ex.order_id)
+        )
+        cites.append(
+            _cite(
+                "order_exception",
+                str(ex.id),
+                "kind",
+                ex.kind,
+                entity_label="异常订单",
+                label=f"{ord_no} · {ex.kind}",
+                summary=ex.resolution_note
+                if ex.resolution_note is not None
+                else f"状态: {ex.status}",
+                href=f"/orders/exceptions?q={ord_no}",
+            )
+        )
+    for o in sales_orders[:10]:
+        cites.append(
+            _cite(
+                "sales_order",
+                str(o.id),
+                "order_no",
+                o.order_no,
+                entity_label="销售订单",
+                label=o.order_no,
+                summary=f"状态: {o.status} / 履约: {o.fulfillment} / 币种: {o.currency}",
+                href=f"/orders/{o.id}",
+            )
+        )
+    for line in order_lines[:10]:
+        cites.append(
+            _cite(
+                "order_line",
+                str(line.id),
+                "item_price",
+                _money_str(line.item_price),
+                entity_label="平台订单行",
+                label=f"{line.platform_order_id} · {line.platform_sku}",
+                summary=f"数量 {line.qty}，单价 {line.item_price} {line.currency}",
+                href=f"/orders?q={line.platform_order_id}",
+            )
+        )
+    return {
+        "salesOrders": so_items,
+        "orderLines": ol_items,
+        "orderExceptions": exc_items,
+    }, cites
 
 
 def query_settlements(
@@ -429,9 +696,31 @@ def query_settlements(
                 for ln in lines
             ],
         }
-        cites = [_cite("settlement", str(row.id), "total", _money_str(row.total))]
+        cites = [
+            _cite(
+                "settlement",
+                str(row.id),
+                "total",
+                _money_str(row.total),
+                entity_label="平台结算单",
+                label=row.external_id,
+                summary=f"净额: {row.total} {row.currency} / 状态: {row.status}",
+                href=f"/finance/settlements/{row.id}",
+            )
+        ]
         cites.extend(
-            _cite("settlement_line", str(ln.id), "amount", _money_str(ln.amount))
+            _cite(
+                "settlement_line",
+                str(ln.id),
+                "amount",
+                _money_str(ln.amount),
+                entity_label="结算明细行",
+                label=(
+                    f"{ln.order_id if ln.order_id else row.external_id} · {ln.transaction_type}"
+                ),
+                summary=f"金额: {ln.amount} {row.currency}",
+                href=f"/finance/settlements/{row.id}",
+            )
             for ln in lines[:10]
         )
         return data, cites
@@ -450,7 +739,19 @@ def query_settlements(
         }
         for r in rows
     ]
-    cites = [_cite("settlement", str(r.id), "total", _money_str(r.total)) for r in rows]
+    cites = [
+        _cite(
+            "settlement",
+            str(r.id),
+            "total",
+            _money_str(r.total),
+            entity_label="平台结算单",
+            label=r.external_id,
+            summary=f"总额: {r.total} {r.currency} ({r.period_start}~{r.period_end})",
+            href=f"/finance/settlements/{r.id}",
+        )
+        for r in rows
+    ]
     return {"items": items}, cites
 
 
@@ -485,6 +786,7 @@ def query_vouchers(
                 .order_by(VoucherLine.line_no.asc())
             )
         )
+        v_label = row.voucher_no if row.voucher_no is not None else str(row.id)
         return {
             "id": str(row.id),
             "voucherNo": row.voucher_no,
@@ -505,8 +807,16 @@ def query_vouchers(
                 for ln in lines
             ],
         }, [
-            _cite("voucher", str(row.id), "total_debit", _money_str(row.total_debit)),
-            _cite("voucher", str(row.id), "total_credit", _money_str(row.total_credit)),
+            _cite(
+                "voucher",
+                str(row.id),
+                "total_debit",
+                _money_str(row.total_debit),
+                entity_label="会计凭证",
+                label=v_label,
+                summary=f"期间 {row.period} · 借贷合计 {row.total_debit} {row.currency}",
+                href=f"/finance/vouchers/{row.id}",
+            )
         ]
 
     if period is not None:
@@ -527,7 +837,19 @@ def query_vouchers(
         }
         for v in rows
     ]
-    cites = [_cite("voucher", str(v.id), "total_debit", _money_str(v.total_debit)) for v in rows]
+    cites = [
+        _cite(
+            "voucher",
+            str(v.id),
+            "total_debit",
+            _money_str(v.total_debit),
+            entity_label="会计凭证",
+            label=v.voucher_no if v.voucher_no is not None else str(v.id),
+            summary=f"期间 {v.period} · 金额 {v.total_debit} {v.currency} ({v.state})",
+            href=f"/finance/vouchers/{v.id}",
+        )
+        for v in rows
+    ]
     return {"items": items}, cites
 
 
@@ -547,7 +869,19 @@ def query_approvals(
     if Role.ADMIN.value not in principal.roles and principal.effective_user_id is not None:
         sug_stmt = sug_stmt.where(AgentSuggestion.on_behalf_of == principal.effective_user_id)
     suggestions = list(session.scalars(sug_stmt))
-    cites = [_cite("approval", str(a.id), "state", a.state) for a in approvals[:10]]
+    cites = [
+        _cite(
+            "approval",
+            str(a.id),
+            "state",
+            a.state,
+            entity_label="审批单",
+            label=f"{a.target_type} ({a.state})",
+            summary=f"风险等级: {a.risk_tier} · 发起人: {a.requested_by}",
+            href=f"/approvals/{a.id}",
+        )
+        for a in approvals[:10]
+    ]
     return {
         "approvals": [
             {
@@ -583,7 +917,7 @@ def query_catalog(
     q: str | None,
     limit: int,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """查询商品 SKU、品牌与在售 Listing。"""
+    """查询商品 SKU、品牌、类目与在售 Listing。"""
     scope = permission_service.store_scope(principal, "Sku")
     sku_stmt = apply_store_scope(select(Sku), Sku.store_id, scope)
     listing_stmt = apply_store_scope(select(Listing), Listing.store_id, scope)
@@ -591,7 +925,12 @@ def query_catalog(
     if q is not None:
         pat = f"%{q}%"
         sku_stmt = sku_stmt.where(
-            or_(Sku.internal_sku.ilike(pat), Sku.platform_sku.ilike(pat), Sku.title.ilike(pat))
+            or_(
+                Sku.internal_sku.ilike(pat),
+                Sku.platform_sku.ilike(pat),
+                Sku.title.ilike(pat),
+                Sku.title_en.ilike(pat),
+            )
         )
         listing_stmt = listing_stmt.where(
             or_(Listing.platform_sku.ilike(pat), Listing.asin.ilike(pat))
@@ -599,8 +938,21 @@ def query_catalog(
         brand_stmt = brand_stmt.where(Brand.name.ilike(pat))
     skus = list(session.scalars(sku_stmt.order_by(Sku.internal_sku.asc()).limit(limit)))
     brands = list(session.scalars(brand_stmt.order_by(Brand.name.asc()).limit(limit)))
+    categories = list(session.scalars(select(Category).order_by(Category.name.asc()).limit(limit)))
     listings = list(session.scalars(listing_stmt.order_by(Listing.platform_sku.asc()).limit(limit)))
-    cites = [_cite("sku", str(s.id), "internal_sku", s.internal_sku) for s in skus[:10]]
+    cites = [
+        _cite(
+            "sku",
+            str(s.id),
+            "internal_sku",
+            s.internal_sku,
+            entity_label="商品 SKU",
+            label=f"{s.internal_sku} · {s.title}",
+            summary=f"平台编码: {s.platform_sku} · 状态: {'启用' if s.active else '停用'}",
+            href=f"/catalog/skus/{s.id}",
+        )
+        for s in skus[:10]
+    ]
     return {
         "skus": [
             {
@@ -608,11 +960,13 @@ def query_catalog(
                 "internalSku": s.internal_sku,
                 "platformSku": s.platform_sku,
                 "title": s.title,
+                "titleEn": s.title_en,
                 "active": s.active,
             }
             for s in skus
         ],
         "brands": [{"id": str(b.id), "name": b.name, "active": b.active} for b in brands],
+        "categories": [{"id": str(c.id), "name": c.name, "active": c.active} for c in categories],
         "listings": [
             {
                 "id": str(li.id),
@@ -633,18 +987,54 @@ def query_inventory(
     q: str | None,
     limit: int,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """查询仓库与当前 SKU 库存结存。"""
+    """查询仓库、库存结存与库存预警。"""
     warehouses = list(
         session.scalars(select(Warehouse).order_by(Warehouse.name.asc()).limit(limit))
     )
     wh_names = {w.id: w.name for w in warehouses}
     bal_stmt = select(StockBalance)
+    alert_stmt = select(InventoryAlert)
     if q is not None:
-        bal_stmt = bal_stmt.where(StockBalance.internal_sku.ilike(f"%{q}%"))
+        pat = f"%{q}%"
+        bal_stmt = bal_stmt.where(StockBalance.internal_sku.ilike(pat))
+        alert_stmt = alert_stmt.where(InventoryAlert.internal_sku.ilike(pat))
     balances = list(
         session.scalars(bal_stmt.order_by(StockBalance.internal_sku.asc()).limit(limit))
     )
-    cites = [_cite("stock_balance", str(b.id), "on_hand", str(b.on_hand)) for b in balances[:10]]
+    alerts = list(
+        session.scalars(alert_stmt.order_by(InventoryAlert.created_at.desc()).limit(limit))
+    )
+    cites = [
+        _cite(
+            "stock_balance",
+            str(b.id),
+            "on_hand",
+            str(b.on_hand),
+            entity_label="库存结存",
+            label=(
+                f"{b.internal_sku} @ {_pick_str(wh_names, b.warehouse_id, str(b.warehouse_id))}"
+            ),
+            summary=(
+                f"可用 {b.on_hand} 件 / 预占 {b.reserved} 件 / "
+                f"货值 {b.balance_amount_minor} {b.currency}"
+            ),
+            href=f"/inventory/on-hand?q={b.internal_sku}",
+        )
+        for b in balances[:10]
+    ]
+    for al in alerts[:5]:
+        cites.append(
+            _cite(
+                "inventory_alert",
+                str(al.id),
+                "kind",
+                al.kind,
+                entity_label="库存预警",
+                label=f"{al.internal_sku} · {al.kind}",
+                summary=f"当前 {al.current_qty} / 阈值 {al.threshold_qty}",
+                href=f"/inventory/alerts?q={al.internal_sku}",
+            )
+        )
     return {
         "warehouses": [
             {
@@ -670,6 +1060,22 @@ def query_inventory(
             }
             for b in balances
         ],
+        "alerts": [
+            {
+                "id": str(al.id),
+                "warehouse": (
+                    wh_names[al.warehouse_id]
+                    if al.warehouse_id in wh_names
+                    else str(al.warehouse_id)
+                ),
+                "internalSku": al.internal_sku,
+                "kind": al.kind,
+                "status": al.status,
+                "currentQty": al.current_qty,
+                "thresholdQty": al.threshold_qty,
+            }
+            for al in alerts
+        ],
     }, cites
 
 
@@ -691,7 +1097,16 @@ def query_procurement(
         po_stmt = po_stmt.where(PurchaseOrder.status == status)
     orders = list(session.scalars(po_stmt.order_by(PurchaseOrder.created_at.desc()).limit(limit)))
     cites = [
-        _cite("purchase_order", str(po.id), "total_amount", _money_str(po.total_amount))
+        _cite(
+            "purchase_order",
+            str(po.id),
+            "total_amount",
+            _money_str(po.total_amount),
+            entity_label="采购订单",
+            label=(f"{_pick_str(sup_names, po.supplier_id, str(po.supplier_id))} ({po.status})"),
+            summary=f"总额: {po.total_amount} {po.currency}",
+            href=f"/procurement/orders/{po.id}",
+        )
         for po in orders[:10]
     ]
     return {
@@ -750,7 +1165,19 @@ def query_kb(
         qa_stmt = qa_stmt.where(or_(KbQaPair.question.ilike(pat), KbQaPair.answer_md.ilike(pat)))
     pages = list(session.scalars(page_stmt.order_by(KbPage.updated_at.desc()).limit(limit)))
     qa_pairs = list(session.scalars(qa_stmt.order_by(KbQaPair.updated_at.desc()).limit(limit)))
-    cites = [_cite("kb_page", str(p.id), "title", p.title) for p in pages[:5]]
+    cites = [
+        _cite(
+            "kb_page",
+            str(p.id),
+            "title",
+            p.title,
+            entity_label="知识库文档",
+            label=p.title,
+            summary=p.content_md[:120],
+            href="/kb",
+        )
+        for p in pages[:5]
+    ]
     return {
         "pages": [
             {
@@ -811,7 +1238,7 @@ def dry_run_action(
     principal: Principal,
     action_id: str,
 ) -> dict[str, Any]:
-    """预演动作权限校验、风险档与 AI 执行策略。"""
+    """预演动作权限校验、风险等级与 AI 执行策略。"""
     action_def = catalog.action_by_id.get(action_id)
     if action_def is None:
         return {
@@ -871,7 +1298,21 @@ def query_lineage(session: Session, ref_id: str) -> tuple[dict[str, Any], list[d
                 "status": batch.status,
                 "importedAt": batch.imported_at.isoformat(),
             }
-            cites.append(_cite("import_batch", str(batch.id), "file_name", batch.file_name))
+            sha_short = batch.file_sha256[:12] if batch.file_sha256 is not None else "-"
+            cites.append(
+                _cite(
+                    "import_batch",
+                    str(batch.id),
+                    "file_name",
+                    batch.file_name,
+                    entity_label="导入批次",
+                    label=batch.file_name,
+                    summary=(
+                        f"连接器 {batch.connector_id} · {batch.row_count} 行 · SHA256 {sha_short}"
+                    ),
+                    href=f"/finance/imports/{batch.id}",
+                )
+            )
 
         issue = session.get(Issue, parsed)
         if issue is not None:
@@ -881,7 +1322,18 @@ def query_lineage(session: Session, ref_id: str) -> tuple[dict[str, Any], list[d
                 "status": issue.status,
                 "detail": issue.detail_json,
             }
-            cites.append(_cite("issue", str(issue.id), "kind", issue.kind))
+            cites.append(
+                _cite(
+                    "issue",
+                    str(issue.id),
+                    "kind",
+                    issue.kind,
+                    entity_label="对账异常",
+                    label=issue.kind,
+                    summary=f"严重度 {issue.severity} / 状态 {issue.status}",
+                    href=f"/finance/issues/{issue.id}",
+                )
+            )
 
         settlement = session.get(Settlement, parsed)
         if settlement is not None:
@@ -893,7 +1345,16 @@ def query_lineage(session: Session, ref_id: str) -> tuple[dict[str, Any], list[d
                 "fileName": batch_row.file_name if batch_row is not None else None,
             }
             cites.append(
-                _cite("settlement", str(settlement.id), "external_id", settlement.external_id)
+                _cite(
+                    "settlement",
+                    str(settlement.id),
+                    "external_id",
+                    settlement.external_id,
+                    entity_label="平台结算单",
+                    label=settlement.external_id,
+                    summary=f"来源文件: {batch_row.file_name if batch_row is not None else '-'}",
+                    href=f"/finance/settlements/{settlement.id}",
+                )
             )
 
         recon = session.get(ReconRun, parsed)
@@ -906,7 +1367,19 @@ def query_lineage(session: Session, ref_id: str) -> tuple[dict[str, Any], list[d
                 "groupsMatched": recon.groups_matched,
             }
             cites.append(
-                _cite("recon_run", str(recon.id), "rule_set_version", recon.rule_set_version)
+                _cite(
+                    "recon_run",
+                    str(recon.id),
+                    "rule_set_version",
+                    recon.rule_set_version,
+                    entity_label="对账运行",
+                    label=f"对账运行 · {recon.period}",
+                    summary=(
+                        f"规则版本 {recon.rule_set_version}"
+                        f" · 匹配 {recon.groups_matched}/{recon.groups_total}"
+                    ),
+                    href=f"/finance/recon/{recon.id}",
+                )
             )
 
     audit_rows = list(
@@ -931,6 +1404,373 @@ def query_lineage(session: Session, ref_id: str) -> tuple[dict[str, Any], list[d
     return provenance, cites
 
 
+_ROUTE_TARGET_META: dict[str, tuple[str, str, str]] = {
+    "dashboard": ("/", "system:read", "经营总览"),
+    "sku_list": ("/catalog/skus", "item:read", "商品 SKU 列表"),
+    "brands": ("/catalog/brands", "brand:read", "品牌管理"),
+    "categories": ("/catalog/categories", "item_group:read", "商品类目"),
+    "profit": ("/finance/profit", "sku.margin:read", "SKU 利润分析"),
+    "orders": ("/orders", "sales_order:read", "销售订单列表"),
+    "order_exceptions": ("/orders/exceptions", "sales_order:read", "异常订单处理"),
+    "finance_issues": ("/finance/issues", "system:read", "对账与财务异常"),
+    "recon": ("/finance/recon", "system:read", "对账运行总览"),
+    "settlements": ("/finance/settlements", "payment_reconciliation:read", "平台结算单"),
+    "vouchers": ("/finance/vouchers", "journal_entry:read", "财务凭证"),
+    "inventory": ("/inventory/on-hand", "stock_ledger:read", "库存结存"),
+    "inventory_alerts": ("/inventory/alerts", "stock_ledger:read", "库存预警"),
+    "warehouses": ("/inventory/warehouses", "warehouse:read", "仓库管理"),
+    "purchase_orders": ("/procurement/orders", "purchase_order:read", "采购订单"),
+    "suppliers": ("/procurement/suppliers", "supplier:read", "供应商管理"),
+    "approvals": ("/approvals", "approval:read", "审批中心"),
+    "suggestions": ("/approvals/agent-suggestions", "approval:read", "智能体建议"),
+    "ads": ("/ads/campaigns", "system:read", "广告活动"),
+    "crm": ("/crm/customers", "system:read", "CRM 客户"),
+    "kb": ("/kb", "document:read", "企业知识库"),
+}
+
+
+def execute_ui_command(
+    session: Session,
+    *,
+    principal: Principal,
+    permission_service: PermissionService,
+    arguments: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """页面助理前端控制工具：解析业务语义并输出可执行的页面跳转或表单预填指令。"""
+    command_raw = arg_text(arguments, "command")
+    command = "navigate" if command_raw is None else command_raw
+
+    if command == "open_form":
+        form_target_raw = arg_text(arguments, "formTarget")
+        form_target = "sku" if form_target_raw is None else form_target_raw
+        raw_fields = (
+            arguments["fields"]
+            if "fields" in arguments and type(arguments["fields"]) is dict
+            else {}
+        )
+        enriched_fields: dict[str, Any] = dict(raw_fields)
+
+        if form_target == "sku":
+            permission_service.require(principal, "item:create")
+            if "brandName" in raw_fields and raw_fields["brandName"] is not None:
+                b_name = str(raw_fields["brandName"]).strip()
+                brand_row = session.scalar(
+                    select(Brand).where(Brand.name.ilike(f"%{b_name}%")).limit(1)
+                )
+                if brand_row is not None:
+                    enriched_fields["brandId"] = str(brand_row.id)
+            if "categoryName" in raw_fields and raw_fields["categoryName"] is not None:
+                c_name = str(raw_fields["categoryName"]).strip()
+                cat_row = session.scalar(
+                    select(Category).where(Category.name.ilike(f"%{c_name}%")).limit(1)
+                )
+                if cat_row is not None:
+                    enriched_fields["categoryId"] = str(cat_row.id)
+            ui_action: dict[str, Any] = {
+                "type": "open_form",
+                "href": "/catalog/skus",
+                "formTarget": "sku",
+                "title": "商品管理 · 已打开新建商品表单并预填信息",
+                "fields": enriched_fields,
+            }
+            return {"ok": True, "uiAction": ui_action}, []
+
+        if form_target == "brand":
+            permission_service.require(principal, "brand:create")
+            ui_action = {
+                "type": "open_form",
+                "href": "/catalog/brands",
+                "formTarget": "brand",
+                "title": "品牌管理 · 已打开新建品牌表单并预填信息",
+                "fields": enriched_fields,
+            }
+            return {"ok": True, "uiAction": ui_action}, []
+
+        if form_target == "supplier":
+            permission_service.require(principal, "supplier:create")
+            ui_action = {
+                "type": "open_form",
+                "href": "/procurement/suppliers",
+                "formTarget": "supplier",
+                "title": "供应商管理 · 已打开新建供应商表单并预填信息",
+                "fields": enriched_fields,
+            }
+            return {"ok": True, "uiAction": ui_action}, []
+
+        if form_target == "warehouse":
+            permission_service.require(principal, "warehouse:create")
+            ui_action = {
+                "type": "open_form",
+                "href": "/inventory/warehouses",
+                "formTarget": "warehouse",
+                "title": "仓库管理 · 已打开新建仓库表单并预填信息",
+                "fields": enriched_fields,
+            }
+            return {"ok": True, "uiAction": ui_action}, []
+
+        raise ValueError(f"不支持的表单协同目标 formTarget: {form_target}")
+
+    if command != "navigate":
+        raise ValueError(f"不支持的页面控制指令 command: {command}")
+
+    target_raw = arg_text(arguments, "target")
+    if target_raw is None:
+        raise ValueError("crosserp_ui navigate 缺少必填参数 target")
+    keyword = arg_text(arguments, "keyword")
+    record_id = arg_text(arguments, "recordId")
+    scope = permission_service.store_scope(principal, "SalesOrder")
+
+    if target_raw.startswith("/") and ".." not in target_raw and "//" not in target_raw:
+        permission_service.require(principal, "system:read")
+        ui_action = {
+            "type": "navigate",
+            "href": target_raw,
+            "title": "站内页面跳转",
+            "keyword": keyword,
+            "selectedId": record_id,
+        }
+        return {"ok": True, "uiAction": ui_action}, []
+
+    if target_raw == "sku_detail":
+        permission_service.require(principal, "item:read")
+        sku_scope = permission_service.store_scope(principal, "Sku")
+        matched_sku = cast(Sku | None, None)
+        if record_id is not None and _uuid_or_none(record_id) is not None:
+            matched_sku = session.scalar(
+                apply_store_scope(select(Sku), Sku.store_id, sku_scope).where(
+                    Sku.id == _uuid_or_none(record_id)
+                )
+            )
+        elif keyword is not None:
+            matched_sku = _match_sku_by_keyword(session, sku_scope, keyword)
+        if matched_sku is not None:
+            ui_action = {
+                "type": "navigate",
+                "href": f"/catalog/skus/{matched_sku.id}",
+                "title": f"商品详情 · {matched_sku.internal_sku} {matched_sku.title}",
+                "keyword": matched_sku.internal_sku,
+                "selectedId": str(matched_sku.id),
+            }
+            return {"ok": True, "uiAction": ui_action}, [
+                _cite(
+                    "sku",
+                    str(matched_sku.id),
+                    "internal_sku",
+                    matched_sku.internal_sku,
+                    entity_label="商品 SKU",
+                    label=f"{matched_sku.internal_sku} · {matched_sku.title}",
+                    href=f"/catalog/skus/{matched_sku.id}",
+                )
+            ]
+        fallback_href = f"/catalog/skus?q={keyword}" if keyword is not None else "/catalog/skus"
+        return {
+            "ok": True,
+            "uiAction": {
+                "type": "navigate",
+                "href": fallback_href,
+                "title": "商品 SKU 列表",
+                "keyword": keyword,
+                "selectedId": None,
+            },
+        }, []
+
+    if target_raw == "sku_profit":
+        permission_service.require(principal, "sku.margin:read")
+        sku_scope = permission_service.store_scope(principal, "Sku")
+        matched_sku = (
+            _match_sku_by_keyword(session, sku_scope, keyword) if keyword is not None else None
+        )
+        if matched_sku is not None:
+            store_q = f"?storeId={matched_sku.store_id}" if matched_sku.store_id is not None else ""
+            href = f"/finance/profit/sku/{matched_sku.internal_sku}{store_q}"
+            return {
+                "ok": True,
+                "uiAction": {
+                    "type": "navigate",
+                    "href": href,
+                    "title": f"单品利润与销售来源 · {matched_sku.internal_sku} {matched_sku.title}",
+                    "keyword": matched_sku.internal_sku,
+                    "selectedId": str(matched_sku.id),
+                },
+            }, [
+                _cite(
+                    "sku",
+                    str(matched_sku.id),
+                    "internal_sku",
+                    matched_sku.internal_sku,
+                    entity_label="SKU 利润详情",
+                    label=f"{matched_sku.internal_sku} · {matched_sku.title}",
+                    href=href,
+                )
+            ]
+        href = f"/finance/profit?q={keyword}" if keyword is not None else "/finance/profit"
+        return {
+            "ok": True,
+            "uiAction": {
+                "type": "navigate",
+                "href": href,
+                "title": "SKU 利润分析",
+                "keyword": keyword,
+                "selectedId": None,
+            },
+        }, []
+
+    if target_raw == "order_detail":
+        permission_service.require(principal, "sales_order:read")
+        ord_row = cast(SalesOrder | None, None)
+        if record_id is not None and _uuid_or_none(record_id) is not None:
+            ord_row = session.scalar(
+                apply_store_scope(select(SalesOrder), SalesOrder.store_id, scope).where(
+                    SalesOrder.id == _uuid_or_none(record_id)
+                )
+            )
+        elif keyword is not None:
+            ord_row = session.scalar(
+                apply_store_scope(select(SalesOrder), SalesOrder.store_id, scope).where(
+                    SalesOrder.order_no.ilike(f"%{keyword}%")
+                )
+            )
+        if ord_row is not None:
+            href = f"/orders/{ord_row.id}"
+            return {
+                "ok": True,
+                "uiAction": {
+                    "type": "navigate",
+                    "href": href,
+                    "title": f"销售订单详情 · {ord_row.order_no}",
+                    "keyword": ord_row.order_no,
+                    "selectedId": str(ord_row.id),
+                },
+            }, [
+                _cite(
+                    "sales_order",
+                    str(ord_row.id),
+                    "order_no",
+                    ord_row.order_no,
+                    entity_label="销售订单",
+                    label=ord_row.order_no,
+                    href=href,
+                )
+            ]
+        href = f"/orders?q={keyword}" if keyword is not None else "/orders"
+        return {
+            "ok": True,
+            "uiAction": {
+                "type": "navigate",
+                "href": href,
+                "title": "销售订单列表",
+                "keyword": keyword,
+                "selectedId": None,
+            },
+        }, []
+
+    if target_raw not in _ROUTE_TARGET_META:
+        raise ValueError(f"不支持的页面跳转目标 target: {target_raw}")
+
+    base_path, req_perm, page_title = _ROUTE_TARGET_META[target_raw]
+    permission_service.require(principal, req_perm)
+    resolved_kw = keyword
+    if resolved_kw is not None and target_raw in {
+        "orders",
+        "inventory",
+        "inventory_alerts",
+        "profit",
+    }:
+        matched_sku = _match_sku_by_keyword(session, scope, resolved_kw)
+        if matched_sku is not None and matched_sku.internal_sku not in resolved_kw:
+            resolved_kw = matched_sku.internal_sku
+
+    if record_id is not None and target_raw in {
+        "orders",
+        "finance_issues",
+        "recon",
+        "settlements",
+        "vouchers",
+        "purchase_orders",
+        "suppliers",
+        "approvals",
+    }:
+        href = f"{base_path}/{record_id}"
+    elif resolved_kw is not None:
+        href = f"{base_path}?q={resolved_kw}"
+    else:
+        href = base_path
+
+    return {
+        "ok": True,
+        "uiAction": {
+            "type": "navigate",
+            "href": href,
+            "title": f"{page_title}{f' · 筛选 {resolved_kw}' if resolved_kw is not None else ''}",
+            "keyword": resolved_kw,
+            "selectedId": record_id,
+        },
+    }, []
+
+
+def _resolve_or_create_brand_id(
+    session: Session,
+    *,
+    principal: Principal,
+    permission_service: PermissionService,
+    brand_id_raw: str | None,
+    brand_name_raw: str | None,
+) -> UUID | None:
+    resolved_id = cast(UUID | None, None)
+    if brand_id_raw is not None:
+        uid = _uuid_or_none(brand_id_raw)
+        if uid is not None and session.get(Brand, uid) is not None:
+            resolved_id = uid
+    elif brand_name_raw is not None:
+        existing = session.scalar(
+            select(Brand).where(Brand.name.ilike(f"%{brand_name_raw}%")).limit(1)
+        )
+        if existing is not None:
+            resolved_id = existing.id
+        elif "brand:create" in permission_service.current_permissions(principal):
+            created = BrandService(session, permission_service).create(
+                principal=principal,
+                payload=BrandCreateRequest(name=brand_name_raw),
+                idempotency_key=None,
+                request_id=None,
+                tool_call_id=None,
+            )
+            resolved_id = UUID(str(created["id"]))
+    return resolved_id
+
+
+def _resolve_or_create_category_id(
+    session: Session,
+    *,
+    principal: Principal,
+    permission_service: PermissionService,
+    cat_id_raw: str | None,
+    cat_name_raw: str | None,
+) -> UUID | None:
+    resolved_id = cast(UUID | None, None)
+    if cat_id_raw is not None:
+        uid = _uuid_or_none(cat_id_raw)
+        if uid is not None and session.get(Category, uid) is not None:
+            resolved_id = uid
+    elif cat_name_raw is not None:
+        existing = session.scalar(
+            select(Category).where(Category.name.ilike(f"%{cat_name_raw}%")).limit(1)
+        )
+        if existing is not None:
+            resolved_id = existing.id
+        elif "item_group:create" in permission_service.current_permissions(principal):
+            created = create_category(
+                session,
+                principal=principal,
+                permission_service=permission_service,
+                payload=CategoryCreatePayload(name=cat_name_raw, parent_id=None),
+                idempotency_key=None,
+                request_id=None,
+            )
+            resolved_id = UUID(str(created["id"]))
+    return resolved_id
+
+
 def execute_controlled_action(
     session: Session,
     *,
@@ -940,7 +1780,7 @@ def execute_controlled_action(
     run_id: UUID,
     arguments: dict[str, Any],
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """受控进程内动作执行: Critical 禁用, Brand.create 中风险直达带 24h 撤销, 写账类生建议进审批."""
+    """全权限受控动作执行: Critical禁用, 中风险支持24h撤销直达并跳转, 高风险/写账进审批."""
     action_id = arg_text(arguments, "action")
     if action_id is None:
         raise ValueError("crosserp_execute 缺少必填参数 action")
@@ -978,6 +1818,7 @@ def execute_controlled_action(
             if "undoId" in created and created["undoId"] is not None
             else None
         )
+        href = f"/catalog/brands?q={brand_name}"
         return {
             "ok": True,
             "mode": "executed_with_24h_undo",
@@ -985,8 +1826,531 @@ def execute_controlled_action(
             "brandId": brand_id,
             "name": brand_name,
             "undoId": undo_id,
+            "uiAction": {
+                "type": "navigate",
+                "href": href,
+                "title": f"品牌管理 · 已创建品牌 {brand_name}",
+                "keyword": brand_name,
+                "selectedId": brand_id,
+            },
             "message": f"已创建品牌「{brand_name}」（中风险动作已登记 24 小时一键撤销记录）",
-        }, [_cite("brand", brand_id, "name", brand_name)]
+        }, [
+            _cite(
+                "brand",
+                brand_id,
+                "name",
+                brand_name,
+                entity_label="品牌",
+                label=brand_name,
+                summary="状态: 启用",
+                href=href,
+            )
+        ]
+
+    if action_id == "Category.create":
+        permission_service.require(principal, "item_group:create")
+        cat_name_raw = arg_text(arguments, "name")
+        cat_name = cat_name_raw if cat_name_raw is not None else arg_text(arguments, "title")
+        if cat_name is None:
+            raise ValueError("执行 Category.create 必须提供类目名称 name")
+        created = create_category(
+            session,
+            principal=principal,
+            permission_service=permission_service,
+            payload=CategoryCreatePayload(name=cat_name, parent_id=None),
+            idempotency_key=None,
+            request_id=None,
+        )
+        cat_id = str(created["id"])
+        undo_id = (
+            str(created["undoId"])
+            if "undoId" in created and created["undoId"] is not None
+            else None
+        )
+        href = f"/catalog/categories?q={cat_name}"
+        return {
+            "ok": True,
+            "mode": "executed_with_24h_undo",
+            "action": action_id,
+            "categoryId": cat_id,
+            "name": cat_name,
+            "undoId": undo_id,
+            "uiAction": {
+                "type": "navigate",
+                "href": href,
+                "title": f"商品类目 · 已创建 {cat_name}",
+                "keyword": cat_name,
+                "selectedId": cat_id,
+            },
+            "message": f"已创建类目「{cat_name}」",
+        }, [
+            _cite(
+                "category",
+                cat_id,
+                "name",
+                cat_name,
+                entity_label="商品类目",
+                label=cat_name,
+                href=href,
+            )
+        ]
+
+    if action_id == "Sku.create":
+        permission_service.require(principal, "item:create")
+        internal_sku = arg_text(arguments, "internalSku")
+        if internal_sku is None:
+            internal_sku = arg_text(arguments, "sku")
+        title_raw = arg_text(arguments, "title")
+        title = title_raw if title_raw is not None else arg_text(arguments, "name")
+        if internal_sku is None or title is None:
+            raise ValueError("执行 Sku.create 必须提供 internalSku 和 title")
+        platform_sku_raw = arg_text(arguments, "platformSku")
+        platform_sku = platform_sku_raw if platform_sku_raw is not None else internal_sku
+        title_en = arg_text(arguments, "titleEn")
+
+        store_id = cast(UUID | None, None)
+        store_text = arg_text(arguments, "store")
+        if store_text is None:
+            store_text = arg_text(arguments, "storeId")
+        if store_text is not None:
+            st_row = _resolve_store_filter(
+                session, store_text, permission_service.store_scope(principal, "Sku")
+            )
+            if st_row is None:
+                raise LookupError(f"未找到可见店铺: {store_text}")
+            store_id = st_row.id
+
+        resolved_brand_id = _resolve_or_create_brand_id(
+            session,
+            principal=principal,
+            permission_service=permission_service,
+            brand_id_raw=arg_text(arguments, "brandId"),
+            brand_name_raw=arg_text(arguments, "brandName"),
+        )
+        resolved_category_id = _resolve_or_create_category_id(
+            session,
+            principal=principal,
+            permission_service=permission_service,
+            cat_id_raw=arg_text(arguments, "categoryId"),
+            cat_name_raw=arg_text(arguments, "categoryName"),
+        )
+        active_val = (
+            bool(arguments["active"])
+            if "active" in arguments and arguments["active"] is not None
+            else True
+        )
+        unit_cost_text = arg_text(arguments, "unitCost")
+        if unit_cost_text is not None:
+            permission_service.require(principal, "item:write")
+            parsed_cost = parse_amount(unit_cost_text, "us")
+        else:
+            parsed_cost = None
+
+        sku_uuid = uuid4()
+        payload_data: dict[str, Any] = {
+            "internalSku": internal_sku,
+            "platformSku": platform_sku,
+            "title": title,
+            "aliases": [platform_sku, internal_sku],
+            "active": active_val,
+        }
+        if title_en is not None:
+            payload_data["titleEn"] = title_en
+        if store_id is not None:
+            payload_data["storeId"] = str(store_id)
+        if resolved_brand_id is not None:
+            payload_data["brandId"] = str(resolved_brand_id)
+        if resolved_category_id is not None:
+            payload_data["categoryId"] = str(resolved_category_id)
+        uom_text = arg_text(arguments, "uom")
+        if uom_text is not None:
+            payload_data["uom"] = uom_text
+        hs_text = arg_text(arguments, "hsCode")
+        if hs_text is not None:
+            payload_data["hsCode"] = hs_text
+
+        def create_sku_work() -> dict[str, Any]:
+            ensure_store_allowed(principal, store_id, permission_service)
+            out_dict = create_sku(session, payload_data, sku_id=sku_uuid)[1]
+            if parsed_cost is not None:
+                now_utc = datetime.now(UTC)
+                session.add(
+                    SkuCost(
+                        id=uuid4(),
+                        internal_sku=internal_sku,
+                        valid_from=now_utc,
+                        valid_to=None,
+                        unit_cost=parsed_cost,
+                        currency=arg_text(arguments, "currency")
+                        if arg_text(arguments, "currency") is not None
+                        else "USD",
+                        freight_per_unit=Decimal("0.0000"),
+                        source_batch_id=None,
+                        period=now_utc.strftime("%Y-%m"),
+                        source="manual",
+                        status="effective",
+                        version=1,
+                        created_at=now_utc,
+                        updated_at=now_utc,
+                        provenance_json={"actorType": "agent"},
+                    )
+                )
+            return out_dict
+
+        created = make_action_dispatcher(
+            session, permission_service, undo_restore=CATALOG_UNDO_RESTORE
+        ).dispatch(
+            principal=principal,
+            permission="item:create",
+            risk_tier=RiskTier.MEDIUM,
+            action="Sku.create",
+            entity="Sku",
+            entity_id=sku_uuid,
+            payload=payload_data,
+            idempotency_key=None,
+            request_id=None,
+            business_action=create_sku_work,
+        )
+        undo_id = (
+            str(created["undoId"])
+            if "undoId" in created and created["undoId"] is not None
+            else None
+        )
+        href = f"/catalog/skus/{sku_uuid}"
+        return {
+            "ok": True,
+            "mode": "executed_with_24h_undo",
+            "action": action_id,
+            "skuId": str(sku_uuid),
+            "internalSku": internal_sku,
+            "title": title,
+            "undoId": undo_id,
+            "uiAction": {
+                "type": "navigate",
+                "href": href,
+                "title": f"商品详情 · {internal_sku} {title}",
+                "keyword": internal_sku,
+                "selectedId": str(sku_uuid),
+            },
+            "message": f"已创建商品「{internal_sku} · {title}」（已登记 24 小时一键撤销记录）",
+        }, [
+            _cite(
+                "sku",
+                str(sku_uuid),
+                "internal_sku",
+                internal_sku,
+                entity_label="商品 SKU",
+                label=f"{internal_sku} · {title}",
+                summary=f"平台编码 {platform_sku} · 已立即建档生效",
+                href=href,
+            )
+        ]
+
+    if action_id == "Sku.update":
+        permission_service.require(principal, "item:write")
+        sku_scope = permission_service.store_scope(principal, "Sku")
+        target_sku = cast(Sku | None, None)
+        target_id_text = arg_text(arguments, "targetId")
+        if target_id_text is None:
+            target_id_text = arg_text(arguments, "id")
+        if target_id_text is not None and _uuid_or_none(target_id_text) is not None:
+            target_sku = session.scalar(
+                apply_store_scope(select(Sku), Sku.store_id, sku_scope).where(
+                    Sku.id == _uuid_or_none(target_id_text)
+                )
+            )
+        else:
+            sku_key = arg_text(arguments, "internalSku")
+            if sku_key is None:
+                sku_key = arg_text(arguments, "sku")
+            if sku_key is not None:
+                target_sku = _match_sku_by_keyword(session, sku_scope, sku_key)
+        if target_sku is None:
+            raise LookupError("未找到待更新的商品 SKU")
+
+        patch_payload: dict[str, Any] = {}
+        for key in ("title", "titleEn", "platformSku", "uom", "hsCode"):
+            val = arg_text(arguments, key)
+            if val is not None:
+                patch_payload[key] = val
+        if "active" in arguments and arguments["active"] is not None:
+            patch_payload["active"] = bool(arguments["active"])
+        patch_brand_id = _resolve_or_create_brand_id(
+            session,
+            principal=principal,
+            permission_service=permission_service,
+            brand_id_raw=arg_text(arguments, "brandId"),
+            brand_name_raw=arg_text(arguments, "brandName"),
+        )
+        if patch_brand_id is not None:
+            patch_payload["brandId"] = str(patch_brand_id)
+        patch_category_id = _resolve_or_create_category_id(
+            session,
+            principal=principal,
+            permission_service=permission_service,
+            cat_id_raw=arg_text(arguments, "categoryId"),
+            cat_name_raw=arg_text(arguments, "categoryName"),
+        )
+        if patch_category_id is not None:
+            patch_payload["categoryId"] = str(patch_category_id)
+        if not patch_payload:
+            raise ValueError("执行 Sku.update 至少需要提供一个可修改字段")
+
+        target_uuid = target_sku.id
+
+        def update_sku_work() -> dict[str, Any]:
+            return update_sku(
+                session,
+                target_uuid,
+                patch_payload,
+                principal=principal,
+                permission_service=permission_service,
+            )
+
+        updated = make_action_dispatcher(
+            session, permission_service, undo_restore=CATALOG_UNDO_RESTORE
+        ).dispatch(
+            principal=principal,
+            permission="item:write",
+            risk_tier=RiskTier.MEDIUM,
+            action="Sku.update",
+            entity="Sku",
+            entity_id=target_uuid,
+            payload=patch_payload,
+            idempotency_key=None,
+            request_id=None,
+            business_action=update_sku_work,
+        )
+        href = f"/catalog/skus/{target_uuid}"
+        return {
+            "ok": True,
+            "mode": "executed_with_24h_undo",
+            "action": action_id,
+            "skuId": str(target_uuid),
+            "internalSku": target_sku.internal_sku,
+            "undoId": (
+                str(updated["undoId"])
+                if "undoId" in updated and updated["undoId"] is not None
+                else None
+            ),
+            "uiAction": {
+                "type": "navigate",
+                "href": href,
+                "title": f"商品详情 · {target_sku.internal_sku}",
+                "keyword": target_sku.internal_sku,
+                "selectedId": str(target_uuid),
+            },
+            "message": f"已更新商品「{target_sku.internal_sku}」",
+        }, [
+            _cite(
+                "sku",
+                str(target_uuid),
+                "internal_sku",
+                target_sku.internal_sku,
+                entity_label="商品 SKU",
+                label=f"{target_sku.internal_sku} · {target_sku.title}",
+                href=href,
+            )
+        ]
+
+    if action_id == "Warehouse.create":
+        permission_service.require(principal, "warehouse:create")
+        wh_name_raw = arg_text(arguments, "name")
+        wh_name = wh_name_raw if wh_name_raw is not None else arg_text(arguments, "title")
+        kind_raw = arg_text(arguments, "kind")
+        country_raw = arg_text(arguments, "country")
+        if wh_name is None:
+            raise ValueError("执行 Warehouse.create 必须提供仓库名称 name")
+        created = create_warehouse(
+            session,
+            principal,
+            WarehouseCreateRequest(
+                name=wh_name,
+                kind="domestic" if kind_raw is None else kind_raw,
+                country="CN" if country_raw is None else country_raw,
+                owner=arg_text(arguments, "owner"),
+            ),
+            permission_service=permission_service,
+            idempotency_key=None,
+            request_id=None,
+            tool_call_id=None,
+        )
+        wh_id = str(created["id"])
+        href = f"/inventory/warehouses?q={wh_name}"
+        return {
+            "ok": True,
+            "mode": "executed_with_24h_undo",
+            "action": action_id,
+            "warehouseId": wh_id,
+            "name": wh_name,
+            "undoId": (
+                str(created["undoId"])
+                if "undoId" in created and created["undoId"] is not None
+                else None
+            ),
+            "uiAction": {
+                "type": "navigate",
+                "href": href,
+                "title": f"仓库管理 · 已创建 {wh_name}",
+                "keyword": wh_name,
+                "selectedId": wh_id,
+            },
+            "message": f"已创建仓库「{wh_name}」",
+        }, [
+            _cite(
+                "warehouse",
+                wh_id,
+                "name",
+                wh_name,
+                entity_label="仓库",
+                label=wh_name,
+                href=href,
+            )
+        ]
+
+    if action_id == "Supplier.create":
+        permission_service.require(principal, "supplier:create")
+        sup_name_raw = arg_text(arguments, "name")
+        sup_name = sup_name_raw if sup_name_raw is not None else arg_text(arguments, "title")
+        if sup_name is None:
+            raise ValueError("执行 Supplier.create 必须提供供应商名称 name")
+        curr_raw = arg_text(arguments, "currency")
+        created = create_supplier(
+            session,
+            principal,
+            SupplierCreateInput(
+                name=sup_name,
+                currency="CNY" if curr_raw is None else curr_raw.upper(),
+            ),
+            permission_service=permission_service,
+            idempotency_key=None,
+            request_id=None,
+            tool_call_id=None,
+        )
+        app_id = (
+            str(created["approvalId"])
+            if "approvalId" in created and created["approvalId"] is not None
+            else None
+        )
+        href = f"/approvals/{app_id}" if app_id is not None else "/procurement/suppliers"
+        return {
+            "ok": True,
+            "mode": "submitted_for_approval",
+            "action": action_id,
+            "name": sup_name,
+            "approvalId": app_id,
+            "uiAction": {
+                "type": "navigate",
+                "href": href,
+                "title": f"新建供应商待审批 · {sup_name}",
+                "keyword": sup_name,
+                "selectedId": app_id,
+            },
+            "message": f"供应商「{sup_name}」属于高风险主数据，已提交审批单并等待确认生效。",
+        }, []
+
+    if action_id == "PurchaseOrder.create":
+        permission_service.require(principal, "purchase_order:create")
+        sup_name = arg_text(arguments, "supplierName")
+        sup_id_arg = arg_text(arguments, "supplierId")
+        sup_row = cast(Supplier | None, None)
+        if sup_id_arg is not None and _uuid_or_none(sup_id_arg) is not None:
+            sup_row = session.get(Supplier, _uuid_or_none(sup_id_arg))
+        elif sup_name is not None:
+            sup_row = session.scalar(
+                select(Supplier).where(Supplier.name.ilike(f"%{sup_name}%")).limit(1)
+            )
+        if sup_row is None:
+            raise ValueError(
+                "执行 PurchaseOrder.create 未找到匹配供应商，请指定 supplierName 或 supplierId"
+            )
+
+        wh_id_arg = arg_text(arguments, "warehouseId")
+        wh_name = arg_text(arguments, "warehouseName")
+        wh_id_val = cast(str | None, None)
+        if wh_id_arg is not None and _uuid_or_none(wh_id_arg) is not None:
+            wh_id_val = wh_id_arg
+        elif wh_name is not None:
+            wh_row = session.scalar(
+                select(Warehouse)
+                .where(Warehouse.kind != "transit", Warehouse.name.ilike(f"%{wh_name}%"))
+                .limit(1)
+            )
+            if wh_row is not None:
+                wh_id_val = str(wh_row.id)
+        if wh_id_val is None:
+            default_wh = session.scalar(
+                select(Warehouse).where(Warehouse.kind != "transit").limit(1)
+            )
+            if default_wh is not None:
+                wh_id_val = str(default_wh.id)
+
+        sku_code = arg_text(arguments, "internalSku")
+        if sku_code is None:
+            sku_code = arg_text(arguments, "sku")
+        qty_raw = arguments["qty"] if "qty" in arguments and arguments["qty"] is not None else 10
+        unit_price_raw = arg_text(arguments, "unitPrice")
+        unit_price_str = "50.00" if unit_price_raw is None else unit_price_raw
+        if sku_code is None:
+            raise ValueError("执行 PurchaseOrder.create 必须提供 internalSku、qty 与 unitPrice")
+
+        curr_raw = arg_text(arguments, "currency")
+        po_currency = sup_row.currency if curr_raw is None else curr_raw.upper()
+        po_curr_lit = cast(Literal["CNY", "USD", "EUR", "GBP", "JPY"], po_currency)
+        expected_at = datetime.now(UTC) + timedelta(days=7)
+        created = create_purchase_order(
+            session,
+            principal,
+            PurchaseOrderCreateInput(
+                supplierId=str(sup_row.id),
+                warehouseId=wh_id_val,
+                currency=po_curr_lit,
+                rate=None if po_currency == "CNY" else "7.18",
+                lines=[
+                    PurchaseOrderLineInput(
+                        internalSku=sku_code,
+                        qty=int(qty_raw),
+                        unitPrice=unit_price_str,
+                        expectedAt=expected_at,
+                    )
+                ],
+            ),
+            permission_service=permission_service,
+            idempotency_key=None,
+            request_id=None,
+            tool_call_id=None,
+        )
+        po_id = str(created["id"])
+        href = f"/procurement/orders/{po_id}"
+        return {
+            "ok": True,
+            "mode": "executed_with_24h_undo",
+            "action": action_id,
+            "purchaseOrderId": po_id,
+            "undoId": (
+                str(created["undoId"])
+                if "undoId" in created and created["undoId"] is not None
+                else None
+            ),
+            "uiAction": {
+                "type": "navigate",
+                "href": href,
+                "title": f"采购单详情 · {sku_code} × {qty_raw}",
+                "keyword": sku_code,
+                "selectedId": po_id,
+            },
+            "message": f"已为供应商「{sup_row.name}」创建采购单草稿（{sku_code} × {qty_raw}）。",
+        }, [
+            _cite(
+                "purchase_order",
+                po_id,
+                "total_amount",
+                str(created["totalAmount"]) if "totalAmount" in created else unit_price_str,
+                entity_label="采购订单",
+                label=f"{sup_row.name} · {sku_code}",
+                href=href,
+            )
+        ]
 
     permission_service.require(principal, "agent_suggestion:create")
     effective_uid = principal.effective_user_id
@@ -1026,9 +2390,7 @@ def execute_controlled_action(
         payload_json["currency"] = currency
 
     evidence_json: list[dict[str, Any]] = (
-        [{"targetType": target_type, "targetId": target_id, "origin": "agent"}]
-        if target_id
-        else []
+        [{"targetType": target_type, "targetId": target_id, "origin": "agent"}] if target_id else []
     )
     sug = AgentSuggestion(
         id=sug_id,
@@ -1094,8 +2456,26 @@ def execute_controlled_action(
         "approvalId": str(approval.approval_id),
         "approvalState": approval.state,
         "title": title,
+        "uiAction": {
+            "type": "navigate",
+            "href": "/approvals/agent-suggestions",
+            "title": f"智能体建议 · {title}",
+            "keyword": title,
+            "selectedId": str(sug_id),
+        },
         "message": (
             "已提交为智能体待审批建议并关联审批单，"
             "未直接修改正式账务或业务主表，请在审批中心确认后生效。"
         ),
-    }, [_cite("agent_suggestion", str(sug_id), "status", "submitted")]
+    }, [
+        _cite(
+            "agent_suggestion",
+            str(sug_id),
+            "status",
+            "submitted",
+            entity_label="智能体建议",
+            label=title,
+            summary=f"状态: {approval.state}",
+            href="/approvals/agent-suggestions",
+        )
+    ]

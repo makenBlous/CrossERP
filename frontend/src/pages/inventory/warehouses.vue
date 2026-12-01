@@ -5,6 +5,7 @@ import ListPage from '@/components/biz/ListPage.vue'
 import PermissionGate from '@/components/biz/PermissionGate.vue'
 import StatusChip from '@/components/biz/StatusChip.vue'
 import { useConfirm } from '@/composables/useConfirm'
+import { useAgentUiBridge } from '@/composables/useAgentUiBridge'
 import { useSessionStore } from '@/stores/session'
 import type { WarehouseRow } from '@/types/domain'
 import { requiredText } from '@core/utils/validators'
@@ -13,6 +14,7 @@ import { can } from '@/utils/permission'
 const { t } = useI18n({ useScope: 'global' })
 const session = useSessionStore()
 const { confirm } = useConfirm()
+const uiBridge = useAgentUiBridge()
 const rows = ref<WarehouseRow[]>([])
 const loading = ref(true)
 const error = ref('')
@@ -43,6 +45,25 @@ async function load() {
 }
 
 onMounted(load)
+
+watch(() => [uiBridge.pendingFormPrefill.value?.nonce, loading.value], () => {
+  const prefill = uiBridge.pendingFormPrefill.value
+  if (loading.value || !prefill || prefill.formTarget !== 'warehouse')
+    return
+
+  startCreate()
+
+  const fields = prefill.fields
+  if (typeof fields.code === 'string')
+    form.code = fields.code
+  if (typeof fields.name === 'string')
+    form.name = fields.name
+  if (typeof fields.kind === 'string')
+    form.kind = fields.kind
+  if (typeof fields.country === 'string')
+    form.country = fields.country
+  uiBridge.clearPendingPrefill()
+}, { immediate: true })
 
 const columns = computed(() => [
   { key: 'code', title: t('inventory.code') },

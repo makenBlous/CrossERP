@@ -28,10 +28,43 @@ export interface AgentCard {
   expiresAt?: string
 }
 
+export interface AgentCitation {
+  index: number
+  table: string
+  id: string
+  field: string
+  value: string
+  entityLabel?: string
+  label?: string
+  summary?: string
+  href?: string
+}
+
+export interface AgentStepSummary {
+  seq: number
+  toolName: string
+  status: string
+  latencyMs?: number
+  summary?: string
+}
+
+export interface AgentUiAction {
+  type: 'navigate' | 'open_form'
+  href: string
+  title?: string
+  keyword?: string | null
+  selectedId?: string | null
+  formTarget?: string
+  fields?: Record<string, unknown>
+}
+
 export interface AgentPartMeta {
   threadId?: string
   runId?: string
   model?: string
+  citations?: AgentCitation[]
+  steps?: AgentStepSummary[]
+  uiActions?: AgentUiAction[]
 }
 
 export interface AgentPart {

@@ -1,3 +1,4 @@
+import { normalizeCitations, normalizeStepsAndUiActions } from '@/agent/http-adapter'
 import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, database, delay } from '@/api/mock-client'
 import { projectAgentDefinitions, projectAgentRuns, projectChat } from '@/mocks/project'
@@ -103,6 +104,8 @@ function mapChatMessage(raw: unknown): ChatMessage {
   const item = isRecord(raw) ? raw : {}
   const rawSteps = Array.isArray(item.toolCalls) ? item.toolCalls.filter(isRecord) : []
   const firstStep = rawSteps.find(step => typeof step.toolName === 'string' && step.toolName.length > 0) ?? rawSteps[0]
+  const citations = normalizeCitations(item.citations)
+  const { steps, uiActions } = normalizeStepsAndUiActions(rawSteps)
 
   let toolCall: ChatMessage['toolCall']
   if (firstStep) {
@@ -120,6 +123,9 @@ function mapChatMessage(raw: unknown): ChatMessage {
     role: item.role === 'user' ? 'user' : 'assistant',
     text: String(item.content ?? item.text ?? ''),
     toolCall,
+    citations: citations.length > 0 ? citations : undefined,
+    steps: steps.length > 0 ? steps : undefined,
+    uiActions: uiActions.length > 0 ? uiActions : undefined,
   }
 }
 

@@ -5,6 +5,7 @@ import ListPage from '@/components/biz/ListPage.vue'
 import PermissionGate from '@/components/biz/PermissionGate.vue'
 import StatusChip from '@/components/biz/StatusChip.vue'
 import { useConfirm } from '@/composables/useConfirm'
+import { useAgentUiBridge } from '@/composables/useAgentUiBridge'
 import { useSessionStore } from '@/stores/session'
 import type { BrandRow } from '@/types/domain'
 import { requiredText } from '@core/utils/validators'
@@ -13,6 +14,7 @@ import { can } from '@/utils/permission'
 const { t } = useI18n({ useScope: 'global' })
 const session = useSessionStore()
 const { confirm } = useConfirm()
+const uiBridge = useAgentUiBridge()
 const rows = ref<BrandRow[]>([])
 const loading = ref(true)
 const error = ref('')
@@ -37,6 +39,17 @@ async function load() {
 }
 
 onMounted(load)
+
+watch(() => [uiBridge.pendingFormPrefill.value?.nonce, loading.value], () => {
+  const prefill = uiBridge.pendingFormPrefill.value
+  if (loading.value || !prefill || prefill.formTarget !== 'brand')
+    return
+
+  startCreate()
+  if (typeof prefill.fields.name === 'string')
+    name.value = prefill.fields.name
+  uiBridge.clearPendingPrefill()
+}, { immediate: true })
 
 const columns = computed(() => [
   { key: 'name', title: t('catalog.brand') },

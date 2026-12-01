@@ -116,9 +116,7 @@ def _load_available_models(session: Session, *, base_url: str, current_model: st
     return models
 
 
-def _save_available_models(
-    session: Session, *, models: list[str], updated_by: UUID | None
-) -> None:
+def _save_available_models(session: Session, *, models: list[str], updated_by: UUID | None) -> None:
     now = _utc_now()
     row = session.get(AppSetting, _AVAILABLE_MODELS_SETTING_KEY)
     if row is None:
@@ -775,9 +773,7 @@ def update_model_config(
             request_id=request_id,
             reason=None,
         )
-        avail = _load_available_models(
-            session, base_url=row.base_url, current_model=row.model
-        )
+        avail = _load_available_models(session, base_url=row.base_url, current_model=row.model)
         return _model_config_to_out(row, avail)
 
     result: dict[str, Any] = dispatcher.dispatch(
