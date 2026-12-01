@@ -614,7 +614,7 @@ const zhCN = {
   },
   agents: {
     title: '智能体管理',
-    subtitle: 'DeerFlow 接入的智能体。写类工具默认只能提交建议。',
+    subtitle: '智能体助手与权限设置。写类工具默认仅生成待审批建议。',
     model: '模型',
     tools: '工具权限',
     scope: '范围',
@@ -1293,7 +1293,7 @@ const en = {
   },
   agents: {
     title: 'Agent definitions',
-    subtitle: 'Agents connected through DeerFlow. Write tools can only submit suggestions.',
+    subtitle: 'AI assistant and permission settings. Write tools can only submit suggestions.',
     model: 'Model',
     tools: 'Tool grants',
     scope: 'Scope',

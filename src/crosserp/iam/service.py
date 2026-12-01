@@ -265,6 +265,44 @@ class IAMService:
                 raise _api_error("NOT_FOUND", f"用户不存在: {user_id}")
             return int(user.permission_version)
 
+    def _decide_from_loaded(
+        self,
+        permission: str,
+        *,
+        role_ids: set[str],
+        grants: Sequence[GrantRecord],
+        checked_at: datetime,
+    ) -> PermissionDecision:
+        """基于已加载的角色集合与授权记录在内存中计算单点权限判定。"""
+        allows: list[str] = []
+        denies: list[str] = []
+        scopes: set[str] = set()
+        visited: set[str] = set()
+        for role_id in role_ids:
+            for inherited in self._role_chain(role_id, visited):
+                role = self.roles[inherited]
+                if not role.active:
+                    continue
+                if permission in role.permissions:
+                    effect = role.permissions[permission]
+                    if effect == "deny":
+                        denies.append(f"角色 {inherited}")
+                    elif effect == "allow":
+                        allows.append(f"角色 {inherited}")
+                        scopes.update(role.data_scopes)
+        for grant in grants:
+            if grant.permission != permission or not _active(grant, checked_at):
+                continue
+            source = f"{'临时授权' if grant.temporary else '用户例外'}：{grant.reason}"
+            (denies if grant.effect == "deny" else allows).append(source)
+        return PermissionDecision(
+            permission,
+            bool(allows) and not denies,
+            tuple(allows),
+            tuple(denies),
+            tuple(sorted(scopes)),
+        )
+
     def effective_permission(
         self,
         user_id: UUID,
@@ -305,68 +343,73 @@ class IAMService:
                 )
                 if row.revoked_at is None
             ]
-        allows: list[str] = []
-        denies: list[str] = []
-        scopes: set[str] = set()
-        visited: set[str] = set()
-        for role_id in roles:
-            for inherited in self._role_chain(role_id, visited):
-                role = self.roles[inherited]
-                if not role.active:
-                    continue
-                effect = role.permissions.get(permission)
-                if effect == "deny":
-                    denies.append(f"角色 {inherited}")
-                elif effect == "allow":
-                    allows.append(f"角色 {inherited}")
-                    scopes.update(role.data_scopes)
-        for grant in [*overrides, *temporary]:
-            if grant.permission != permission or not _active(grant, checked_at):
-                continue
-            source = f"{'临时授权' if grant.temporary else '用户例外'}：{grant.reason}"
-            (denies if grant.effect == "deny" else allows).append(source)
-        return PermissionDecision(
+        return self._decide_from_loaded(
             permission,
-            bool(allows) and not denies,
-            tuple(allows),
-            tuple(denies),
-            tuple(sorted(scopes)),
+            role_ids=roles,
+            grants=[*overrides, *temporary],
+            checked_at=checked_at,
         )
 
     def current_permissions(self, principal: Principal) -> frozenset[str]:
-        """返回数据库中当前有效的权限点，不读取 Principal 快照。"""
+        """返回数据库中当前有效的权限点，单次查库后在内存中判定以消除 N+1 查询。"""
         effective_user_id = principal.effective_user_id
         if effective_user_id is None:
             return frozenset()
+        checked_at = datetime.now(UTC)
         self._refresh_roles()
         with Session(self.engine) as session:
             role_ids = set(
                 session.scalars(select(UserRole.role).where(UserRole.user_id == effective_user_id))
             )
-            candidates: set[str] = set()
-            visited: set[str] = set()
-            for role_id in role_ids:
-                for inherited in self._role_chain(role_id, visited):
-                    candidates.update(self.roles[inherited].permissions)
-            candidates.update(
-                session.scalars(
-                    select(IamPermissionOverride.permission).where(
+            overrides = [
+                GrantRecord(
+                    row.user_id,
+                    row.permission,
+                    cast(Effect, row.effect),
+                    row.reason,
+                    checked_at if row.starts_at is None else row.starts_at,
+                    row.expires_at,
+                )
+                for row in session.scalars(
+                    select(IamPermissionOverride).where(
                         IamPermissionOverride.user_id == effective_user_id
                     )
                 )
-            )
-            candidates.update(
-                session.scalars(
-                    select(IamTemporaryGrant.permission).where(
+            ]
+            temporary = [
+                GrantRecord(
+                    row.user_id,
+                    row.permission,
+                    cast(Effect, row.effect),
+                    row.reason,
+                    row.starts_at,
+                    row.expires_at,
+                    True,
+                )
+                for row in session.scalars(
+                    select(IamTemporaryGrant).where(
                         IamTemporaryGrant.user_id == effective_user_id,
                         IamTemporaryGrant.revoked_at.is_(None),
                     )
                 )
-            )
+            ]
+        candidates: set[str] = set()
+        visited: set[str] = set()
+        for role_id in role_ids:
+            for inherited in self._role_chain(role_id, visited):
+                candidates.update(self.roles[inherited].permissions)
+        grants = [*overrides, *temporary]
+        for grant in grants:
+            candidates.add(grant.permission)
         return frozenset(
             permission
             for permission in candidates
-            if self.effective_permission(effective_user_id, permission).allowed
+            if self._decide_from_loaded(
+                permission,
+                role_ids=role_ids,
+                grants=grants,
+                checked_at=checked_at,
+            ).allowed
         )
 
     def require(
