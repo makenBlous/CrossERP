@@ -48,6 +48,93 @@ from crosserp.platform.principal import Principal
 
 _CATALOG = load_catalog()
 
+_SYSTEM_TOOL_PROMPT = (
+    "你是 CrossERP 智能体助手。当用户询问对账异常、SKU 利润快照、"
+    "对账运行汇总、业务规则文档或本体实体定义时，请先调用内置工具 "
+    "crosserp_query、crosserp_describe、crosserp_dry_run 或 crosserp_lineage "
+    "读取数据库中的确定性结果，严禁自行编造数字或心算金额。"
+)
+
+_OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
+    {
+        "type": "function",
+        "function": {
+            "name": "crosserp_query",
+            "description": (
+                "按当前登录人权限与范围查询只读业务数据（对账异常、利润快照、对账汇总、规则文档）。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target": {
+                        "type": "string",
+                        "enum": ["issues", "profit", "recon", "rules"],
+                        "description": (
+                            "查询目标：issues=异常清单，profit=SKU 利润快照，"
+                            "recon=对账运行汇总，rules=业务规则文档。"
+                        ),
+                    },
+                    "store": {"type": "string", "description": "店铺名称或 UUID。"},
+                    "period": {"type": "string", "description": "会计期间，例如 2026-10。"},
+                    "status": {"type": "string", "description": "异常状态筛选，例如 open。"},
+                    "runId": {"type": "string", "description": "对账运行 ID。"},
+                    "q": {"type": "string", "description": "规则文档搜索关键词。"},
+                    "entity": {"type": "string", "description": "关联本体实体名称。"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "crosserp_describe",
+            "description": "查询本体实体定义、字段结构与可用业务动作清单。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "entity": {
+                        "type": "string",
+                        "description": (
+                            "实体名称，例如 ProfitSnapshot、Settlement、Voucher、Issue。"
+                        ),
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "crosserp_dry_run",
+            "description": "预演实体动作的权限校验、风险等级与审批流走向（不写入数据库）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "description": "动作标识，例如 AgentSuggestion.create。",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "crosserp_lineage",
+            "description": "追溯业务单据或统计指标的原始导入批次与审计血缘。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "业务记录 UUID 或批次标识。"},
+                },
+                "required": ["id"],
+            },
+        },
+    },
+)
+
 
 @dataclass(frozen=True)
 class WorkerRunRequest:
@@ -337,7 +424,12 @@ def _consume_openai_sse(
     """向 OpenAI 兼容 /chat/completions 发送流式请求并聚合文本与 tool_calls 分片。"""
     url = base_url.rstrip("/") + "/chat/completions"
     headers = {"Authorization": f"Bearer {api_key}", "Accept": "text/event-stream"}
-    payload = {"model": model, "messages": messages, "stream": True}
+    payload = {
+        "model": model,
+        "messages": messages,
+        "tools": list(_OPENAI_TOOLS_SCHEMA),
+        "stream": True,
+    }
     content_parts: list[str] = []
     tool_builders: dict[int, dict[str, Any]] = {}
     in_tokens = 0
@@ -444,7 +536,10 @@ class DeterministicWorkerAdapter:
         if has_live_endpoint and cfg is not None and cfg.api_key_ciphertext is not None:
             keyring = SecretKeyRing.from_env()
             plain_key = keyring.decrypt(cfg.api_key_ciphertext, aad=DEFAULT_MODEL_CONFIG_AAD)
-            messages: list[dict[str, Any]] = [{"role": "user", "content": req.question}]
+            messages: list[dict[str, Any]] = [
+                {"role": "system", "content": _SYSTEM_TOOL_PROMPT},
+                {"role": "user", "content": req.question},
+            ]
             seq = 1
             for _round_idx in range(3):
                 CrossErpGuardMiddleware.check_before_call(
