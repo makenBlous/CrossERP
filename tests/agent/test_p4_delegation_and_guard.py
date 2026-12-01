@@ -1310,3 +1310,87 @@ def test_checkpoint_optimistic_lock_and_sse_two_round_tool_loop(
                 assert step_row.tool_name == tool_name
                 assert step_row.step_kind == "tool"
                 assert step_row.status == "succeeded"
+
+
+def test_worker_adapter_tool_value_error_returns_structured_tool_error(
+    isolated_db: tuple[str, Engine],
+) -> None:
+    """工具参数校验 ValueError 转为结构化错误回传模型并落库 failed, 避免 HTTP 500."""
+    _, engine = isolated_db
+    iam = IAMService(engine)
+    perm_service = DefaultPermissionService(iam)
+
+    with Session(engine) as session, session.begin():
+        admin_user = _seed_user(session, "p4-tool-err-admin", Role.ADMIN)
+        admin_id = admin_user.id
+
+    expected_reply = "请补充会计期间 (如 2026-10) 后再查询对账汇总."
+    with FakeOpenAISSE(
+        reply_text=expected_reply,
+        tool_call_name="crosserp_query",
+        tool_call_args={"target": "recon", "store": "Amazon.com"},
+    ) as fake_llm:
+        _install_model_config(engine, base_url=fake_llm.base_url, model="fake-sse-err-v1")
+
+        with Session(engine) as session, session.begin():
+            user_row = session.get(AppUser, admin_id)
+            assert user_row is not None
+            sess = create_session(
+                session, user_row, ip="127.0.0.1", user_agent="pytest", hours=2
+            )
+            sess_hash = hash_session_token(sess.value)
+            principal = Principal(
+                user_id=admin_id,
+                roles=frozenset({Role.ADMIN.value}),
+                session_id=sess_hash,
+                actor_type=ActorType.AGENT,
+                agent_id="sse-err-worker",
+                on_behalf_of=admin_id,
+                channel="web",
+            )
+            thread, run, dlg = _seed_thread_and_run(
+                session,
+                user=user_row,
+                session_id=sess_hash,
+                scopes=sorted(perm_service.current_permissions(principal)),
+            )
+            result = DeterministicWorkerAdapter().execute(
+                session,
+                principal=principal,
+                permission_service=perm_service,
+                req=WorkerRunRequest(
+                    run_id=run.id,
+                    thread_id=thread.id,
+                    delegation_id=dlg.id,
+                    question="汇总 Amazon.com 对账情况",
+                    page_context={},
+                    raw_session_token=sess.value,
+                    model_override=None,
+                ),
+                on_delta=None,
+            )
+            run_id = run.id
+
+        assert len(fake_llm.received_requests) == 2
+        round_2_msgs = fake_llm.received_requests[1]["messages"]
+        tool_msgs = [m for m in round_2_msgs if m.get("role") == "tool"]
+        assert len(tool_msgs) == 1
+        parsed_tool_content = json.loads(str(tool_msgs[0]["content"]))
+        assert parsed_tool_content["ok"] is False
+        assert "run_id 或 store+period 必须提供" in parsed_tool_content["error"]
+
+        assert result.answer == expected_reply
+        assert len(result.steps) == 1
+        assert result.steps[0].tool_name == "crosserp_query"
+        assert result.steps[0].status == "failed"
+
+        with Session(engine) as session:
+            step_row = session.scalar(select(AgentRunStep).where(AgentRunStep.run_id == run_id))
+            assert step_row is not None
+            assert step_row.status == "failed"
+
+            llm_tool_row = session.scalar(
+                select(LlmToolCall).where(LlmToolCall.llm_call_id == result.llm_call_id)
+            )
+            assert llm_tool_row is not None
+            assert llm_tool_row.status == "failed"

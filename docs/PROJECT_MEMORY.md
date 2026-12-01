@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-12-01（Asia/Shanghai） / 权限提速、界面去技术词与远端模型下拉完成 / 全库 **201 张业务表**（`0065_p5_hr_office_crm_ads_im`）、后端 **535 / 535** `/api/v1` 接口、前端 `STAGE11_REAL_MODULES` 27 模块 **237 个有效页面 / 535 接口**双轨适配；`IAMService.current_permissions` 优化为单次查库内存判定、去除界面内部技术词并开放模型下拉拉取与静态同源托管（MySQL 8.4 按 D4 路径 B 挂账待专用服务器就绪后补验）。
+> **最后更新：** 2026-12-01（Asia/Shanghai） / Agent 工具缺参结构化错误回传修复完成 / 全库 **201 张业务表**（`0065_p5_hr_office_crm_ads_im`）、后端 **535 / 535** `/api/v1` 接口、前端 `STAGE11_REAL_MODULES` 27 模块 **237 个有效页面 / 535 接口**双轨适配；`IAMService.current_permissions` 优化为单次查库内存判定、去除界面内部技术词并开放模型下拉拉取与静态同源托管，并补齐 Agent 工具循环对业务查询缺参/未命中（`ValueError`/`LookupError`）的结构化错误回传以消除真实 LLM 漏参时的 HTTP 500（MySQL 8.4 按 D4 路径 B 挂账待专用服务器就绪后补验）。
 
 ## 1. 项目定位
 

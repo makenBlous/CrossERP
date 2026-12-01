@@ -70,8 +70,10 @@ _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
                         "type": "string",
                         "enum": ["issues", "profit", "recon", "rules"],
                         "description": (
-                            "查询目标：issues=异常清单，profit=SKU 利润快照，"
-                            "recon=对账运行汇总，rules=业务规则文档。"
+                            "查询目标：issues=异常清单，"
+                            "profit=SKU 利润快照（必须同时提供 store 与 period），"
+                            "recon=对账运行汇总（必须提供 runId 或 store+period；"
+                            "未知期间时先查 issues），rules=业务规则文档。"
                         ),
                     },
                     "store": {"type": "string", "description": "店铺名称或 UUID。"},
@@ -336,14 +338,42 @@ def _invoke_inprocess_tool(
     if tool_name == "crosserp_query":
         target = str(arguments["target"]) if "target" in arguments else "issues"
         if target == "profit":
-            store = str(arguments["store"]) if "store" in arguments else ""
-            period = str(arguments["period"]) if "period" in arguments else ""
+            store = (
+                str(arguments["store"]).strip()
+                if "store" in arguments and arguments["store"] is not None
+                else ""
+            )
+            period = (
+                str(arguments["period"]).strip()
+                if "period" in arguments and arguments["period"] is not None
+                else ""
+            )
+            if not store or not period:
+                raise ValueError("查询 profit 必须同时提供 store 和 period")
             res = get_profit(store, period)
             return {"items": res.data}, [c.model_dump() for c in res.citations]
         if target == "recon":
-            run_arg = str(arguments["runId"]) if "runId" in arguments else None
-            store_arg = str(arguments["store"]) if "store" in arguments else None
-            period_arg = str(arguments["period"]) if "period" in arguments else None
+            run_arg = (
+                str(arguments["runId"]).strip()
+                if "runId" in arguments
+                and arguments["runId"] is not None
+                and str(arguments["runId"]).strip()
+                else None
+            )
+            store_arg = (
+                str(arguments["store"]).strip()
+                if "store" in arguments
+                and arguments["store"] is not None
+                and str(arguments["store"]).strip()
+                else None
+            )
+            period_arg = (
+                str(arguments["period"]).strip()
+                if "period" in arguments
+                and arguments["period"] is not None
+                and str(arguments["period"]).strip()
+                else None
+            )
             res = get_recon_summary(run_id=run_arg, store=store_arg, period=period_arg)
             return {"summary": res.data}, [c.model_dump() for c in res.citations]
         if target == "rules":
@@ -581,22 +611,29 @@ class DeterministicWorkerAdapter:
                 )
                 for tc in tool_calls:
                     t0 = time.monotonic_ns()
-                    out, tool_cites = _invoke_inprocess_tool(
-                        session,
-                        tool_name=tc["name"],
-                        arguments=tc["arguments"],
-                        principal=principal,
-                        permission_service=permission_service,
-                        delegation_id=req.delegation_id,
-                        raw_session_token=req.raw_session_token,
-                    )
-                    citations.extend(tool_cites)
+                    try:
+                        out, tool_cites = _invoke_inprocess_tool(
+                            session,
+                            tool_name=tc["name"],
+                            arguments=tc["arguments"],
+                            principal=principal,
+                            permission_service=permission_service,
+                            delegation_id=req.delegation_id,
+                            raw_session_token=req.raw_session_token,
+                        )
+                    except (ValueError, LookupError) as exc:
+                        # 将业务查询缺参/未命中转为结构化错误回传模型自纠,不捕获权限异常
+                        step_status = "failed"
+                        out = {"ok": False, "error": str(exc)}
+                    else:
+                        step_status = "succeeded"
+                        citations.extend(tool_cites)
                     elapsed_ms = max((time.monotonic_ns() - t0) // 1_000_000, 1)
                     step = WorkerStepRecord(
                         seq=seq,
                         step_kind="tool",
                         tool_name=tc["name"],
-                        status="succeeded",
+                        status=step_status,
                         output=serialize_tool_call_safe(out),
                         latency_ms=elapsed_ms,
                     )
@@ -608,7 +645,7 @@ class DeterministicWorkerAdapter:
                             seq=seq,
                             step_kind="tool",
                             tool_name=tc["name"],
-                            status="succeeded",
+                            status=step_status,
                             input_json=serialize_tool_call_safe(tc["arguments"]),
                             output_json=step.output,
                             latency_ms=elapsed_ms,
