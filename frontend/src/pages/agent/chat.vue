@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDisplay } from 'vuetify'
 import { PerfectScrollbar } from 'vue3-perfect-scrollbar'
 import { createAgentAdapter } from '@/agent/index'
 import type { AgentCard, AgentPart } from '@/agent/adapter'
@@ -25,7 +26,8 @@ interface Bubble extends ChatMessage {
 const { t, locale } = useI18n({ useScope: 'global' })
 const session = useSessionStore()
 const aiMode = useAiModeStore()
-const { isLeftSidebarOpen } = useResponsiveLeftSidebar()
+const vuetifyDisplays = useDisplay()
+const { isLeftSidebarOpen } = useResponsiveLeftSidebar(vuetifyDisplays.smAndDown)
 const threads = ref<ChatThreadModel[]>([])
 const bubbles = ref<Bubble[]>([])
 const draft = ref('')
@@ -204,7 +206,8 @@ async function selectThread(threadId: string) {
   if (sending.value)
     return
 
-  isLeftSidebarOpen.value = false
+  if (vuetifyDisplays.smAndDown.value)
+    isLeftSidebarOpen.value = false
   activeId.value = threadId
   latestRunId.value = null
   hydrating.value = true
@@ -229,7 +232,8 @@ function startNewThread() {
   nextTick(() => {
     hydrating.value = false
   })
-  isLeftSidebarOpen.value = false
+  if (vuetifyDisplays.smAndDown.value)
+    isLeftSidebarOpen.value = false
 }
 
 async function loadChat() {
@@ -374,7 +378,7 @@ async function submitSuggestion(message: { id: string }) {
   <VLayout
     class="chat-app-layout"
     style="z-index: 0;"
-    @keydown.esc="isLeftSidebarOpen = false"
+    @keydown.esc="vuetifyDisplays.smAndDown.value && (isLeftSidebarOpen = false)"
   >
     <VNavigationDrawer
       v-model="isLeftSidebarOpen"
@@ -443,7 +447,8 @@ async function submitSuggestion(message: { id: string }) {
       <div class="d-flex flex-column h-100">
         <div class="active-chat-header d-flex align-center text-medium-emphasis bg-surface gap-2">
           <IconBtn
-            class="d-md-none me-1"
+            v-if="$vuetify.display.smAndDown || !isLeftSidebarOpen"
+            class="me-1"
             @click="isLeftSidebarOpen = true"
           >
             <VIcon icon="tabler-menu-2" />
