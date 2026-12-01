@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-12-01（Asia/Shanghai） / 底部模型切换器、移除“假回复”提示、多轮上下文（12 轮滑动窗口）与对话框纵横向缩放全部完成 / 修复 `worker_adapter.py` + `conversation_service.py` 未传多轮历史消息的问题，新增 `_load_thread_history_messages` 默认保留最近 `12` 轮（支持 `CROSSERP_AGENT_MAX_HISTORY_TURNS` 配置）与实时 `pageContext` 同步；前端将模型切换移入 `ChatMessageForm.vue` 底部输入栏并从 `AssistantDrawer.vue` 与 `pages/agent/chat.vue` 移除顶部模型栏与“假回复”提示，悬浮窗支持 `activeThreadId` 持久化、标题栏新建对话、404 自动重建会话，以及三向拖拽缩放。
+> **最后更新：** 2026-12-02（Asia/Shanghai） / 所有 AI 相关能力全面切换并优先采用 **DeerFlow（`deerflow-harness`）原生框架能力** / 新增 [deerflow_tools.py](../src/crosserp/agent/deerflow_tools.py) 与 [deerflow_engine.py](../src/crosserp/agent/deerflow_engine.py)，在 `DeerFlowSdkAdapter` 中落地真实 `DeerFlowClient` 执行（含 `SqliteSaver` 多轮持久化、`DeerFlowSummarizationMiddleware` 自动阈值压缩、`TodoMiddleware` 长任务规划与防提前退出、`TaskContinuity` 工作便签与压缩历史原文检索、`SubagentExecutor` `task` 子智能体调度与 `erp-data-entry`/`erp-recon-auditor`/`custom-*` 专职子智能体、`upload_files` 文档自动转 Markdown 与受控 `crosserp_upload_read` 分页读取、`TitleMiddleware` 自动生成会话标题及每步零缓存 `CrossErpDeerFlowGuardMiddleware`）；前端打通 `ChatMessageForm.vue` -> `POST /api/v1/files` -> `uploadedFileIds` 对话附件上传链路。
 >
 > **前序交付：** 全库 **201 张业务表**（`0065_p5_hr_office_crm_ads_im`）、后端 **535 / 535** `/api/v1` 接口、前端 `STAGE11_REAL_MODULES` 27 模块 **237 个有效页面 / 535 接口**双轨适配；`src/crosserp/demo/realistic_seed.py`、`crosserp_ui` 页面控制工具及主流流式行内角标 UI 均已合入 `main`（MySQL 8.4 按 D4 路径 B 挂账待专用服务器就绪后补验）。
 
@@ -82,6 +82,11 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 - **追认 `DOC-P2` 接口规模**：正式追认盘点新增 4 个接口，P2 定为 **115 个接口**（全仓 OpenAPI 共 535 操作）。
 - **阶段关键工程边界**：P3-02 推演转草稿对所有具推演权限角色开放（逐条重新过权限与审批）；P4-01 前单设抛弃型探针 `P4-00-SPIKE`；P4 自动化验收采用本地确定性 Fake OpenAI SSE 桩，P5-03 交付可插拔 `ApprovalChannel` 与确定性沙盒回调桩；前端不运行 `pnpm install`，由 Python 脚本 `scripts/export_openapi_ts.py` 生成契约类型。
 - **2026-11-28 并发调度升级（4 窗口滑动并发池）**：非必须串行（共享单链迁移/共享底座）的任务按 **4 窗口滑动并发池**执行：一次派发最多 4 个独立分离头工作树 Subagent（写集正交、各自独立运行），**谁先完成就立刻启动对谁的独立验收与合入，并立即从待办队列补派下一个无阻塞 Subagent**，取消整批阻塞等待以最大化吞吐。
+
+### 4.5 2026-12-02（AI 能力全面优先采用 DeerFlow 原生框架拍板）
+
+- **最高框架优先原则**：所有 AI 能力（多轮会话持久化 `SqliteSaver`、动态上下文压缩 `DeerFlowSummarizationMiddleware`、长任务规划与未完成待办拦截 `TodoMiddleware`、`TaskContinuity` 便签与压缩历史回查、`SubagentExecutor` `task` 子智能体调度与专职子智能体定制、`upload_files` 附件文档转换与读取）优先并必须直接采用 `deerflow-harness` 原生框架能力实现；`resolve_worker_adapter` 默认启用 `DeerFlowSdkAdapter`，仅无模型端点（`offline://deterministic`）或显式指定 `CROSSERP_AGENT_WORKER_MODE=deterministic` 时回退自研确定性适配器。
+- **安全与权限边界保持不变**：即使启用真实 DeerFlow 框架与子智能体池，依然强制 `allow_host_bash=False`、禁绝 `bash` / 代码执行 / `stdio` MCP 工具与 `bash` 子智能体；所有业务读写统一走进程内 `crosserp_*` 受控工具 + 每步零缓存 `CrossErpGuardMiddleware` 实时回查与 `ActionDispatcher`；Python 3.12 隔离运行环境（`df-venv`）运行 `deerflow-harness` 与 `crosserp` 以兼容全部原生框架依赖。
 
 ## 5. 开发规则摘要
 

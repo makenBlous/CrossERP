@@ -234,6 +234,44 @@ export class HttpAgentAdapter implements AgentAdapter {
     return nextThreadId
   }
 
+  private async uploadContextFiles(files: File[]): Promise<string[]> {
+    const fileIds: string[] = []
+    for (const file of files) {
+      const formData = new FormData()
+
+      formData.append('file', file, file.name)
+
+      const uploadHeaders: Record<string, string> = {
+        'Idempotency-Key': generateIdempotencyKey(),
+      }
+
+      const csrf = getCsrfToken()
+      if (csrf !== null && csrf.length > 0)
+        uploadHeaders['X-CSRF-Token'] = csrf
+
+      const uploadResp = await fetch(buildAgentEndpointUrl('/api/v1/files'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: uploadHeaders,
+        body: formData,
+      })
+
+      if (!uploadResp.ok) {
+        const errText = await uploadResp.text()
+
+        throw buildResponseError(uploadResp.status, uploadResp.statusText, errText)
+      }
+
+      const raw = await uploadResp.text()
+      const parsed = parseJsonObject(raw)
+      const fid = typeof parsed?.fileId === 'string' ? parsed.fileId : ''
+      if (fid)
+        fileIds.push(fid)
+    }
+
+    return fileIds
+  }
+
   async sendMessage(context: AgentPageContext, message: string, emit: (part: AgentPart) => void): Promise<void> {
     const session = useSessionStore()
     if (!session.isLoggedIn || !session.userId || !session.role)
@@ -241,6 +279,11 @@ export class HttpAgentAdapter implements AgentAdapter {
 
     const boundUserId = session.userId
     const boundRole = session.role
+
+    const uploadedFileIds = context.files && context.files.length > 0
+      ? await this.uploadContextFiles(context.files)
+      : []
+
     const threadId = await this.ensureThreadId(context, message, boundUserId)
 
     const requestedModel = typeof context.model === 'string' && context.model.trim().length > 0
@@ -274,6 +317,7 @@ export class HttpAgentAdapter implements AgentAdapter {
         route: context.route,
         selectedId: context.selectedId,
         locale: context.locale,
+        ...(uploadedFileIds.length > 0 ? { uploadedFileIds } : {}),
       },
     }
 

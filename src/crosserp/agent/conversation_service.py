@@ -24,9 +24,9 @@ from crosserp.agent.guard import (
     verify_initiator_match,
 )
 from crosserp.agent.worker_adapter import (
-    DeterministicWorkerAdapter,
     WorkerRunRequest,
     WorkerRunResult,
+    resolve_worker_adapter,
 )
 from crosserp.api.errors import APIError, ErrorCode, not_found
 from crosserp.api.schemas import CamelModel, PageParams
@@ -546,7 +546,8 @@ def _run_worker_prepared(
             resolved_model = def_row.model_override.strip()
 
     try:
-        worker_result = DeterministicWorkerAdapter().execute(
+        adapter = resolve_worker_adapter(session)
+        worker_result = adapter.execute(
             session,
             principal=exec_principal,
             permission_service=permission_service,
@@ -579,6 +580,12 @@ def _run_worker_prepared(
     run_row.finished_at = done_at
     run_row.updated_at = done_at
     run_row.version = int(run_row.version) + 1
+    if (
+        thread is not None
+        and worker_result.generated_title.strip()
+        and thread.title.strip() in {"", "新对话", "页面助手对话", "智能体对话", "未命名会话"}
+    ):
+        thread.title = worker_result.generated_title.strip()[:255]
     session.flush()
     if release_lock_before_http and session.in_transaction():
         session.commit()

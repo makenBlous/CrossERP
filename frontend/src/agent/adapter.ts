@@ -9,6 +9,7 @@ export interface AgentPageContext {
   locale: 'zh-CN' | 'en'
   threadId?: string | null
   model?: string | null
+  files?: File[]
 }
 
 export interface AgentCardLine {

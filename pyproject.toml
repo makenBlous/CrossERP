@@ -57,6 +57,24 @@ strict = true
 packages = ["crosserp"]
 mypy_path = "src"
 
+[[tool.mypy.overrides]]
+module = [
+    "deerflow.*",
+    "deerflow_extension_api.*",
+    "langchain.*",
+    "langchain_core.*",
+    "langchain_openai.*",
+    "langgraph.*",
+]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = [
+    "crosserp.agent.deerflow_tools",
+    "crosserp.agent.deerflow_engine",
+]
+disallow_subclassing_any = false
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"

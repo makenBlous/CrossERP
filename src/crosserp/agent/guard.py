@@ -43,14 +43,40 @@ BUILTIN_INPROCESS_TOOLS: frozenset[str] = frozenset(
         "crosserp_execute",
         "crosserp_lineage",
         "crosserp_ui",
+        "crosserp_upload_read",
+        "write_todos",
+        "task_note",
+        "history_search",
+        "history_read",
+        "list_uploaded_files",
+        "inspect_run_status",
         "ask_clarification",
         "present_files",
         "task",
     }
 )
-ALLOWED_SUBAGENT_TYPES: frozenset[str] = frozenset({"general-purpose"})
+ALLOWED_SUBAGENT_TYPES: frozenset[str] = frozenset(
+    {
+        "general-purpose",
+        "erp-data-entry",
+        "erp-recon-auditor",
+    }
+)
+_CUSTOM_SUBAGENT_RE = re.compile(r"^custom-[a-z0-9][a-z0-9_-]{0,47}$")
 ALLOWED_MCP_TRANSPORTS: frozenset[str] = frozenset({"http", "streamable_http"})
 AUTONOMY_ORDER: dict[str, int] = {"L0": 0, "L1": 1, "L2": 2, "L3": 3}
+
+
+def is_allowed_subagent_type(subagent_type: str) -> bool:
+    """校验子智能体类型是否属于受控白名单且不含任何代码执行关键字。"""
+    cleaned = subagent_type.strip()
+    if not cleaned:
+        return False
+    if tokenize_identifier(cleaned) & _FORBIDDEN_WORDS:
+        return False
+    if cleaned in ALLOWED_SUBAGENT_TYPES:
+        return True
+    return bool(_CUSTOM_SUBAGENT_RE.fullmatch(cleaned))
 
 
 def tokenize_identifier(value: str) -> set[str]:
@@ -80,7 +106,7 @@ class ToolRegistryValidator:
         cleaned_name = name.strip()
         if not cleaned_name:
             raise APIError(ErrorCode.VALIDATION_FAILED, "工具名称不能为空", status_code=422)
-        if subagent_type not in ALLOWED_SUBAGENT_TYPES:
+        if not is_allowed_subagent_type(subagent_type):
             raise APIError(
                 ErrorCode.VALIDATION_FAILED,
                 f"禁止的子智能体类型: {subagent_type}",
@@ -448,7 +474,7 @@ class CrossErpGuardMiddleware:
         subagent_type: str,
     ) -> Principal:
         """子智能体只能做交集收窄，禁止扩权或请求父节点未持有的权限。"""
-        if subagent_type not in ALLOWED_SUBAGENT_TYPES:
+        if not is_allowed_subagent_type(subagent_type):
             raise APIError(
                 ErrorCode.DELEGATION_SCOPE_EXCEEDED,
                 f"禁止的子智能体类型: {subagent_type}",

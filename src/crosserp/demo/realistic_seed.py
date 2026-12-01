@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import importlib
+import shutil
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, tzinfo
 from datetime import timezone as fixed_timezone
@@ -22,6 +24,7 @@ from sqlalchemy.orm import Session
 from crosserp.audit.log import append as append_audit
 from crosserp.auth.passwords import hash_password
 from crosserp.auth.roles import Role
+from crosserp.config import load_settings
 from crosserp.connectors.generic_mapped.mapping import load_mapping, mappings_dir
 from crosserp.connectors.importer import import_file
 from crosserp.connectors.registry import load_connectors
@@ -1970,11 +1973,34 @@ def _seed_procurement_logistics_finance_crm_kb(
     session.flush()
 
 
+def _cleanup_runtime_agent_storage() -> None:
+    """清理演示模式下的运行时智能体会话缓存目录（不依赖可选运行时包）。"""
+    import os
+
+    if importlib.util.find_spec("deerflow") is not None:
+        cp_mod = importlib.import_module("deerflow.runtime.checkpointer")
+        cp_mod.reset_checkpointer()
+    env_home = os.environ.get("CROSSERP_DEERFLOW_HOME")
+    if env_home is not None and env_home.strip():
+        home = Path(env_home.strip()).expanduser().resolve()
+    else:
+        home = (load_settings(file_storage_dir=None).file_storage_dir / "deerflow").resolve()
+    cp_path = home / "checkpoints.db"
+    for suffix in ("", "-wal", "-shm"):
+        candidate = Path(f"{cp_path}{suffix}")
+        if candidate.is_file():
+            candidate.unlink(missing_ok=True)
+    threads_dir = home / "threads"
+    if threads_dir.is_dir():
+        shutil.rmtree(threads_dir, ignore_errors=True)
+
+
 def force_reset_demo_dataset(engine: Engine, database_url: str) -> dict[str, int]:
     """每次启动强制清空业务数据并播种全套确定性模拟数据，同时无损保留 AI 配置与 admin 登录态。"""
     _ = database_url
     now = datetime.now(UTC)
     current_period = _beijing_now(now).strftime("%Y-%m")
+    _cleanup_runtime_agent_storage()
 
     with Session(engine) as session, session.begin():
         preserved = _capture_preserved_state(session, now)

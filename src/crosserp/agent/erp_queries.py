@@ -8,6 +8,7 @@ import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import UUID, uuid4
 
@@ -2477,5 +2478,76 @@ def execute_controlled_action(
             label=title,
             summary=f"状态: {approval.state}",
             href="/approvals/agent-suggestions",
+        )
+    ]
+
+
+def read_uploaded_thread_file(
+    uploads_dir: Path,
+    arguments: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """受控分页读取当前会话上传目录中的文本或自动转换后 Markdown 文档（防路径穿越）。"""
+    raw_name = arg_text(arguments, "filename")
+    if raw_name is None:
+        raise ValueError("crosserp_upload_read 缺少必填参数 filename")
+    cleaned_name = Path(raw_name).name
+    if cleaned_name != raw_name or ".." in raw_name or "/" in raw_name or "\\" in raw_name:
+        raise ValueError(f"非法附件文件名: {raw_name}")
+
+    start_raw = (
+        arguments["startLine"]
+        if "startLine" in arguments and arguments["startLine"] is not None
+        else 1
+    )
+    end_raw = (
+        arguments["endLine"] if "endLine" in arguments and arguments["endLine"] is not None else 120
+    )
+    if type(start_raw) is bool or type(end_raw) is bool:
+        raise ValueError("startLine/endLine 不能为布尔值")
+    start_line = max(int(start_raw), 1)
+    end_line = max(int(end_raw), start_line)
+    if end_line - start_line + 1 > 200:
+        end_line = start_line + 199
+
+    resolved_root = uploads_dir.resolve()
+    candidate = (resolved_root / cleaned_name).resolve()
+    if resolved_root not in candidate.parents or not candidate.is_file():
+        raise ValueError(f"当前会话未找到上传文件: {cleaned_name}")
+
+    target_path = candidate
+    source_used = cleaned_name
+    if candidate.suffix.lower() in {".xlsx", ".xls", ".pdf", ".docx", ".doc", ".pptx", ".ppt"}:
+        md_companion = (resolved_root / candidate.with_suffix(".md").name).resolve()
+        if resolved_root in md_companion.parents and md_companion.is_file():
+            target_path = md_companion
+            source_used = md_companion.name
+
+    raw_text = target_path.read_text(encoding="utf-8", errors="replace")
+    all_lines = raw_text.splitlines()
+    total_lines = len(all_lines)
+    slice_lines = all_lines[start_line - 1 : end_line]
+    numbered = [
+        f"L{idx}: {line_text}" for idx, line_text in enumerate(slice_lines, start=start_line)
+    ]
+    has_more = end_line < total_lines
+    return {
+        "ok": True,
+        "filename": cleaned_name,
+        "readSource": source_used,
+        "totalLines": total_lines,
+        "startLine": start_line,
+        "endLine": min(end_line, total_lines),
+        "hasMore": has_more,
+        "nextStartLine": end_line + 1 if has_more else None,
+        "content": "\n".join(numbered),
+    }, [
+        _cite(
+            "uploaded_file",
+            cleaned_name,
+            "lines",
+            f"{start_line}-{min(end_line, total_lines)}/{total_lines}",
+            entity_label="会话附件",
+            label=cleaned_name,
+            summary=f"已读取第 {start_line}-{min(end_line, total_lines)} 行（共 {total_lines} 行）",
         )
     ]

@@ -420,9 +420,7 @@ def test_shipment_auth_csrf_permissions_and_static_validation(api_database: str)
             == 404
         )
         assert (
-            client.post(
-                "/api/v1/logistics/shipments/bad-uuid/depart", json=valid_dt
-            ).status_code
+            client.post("/api/v1/logistics/shipments/bad-uuid/depart", json=valid_dt).status_code
             == 404
         )
         assert (
@@ -901,15 +899,14 @@ def test_shipment_depart_arrive_approval_and_negative_stock(api_database: str) -
         assert _balance_snapshot(
             engine, seeded["wh_origin"], seeded["sku_a"], seeded["batch_a"]
         ) == (15, 3_000_000)
-        assert _balance_snapshot(
-            engine, seeded["wh_origin"], seeded["sku_b"], None
-        ) == (6, 900_000)
+        assert _balance_snapshot(engine, seeded["wh_origin"], seeded["sku_b"], None) == (6, 900_000)
         assert _balance_snapshot(
             engine, TRANSIT_WAREHOUSE_ID, seeded["sku_a"], seeded["batch_a"]
         ) == (5, 1_000_000)
-        assert _balance_snapshot(
-            engine, TRANSIT_WAREHOUSE_ID, seeded["sku_b"], None
-        ) == (4, 600_000)
+        assert _balance_snapshot(engine, TRANSIT_WAREHOUSE_ID, seeded["sku_b"], None) == (
+            4,
+            600_000,
+        )
 
         # 5. Agent 发起高风险 arrive -> 审批前在途未动 -> 审批通过后等额转入目的仓
         app.dependency_overrides[get_principal] = lambda: agent
@@ -932,15 +929,12 @@ def test_shipment_depart_arrive_approval_and_negative_stock(api_database: str) -
         assert _balance_snapshot(
             engine, TRANSIT_WAREHOUSE_ID, seeded["sku_a"], seeded["batch_a"]
         ) == (0, 0)
-        assert _balance_snapshot(
-            engine, TRANSIT_WAREHOUSE_ID, seeded["sku_b"], None
-        ) == (0, 0)
-        assert _balance_snapshot(
-            engine, seeded["wh_dest"], seeded["sku_a"], seeded["batch_a"]
-        ) == (5, 1_000_000)
-        assert _balance_snapshot(
-            engine, seeded["wh_dest"], seeded["sku_b"], None
-        ) == (4, 600_000)
+        assert _balance_snapshot(engine, TRANSIT_WAREHOUSE_ID, seeded["sku_b"], None) == (0, 0)
+        assert _balance_snapshot(engine, seeded["wh_dest"], seeded["sku_a"], seeded["batch_a"]) == (
+            5,
+            1_000_000,
+        )
+        assert _balance_snapshot(engine, seeded["wh_dest"], seeded["sku_b"], None) == (4, 600_000)
 
         # 6. 检查 ShipmentDetail 严格匹配 OpenAPI (无多余计算/内部字段)
         app.dependency_overrides[get_principal] = lambda: initiator
@@ -979,9 +973,7 @@ def test_shipment_depart_arrive_approval_and_negative_stock(api_database: str) -
         assert [(e.status, e.location) for e in events] == [("departed", "CN"), ("arrived", "US")]
         domain_events = {
             e.event_type
-            for e in fresh.scalars(
-                select(EntityEvent).where(EntityEvent.entity_id == str(ship_id))
-            )
+            for e in fresh.scalars(select(EntityEvent).where(EntityEvent.entity_id == str(ship_id)))
         }
         assert {"shipment.departed", "shipment.arrived", "logistics.shipment.arrived"}.issubset(
             domain_events
@@ -1108,14 +1100,10 @@ def test_shipment_charges_fx_and_rate_card_freight_check(api_database: str) -> N
         assert no_rc_chg.json()["version"] == 2
 
         with Session(engine) as fresh:
-            fc_none = fresh.scalar(
-                select(FreightCheck).where(FreightCheck.shipment_id == ship_id)
-            )
+            fc_none = fresh.scalar(select(FreightCheck).where(FreightCheck.shipment_id == ship_id))
             assert fc_none is None
             chgs = list(
-                fresh.scalars(
-                    select(ShipmentCharge).where(ShipmentCharge.shipment_id == ship_id)
-                )
+                fresh.scalars(select(ShipmentCharge).where(ShipmentCharge.shipment_id == ship_id))
             )
             assert len(chgs) == 1
             assert to_amount_minor(chgs[0].amount_minor) == 10050

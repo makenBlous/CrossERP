@@ -199,9 +199,7 @@ def test_fee_map_confirm_uses_rule_id_and_applies_only_after_approval(
         assert event is not None
         assert event.payload_json["applied"] is True
         assert event.payload_json["decision"] == "approve"
-        decide_audit = fresh.scalar(
-            select(AuditLog).where(AuditLog.action == "approval.approve")
-        )
+        decide_audit = fresh.scalar(select(AuditLog).where(AuditLog.action == "approval.approve"))
         effect_audit = fresh.scalar(
             select(AuditLog).where(AuditLog.action == "MappingRule.confirm")
         )
@@ -495,9 +493,7 @@ def test_fx_rate_create_waits_then_inserts(json_client: TestClient, api_engine) 
         assert version is not None and int(version) >= 1
 
 
-def test_column_map_and_ingest_rule_wait_then_version(
-    json_client: TestClient, api_engine
-) -> None:
+def test_column_map_and_ingest_rule_wait_then_version(json_client: TestClient, api_engine) -> None:
     initiator = _install(json_client, _principal(Role.ADMIN.value), Role.ADMIN.value)
     approver = _install(json_client, _principal(Role.FINANCE.value), Role.FINANCE.value)
     _switch(json_client, initiator)

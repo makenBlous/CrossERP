@@ -311,10 +311,7 @@ def test_expected_version_conflict_does_not_overwrite(json_client: TestClient, a
     with Session(api_engine) as fresh:
         row = fresh.get(MappingRule, UUID(rule_id))
         assert row is not None and row.verified is False and row.version == 3
-        assert (
-            fresh.scalar(select(Approval).where(Approval.target_id == rule_id))
-            is None
-        )
+        assert fresh.scalar(select(Approval).where(Approval.target_id == rule_id)) is None
 
 
 def test_same_key_different_body_conflicts(json_client: TestClient, api_engine) -> None:
