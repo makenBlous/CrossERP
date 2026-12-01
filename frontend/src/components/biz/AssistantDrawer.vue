@@ -234,19 +234,73 @@ const windowStyle = computed(() => {
   }
 })
 
+const THREAD_STORAGE_PREFIX = 'crosserp-assistant-thread-id'
+
+function getThreadStorageKey(userId: string | null): string | null {
+  return userId ? `${THREAD_STORAGE_PREFIX}:${userId}` : null
+}
+
+function persistThreadId(userId: string | null, threadId: string) {
+  if (typeof window === 'undefined')
+    return
+
+  const key = getThreadStorageKey(userId)
+  if (!key)
+    return
+
+  if (threadId.trim())
+    window.localStorage.setItem(key, threadId.trim())
+  else
+    window.localStorage.removeItem(key)
+}
+
+function restoreThreadId(userId: string | null): string {
+  if (typeof window === 'undefined')
+    return ''
+
+  const key = getThreadStorageKey(userId)
+  if (!key)
+    return ''
+
+  return window.localStorage.getItem(key) ?? ''
+}
+
 watch(bubbles, value => {
   if (!hydrating.value && inflight.canPersist(hydratedUserId.value))
     history.save(value)
 }, { deep: true })
+
+watch(activeThreadId, value => {
+  if (!hydrating.value && inflight.canPersist(hydratedUserId.value))
+    persistThreadId(hydratedUserId.value, value)
+})
 
 function loadHistory() {
   const userId = session.isLoggedIn ? session.userId : null
 
   hydrating.value = true
   bubbles.value = userId ? history.load([]) : []
+  activeThreadId.value = restoreThreadId(userId)
   hydratedUserId.value = userId
   nextTick(() => {
     hydrating.value = false
+  })
+}
+
+function startNewAssistantThread() {
+  if (sending.value)
+    return
+
+  hydrating.value = true
+  activeThreadId.value = ''
+  persistThreadId(hydratedUserId.value ?? (session.isLoggedIn ? session.userId : null), '')
+  bubbles.value = []
+  statusText.value = ''
+  state.value = 'idle'
+  nextTick(() => {
+    hydrating.value = false
+    if (inflight.canPersist(hydratedUserId.value))
+      history.save([])
   })
 }
 
@@ -362,6 +416,7 @@ watch(() => uiBridge.handoffPayload.value?.nonce, () => {
   minimized.value = false
   open.value = true
   activeThreadId.value = payload.threadId
+  persistThreadId(hydratedUserId.value ?? (session.isLoggedIn ? session.userId : null), payload.threadId)
   if (payload.model)
     selectedModel.value = payload.model
   hydrating.value = true
@@ -380,7 +435,7 @@ watch(open, value => {
 })
 
 function pushPart(part: AgentPart, pendingUiActions: AgentUiAction[]) {
-  if (part.meta?.threadId && !activeThreadId.value)
+  if (part.meta?.threadId && part.meta.threadId !== activeThreadId.value)
     activeThreadId.value = part.meta.threadId
 
   const textVal = part.text ?? ''
@@ -598,6 +653,18 @@ async function submit(message: { id: string }) {
         <span class="text-truncate">{{ t('assistant.title') }}</span>
         <VSpacer />
         <VBtn
+          icon
+          variant="text"
+          density="compact"
+          :disabled="sending"
+          data-testid="assistant-new-thread"
+          title="新建对话"
+          aria-label="新建对话"
+          @click="startNewAssistantThread"
+        >
+          <VIcon icon="tabler-message-plus" />
+        </VBtn>
+        <VBtn
           v-if="viewportWidth > 600"
           icon
           variant="text"
@@ -628,29 +695,10 @@ async function submit(message: { id: string }) {
           <VIcon icon="tabler-x" />
         </VBtn>
       </VCardTitle>
-      <div class="assistant-window__context px-6 pb-4 text-caption text-medium-emphasis">
+      <div class="assistant-window__context px-6 pb-3 text-caption text-medium-emphasis">
         {{ pageName }}
         <span v-if="selectedId"> · {{ selectedId }}</span>
         <span v-else> · {{ t('assistant.noSelection') }}</span>
-        <div class="mt-1">
-          {{ t('assistant.disclaimer') }}
-        </div>
-        <div
-          v-if="drawerModelOptions.length > 0"
-          class="d-flex align-center gap-2 mt-2"
-        >
-          <span class="text-caption text-medium-emphasis flex-shrink-0">对话模型</span>
-          <VSelect
-            v-model="selectedModel"
-            :items="drawerModelOptions"
-            :disabled="sending"
-            density="compact"
-            variant="outlined"
-            hide-details
-            data-testid="drawer-model-select"
-            class="flex-grow-1"
-          />
-        </div>
         <VAlert
           v-if="!aiMode.isEnabled"
           class="mt-3"
@@ -664,6 +712,7 @@ async function submit(message: { id: string }) {
       <VDivider />
       <ChatThread
         v-model="draft"
+        v-model:selected-model="selectedModel"
         :messages="bubbles"
         :assistant-name="t('assistant.title')"
         :self-name="session.displayName"
@@ -677,6 +726,8 @@ async function submit(message: { id: string }) {
         :empty-title="`欢迎使用${t('assistant.title')}`"
         empty-text="我能随时帮你查询全站数据、点击角标跳转详情，或直接帮你控制页面、预填并创建业务单据。"
         :suggestions="suggestions"
+        :model-options="drawerModelOptions"
+        model-test-id="drawer-model-select"
         source-label="已核验数据源 · 继承当前账户权限"
         @send="send"
         @suggestion="sendMessage"
@@ -824,6 +875,10 @@ async function submit(message: { id: string }) {
 
 .assistant-window :deep(.chat-thread__log) {
   padding-inline: 1rem;
+}
+
+.assistant-window :deep(.chat-message-hint) {
+  display: none;
 }
 
 .assistant-fab {
