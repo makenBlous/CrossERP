@@ -594,48 +594,6 @@ async function submitSuggestion(message: { id: string }) {
               {{ modelFeedback || t('agentModule.chat.subtitle') }}
             </p>
           </div>
-          <div
-            v-if="modelOptions.length > 0"
-            class="d-flex align-center gap-1"
-          >
-            <VSelect
-              v-model="selectedModel"
-              :items="modelOptions"
-              :loading="modelLoading"
-              :disabled="sending"
-              density="compact"
-              variant="outlined"
-              hide-details
-              label="切换模型"
-              data-testid="chat-model-select"
-              style="min-inline-size: 185px; max-inline-size: 240px;"
-            />
-            <VBtn
-              v-if="canManageModels && modelBaseUrl && !modelBaseUrl.startsWith('offline://')"
-              icon
-              size="small"
-              variant="text"
-              :loading="modelLoading"
-              title="刷新远端模型列表"
-              aria-label="刷新远端模型列表"
-              @click="refreshRemoteModels"
-            >
-              <VIcon icon="tabler-refresh" />
-            </VBtn>
-            <VBtn
-              v-if="canManageModels && selectedModel && selectedModel !== defaultModel"
-              icon
-              size="small"
-              color="primary"
-              variant="tonal"
-              :loading="savingDefaultModel"
-              title="保存为全局默认模型"
-              aria-label="保存为全局默认模型"
-              @click="saveAsDefaultModel"
-            >
-              <VIcon icon="tabler-device-floppy" />
-            </VBtn>
-          </div>
           <VChip
             size="small"
             color="primary"
@@ -655,6 +613,7 @@ async function submitSuggestion(message: { id: string }) {
         </VAlert>
         <ChatThread
           v-model="draft"
+          v-model:selected-model="selectedModel"
           :messages="bubbles"
           :assistant-name="t('chat.title')"
           :self-name="session.displayName"
@@ -668,6 +627,9 @@ async function submitSuggestion(message: { id: string }) {
           empty-title="欢迎来到 CrossERP 页面助理"
           empty-text="可直接分析业务数据与利润、通过行内角标悬浮看详情并点击跳转，也可指挥助理自动跳页、预填表单或直接创建业务单据。"
           :suggestions="chatSuggestions"
+          :model-options="modelOptions"
+          :model-loading="modelLoading"
+          model-test-id="chat-model-select"
           source-label="已核验数据源 · 继承当前账户权限"
           @send="send"
           @suggestion="sendMessage"
@@ -676,6 +638,39 @@ async function submitSuggestion(message: { id: string }) {
           @navigate-citation="cite => cite.href && uiBridge.navigateWithAssistant(router, '/agent/chat', cite.href, cite.label || cite.entityLabel, { threadId: activeId, model: selectedModel, bubbles: bubbles as unknown as Array<Record<string, unknown>> })"
           @trigger-action="act => uiBridge.triggerUiAction(router, '/agent/chat', act, { threadId: activeId, model: selectedModel, bubbles: bubbles as unknown as Array<Record<string, unknown>> })"
         >
+          <template #composer-tools>
+            <VBtn
+              v-if="canManageModels && modelBaseUrl && !modelBaseUrl.startsWith('offline://')"
+              icon
+              size="x-small"
+              variant="text"
+              :loading="modelLoading"
+              title="刷新远端模型列表"
+              aria-label="刷新远端模型列表"
+              @click="refreshRemoteModels"
+            >
+              <VIcon
+                icon="tabler-refresh"
+                size="16"
+              />
+            </VBtn>
+            <VBtn
+              v-if="canManageModels && selectedModel && selectedModel !== defaultModel"
+              icon
+              size="x-small"
+              color="primary"
+              variant="tonal"
+              :loading="savingDefaultModel"
+              title="保存为全局默认模型"
+              aria-label="保存为全局默认模型"
+              @click="saveAsDefaultModel"
+            >
+              <VIcon
+                icon="tabler-device-floppy"
+                size="16"
+              />
+            </VBtn>
+          </template>
           <template #message-after="{ message }">
             <VCard
               v-if="message.card"

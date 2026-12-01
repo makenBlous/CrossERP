@@ -20,6 +20,9 @@ const props = withDefaults(defineProps<{
   emptyText?: string
   suggestions?: ChatSuggestion[]
   sourceLabel?: string
+  modelOptions?: string[]
+  modelLoading?: boolean
+  modelTestId?: string
 }>(), {
   loading: false,
   state: 'idle',
@@ -30,6 +33,9 @@ const props = withDefaults(defineProps<{
   emptyText: '可直接查询全站经营/订单/库存数据、悬停角标溯源并跳转详情，也可让助理直接控制页面或建档操作。',
   suggestions: () => [],
   sourceLabel: '已核验业务数据源',
+  modelOptions: () => [],
+  modelLoading: false,
+  modelTestId: 'composer-model-select',
 })
 
 const emit = defineEmits<{
@@ -42,6 +48,7 @@ const emit = defineEmits<{
 }>()
 
 const draft = defineModel<string>({ required: true })
+const selectedModel = defineModel<string>('selectedModel', { default: '' })
 const log = ref<HTMLElement | null>(null)
 const copiedMessageId = ref<string | null>(null)
 
@@ -181,14 +188,22 @@ async function copyMessage(message: ChatDisplayMessage) {
     </div>
     <ChatMessageForm
       v-model="draft"
+      v-model:selected-model="selectedModel"
       :placeholder="placeholder"
       :send-label="sendLabel"
       :loading="loading"
       :disabled="!aiEnabled"
       :disabled-hint="disabledReason"
+      :model-options="modelOptions"
+      :model-loading="modelLoading"
+      :model-test-id="modelTestId"
       @send="emit('send')"
       @cancel="emit('cancel')"
-    />
+    >
+      <template #composer-tools>
+        <slot name="composer-tools" />
+      </template>
+    </ChatMessageForm>
   </section>
 </template>
 

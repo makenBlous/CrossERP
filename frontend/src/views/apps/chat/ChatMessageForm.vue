@@ -5,10 +5,16 @@ const props = withDefaults(defineProps<{
   loading?: boolean
   disabled?: boolean
   disabledHint?: string
+  modelOptions?: string[]
+  modelLoading?: boolean
+  modelTestId?: string
 }>(), {
   loading: false,
   disabled: false,
   disabledHint: '',
+  modelOptions: () => [],
+  modelLoading: false,
+  modelTestId: 'composer-model-select',
 })
 
 const emit = defineEmits<{
@@ -17,6 +23,7 @@ const emit = defineEmits<{
 }>()
 
 const model = defineModel<string>({ required: true })
+const selectedModel = defineModel<string>('selectedModel', { default: '' })
 const attachmentNames = ref<string[]>([])
 const inputMinHeight = ref(40)
 const inputResizing = ref(false)
@@ -158,6 +165,27 @@ function onFiles(event: Event) {
             @change="onFiles"
           >
         </label>
+        <div
+          v-if="modelOptions.length > 0"
+          class="chat-composer-model-wrap"
+        >
+          <VSelect
+            v-model="selectedModel"
+            :items="modelOptions"
+            :loading="modelLoading"
+            :disabled="disabled || loading"
+            :data-testid="modelTestId"
+            density="compact"
+            variant="solo-filled"
+            flat
+            hide-details
+            rounded="pill"
+            prepend-inner-icon="tabler-sparkles"
+            aria-label="选择对话模型"
+            class="chat-composer-model-select"
+          />
+          <slot name="composer-tools" />
+        </div>
         <span class="chat-message-hint">Enter 发送 · Shift+Enter 换行</span>
         <IconBtn
           :disabled="disabled"
@@ -254,11 +282,50 @@ function onFiles(event: Event) {
   display: flex;
   align-items: center;
   min-block-size: 2.25rem;
-  gap: .2rem;
+  gap: .3rem;
+}
+
+.chat-composer-model-wrap {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  gap: .15rem;
+}
+
+.chat-composer-model-select {
+  min-inline-size: 120px;
+  max-inline-size: 215px;
+
+  :deep(.v-field) {
+    min-block-size: 30px;
+    border: 1px solid rgba(var(--v-theme-on-surface), .12);
+    background: rgba(var(--v-theme-on-surface), .04);
+    font-size: .78rem;
+  }
+
+  :deep(.v-field__input) {
+    min-block-size: 30px;
+    padding-block: 0;
+    padding-inline: 2px;
+    font-size: .78rem;
+  }
+
+  :deep(.v-field__prepend-inner) {
+    padding-block: 0;
+    color: rgb(var(--v-theme-primary));
+  }
+
+  :deep(.v-select__selection-text) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 .chat-message-icon {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   inline-size: 2rem;
@@ -284,16 +351,22 @@ function onFiles(event: Event) {
 }
 
 .chat-message-hint {
+  flex: 0 1 auto;
+  overflow: hidden;
   margin-inline-start: .25rem;
   color: rgba(var(--v-theme-on-surface), .48);
   font-size: .72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-message-mic {
+  flex-shrink: 0;
   margin-inline-start: auto;
 }
 
 .chat-send-button {
+  flex-shrink: 0;
   min-inline-size: 2.35rem;
   block-size: 2.35rem;
   border-radius: 999px;

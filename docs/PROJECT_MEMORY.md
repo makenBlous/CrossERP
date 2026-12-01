@@ -2,7 +2,7 @@
 
 > 切换 agent 或开工前先读本文和 [后端开发任务总览](tasks/README.md)。完整规则以 [开发共用规则](tasks/rules.md) 和 [08 后端模块与 API 设计 v4](design/08-后端模块与API设计.md) 为准；本文只保留同步所需的已核实事实，不替代设计原文。
 >
-> **最后更新：** 2026-12-01（Asia/Shanghai） / AI 对话框与输入区纵横向拖拽调整宽高、SQLite WAL 并发去锁与全权限页面助理已完成 / 修复慢速大模型 SSE 推理期间同会话并发提问与 `last_seen_at` 抢占 SQLite 写锁导致的 500 错误，并支持 `AssistantDrawer.vue`（左/上/左上角三向拖拽、标题栏宽屏切换及尺寸持久化）、`ChatMessageForm.vue`（输入框纵向调高及 IME 误触防护）与 `pages/agent/chat.vue`（会话栏/对话区横向拖拽调宽）。
+> **最后更新：** 2026-12-01（Asia/Shanghai） / 底部模型切换器、移除“假回复”提示、多轮上下文（12 轮滑动窗口）与对话框纵横向缩放全部完成 / 修复 `worker_adapter.py` + `conversation_service.py` 未传多轮历史消息的问题，新增 `_load_thread_history_messages` 默认保留最近 `12` 轮（支持 `CROSSERP_AGENT_MAX_HISTORY_TURNS` 配置）与实时 `pageContext` 同步；前端将模型切换移入 `ChatMessageForm.vue` 底部输入栏并从 `AssistantDrawer.vue` 与 `pages/agent/chat.vue` 移除顶部模型栏与“假回复”提示，悬浮窗支持 `activeThreadId` 持久化、标题栏新建对话、404 自动重建会话，以及三向拖拽缩放。
 >
 > **前序交付：** 全库 **201 张业务表**（`0065_p5_hr_office_crm_ads_im`）、后端 **535 / 535** `/api/v1` 接口、前端 `STAGE11_REAL_MODULES` 27 模块 **237 个有效页面 / 535 接口**双轨适配；`src/crosserp/demo/realistic_seed.py`、`crosserp_ui` 页面控制工具及主流流式行内角标 UI 均已合入 `main`（MySQL 8.4 按 D4 路径 B 挂账待专用服务器就绪后补验）。
 

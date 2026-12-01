@@ -269,20 +269,40 @@ export class HttpAgentAdapter implements AgentAdapter {
         role: boundRole,
       },
       stream: true,
+      pageContext: {
+        pageName: context.pageName,
+        route: context.route,
+        selectedId: context.selectedId,
+        locale: context.locale,
+      },
     }
 
     if (requestedModel)
       requestBody.model = requestedModel
 
-    const response = await fetch(
-      buildAgentEndpointUrl(`/api/v1/agent/threads/${encodeURIComponent(threadId)}/messages`),
+    const postToThread = (targetThreadId: string) => fetch(
+      buildAgentEndpointUrl(`/api/v1/agent/threads/${encodeURIComponent(targetThreadId)}/messages`),
       {
         method: 'POST',
         credentials: 'include',
-        headers,
+        headers: {
+          ...headers,
+          'Idempotency-Key': generateIdempotencyKey(),
+        },
         body: JSON.stringify(requestBody),
       },
     )
+
+    let response = await postToThread(threadId)
+
+    if (response.status === 404 && context.threadId) {
+      this.threadId = null
+
+      const freshThreadId = await this.ensureThreadId({ ...context, threadId: null }, message, boundUserId)
+
+      emit({ kind: 'text', text: '', meta: { threadId: freshThreadId } })
+      response = await postToThread(freshThreadId)
+    }
 
     if (!response.ok) {
       const errorText = await response.text()

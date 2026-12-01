@@ -66,6 +66,7 @@ class ChatMessageCreateInput(CamelModel):
     initiator: InitiatorSnapshot
     stream: bool = True
     model: str | None = Field(default=None, max_length=200)
+    page_context: dict[str, Any] | None = Field(default=None)
 
 
 class AgentRunCreateInput(CamelModel):
@@ -676,6 +677,10 @@ def send_thread_message(
         "model": body.model,
     }
 
+    effective_page_ctx = (
+        body.page_context if body.page_context is not None else thread.page_context_json
+    )
+
     if release_lock_before_http:
         replay = find_action_replay(
             session,
@@ -689,6 +694,8 @@ def send_thread_message(
                 session.commit()
             return cast(dict[str, Any], replay)
 
+        if body.page_context is not None:
+            thread.page_context_json = body.page_context
         before_snap = {
             "threadId": str(thread.id),
             "lastMessageAt": thread.last_message_at.isoformat(),
@@ -701,7 +708,7 @@ def send_thread_message(
             thread=thread,
             question=body.content,
             initiator=body.initiator,
-            page_context=thread.page_context_json,
+            page_context=effective_page_ctx,
             raw_session_token=raw_session_token,
         )
         session.commit()
@@ -715,7 +722,7 @@ def send_thread_message(
             delegation_id=delegation_id,
             thread=thread,
             question=body.content,
-            page_context=thread.page_context_json,
+            page_context=effective_page_ctx,
             raw_session_token=raw_session_token,
             requested_model=body.model,
             release_lock_before_http=True,
@@ -775,6 +782,8 @@ def send_thread_message(
         )
 
     def business_action() -> dict[str, Any]:
+        if body.page_context is not None:
+            thread.page_context_json = body.page_context
         before_snap = {
             "threadId": str(thread.id),
             "lastMessageAt": thread.last_message_at.isoformat(),
@@ -787,7 +796,7 @@ def send_thread_message(
             thread=thread,
             question=body.content,
             initiator=body.initiator,
-            page_context=thread.page_context_json,
+            page_context=effective_page_ctx,
             raw_session_token=raw_session_token,
             requested_model=body.model,
             on_delta=on_delta,

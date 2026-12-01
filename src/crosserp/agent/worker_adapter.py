@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -14,8 +15,8 @@ from typing import Any, Protocol, cast
 from uuid import UUID, uuid4
 
 import httpx
-from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import or_, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
@@ -58,6 +59,7 @@ from crosserp.agent.tools import (
 from crosserp.api.errors import APIError, ErrorCode
 from crosserp.db.schema import (
     AgentCheckpoint,
+    AgentMessage,
     AgentRunStep,
     AgentToolReg,
     LlmCall,
@@ -70,6 +72,8 @@ from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import Principal
 
 _CATALOG = load_catalog()
+DEFAULT_MAX_HISTORY_TURNS = 12
+MAX_HISTORY_MESSAGE_CHARS = 2400
 
 _SYSTEM_TOOL_PROMPT = (
     "你是 CrossERP 页面助理与确定性智能体，继承当前登录人的几乎全部业务权限与数据范围。\n"
@@ -799,6 +803,93 @@ def _consume_openai_sse(
     return "".join(content_parts), assembled_calls, in_tokens, out_tokens
 
 
+def _resolve_max_history_turns() -> int:
+    raw = os.environ.get("CROSSERP_AGENT_MAX_HISTORY_TURNS")
+    if raw is None or not raw.strip():
+        return DEFAULT_MAX_HISTORY_TURNS
+    try:
+        parsed = int(raw.strip())
+    except ValueError:
+        return DEFAULT_MAX_HISTORY_TURNS
+    return min(50, max(1, parsed))
+
+
+def _trim_history_text(raw_text: str) -> str:
+    cleaned = raw_text.strip()
+    if len(cleaned) <= MAX_HISTORY_MESSAGE_CHARS:
+        return cleaned
+    return f"{cleaned[:1800]}\n...[历史内容已精简]...\n{cleaned[-400:]}"
+
+
+class _HistoryCitation(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    table: str = Field(default="")
+    value: str = Field(default="")
+    label: str = Field(default="")
+
+
+def _format_citation_anchors(citations_raw: Any) -> str:
+    if not citations_raw or not isinstance(citations_raw, Sequence):
+        return ""
+    if citations_raw == str(citations_raw) or isinstance(citations_raw, (bytes, bytearray)):
+        return ""
+    anchors: list[str] = []
+    seen_anchors: set[str] = set()
+    for item in citations_raw:
+        try:
+            parsed = _HistoryCitation.model_validate(item)
+        except ValidationError:
+            continue
+        tbl = parsed.table.strip()
+        val = parsed.value.strip()
+        lbl = parsed.label.strip()
+        tag = lbl if lbl else (f"{tbl}:{val}" if tbl and val else val)
+        if not tag or tag in seen_anchors:
+            continue
+        seen_anchors.add(tag)
+        anchors.append(tag)
+        if len(anchors) >= 6:
+            break
+    if not anchors:
+        return ""
+    return f"\n（本轮关联实体：{'、'.join(anchors)}）"
+
+
+def _load_thread_history_messages(
+    session: Session,
+    *,
+    thread_id: UUID | None,
+    exclude_run_id: UUID,
+) -> list[dict[str, Any]]:
+    """按滑动窗口加载同一会话历史消息（默认最近 12 轮），补全跨轮指代与实体锚点。"""
+    if thread_id is None:
+        return []
+    max_turns = _resolve_max_history_turns()
+    rows = list(
+        session.scalars(
+            select(AgentMessage)
+            .where(
+                AgentMessage.thread_id == thread_id,
+                or_(AgentMessage.run_id.is_(None), AgentMessage.run_id != exclude_run_id),
+                AgentMessage.role.in_(("user", "assistant")),
+            )
+            .order_by(AgentMessage.created_at.desc(), AgentMessage.id.desc())
+            .limit(max_turns * 2)
+        )
+    )
+    rows.reverse()
+    history_messages: list[dict[str, Any]] = []
+    for row in rows:
+        content_text = _trim_history_text(row.content)
+        if row.role == "assistant":
+            content_text = f"{content_text}{_format_citation_anchors(row.citations_json)}"
+        if not content_text.strip():
+            continue
+        history_messages.append({"role": row.role, "content": content_text})
+    return history_messages
+
+
 class DeterministicWorkerAdapter:
     """默认进程内适配器：支持实时守卫、SSE 流式桩闭环与确定性规则问答。"""
 
@@ -859,8 +950,14 @@ class DeterministicWorkerAdapter:
                 if ctx_route or ctx_page
                 else req.question
             )
+            history_messages = _load_thread_history_messages(
+                session,
+                thread_id=req.thread_id,
+                exclude_run_id=req.run_id,
+            )
             messages: list[dict[str, Any]] = [
                 {"role": "system", "content": _SYSTEM_TOOL_PROMPT},
+                *history_messages,
                 {"role": "user", "content": user_prompt},
             ]
             seq = 1

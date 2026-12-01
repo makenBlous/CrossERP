@@ -34,6 +34,8 @@ from crosserp.db.migrate import upgrade_head
 from crosserp.db.repo.users import create_user, get_by_username
 from crosserp.db.schema import (
     AdCampaign,
+    AgentMessage,
+    AgentThread,
     Approval,
     CrmCustomer,
     InventoryAlert,
@@ -594,6 +596,164 @@ def test_concurrent_slow_llm_stream_does_not_lock_sqlite(
         finally:
             uv_srv.should_exit = True
             uv_thread.join(timeout=5.0)
+    finally:
+        llm_srv.shutdown()
+        llm_srv.server_close()
+        engine.dispose()
+
+
+def test_multi_turn_history_window_and_page_context_sync(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """验证多轮会话历史按滑动窗口注入模型 messages 且每轮实时同步 pageContext."""
+    monkeypatch.setenv("CROSSERP_SECRET_KEY", "test-master-key-multi-turn-window-2026")
+    monkeypatch.setenv("CROSSERP_AGENT_MAX_HISTORY_TURNS", "2")
+    db_file = tmp_path / "multi_turn_window.db"
+    db_url = sqlite_file_url(db_file)
+    monkeypatch.setenv("CROSSERP_DATABASE_URL", db_url)
+    monkeypatch.setenv("CROSSERP_FILES_DIR", str(tmp_path / "files"))
+    monkeypatch.setenv("CROSSERP_LEGACY_JINJA_ENABLED", "false")
+    monkeypatch.setenv("CROSSERP_FORCE_DEMO_SEED", "true")
+
+    captured_requests: list[list[dict[str, object]]] = []
+
+    class _CaptureSseHandler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            _ = (format, args)
+
+        def do_POST(self) -> None:
+            length_raw = self.headers.get("Content-Length")
+            length = int(length_raw) if length_raw is not None else 0
+            raw_body = self.rfile.read(length) if length > 0 else b"{}"
+            req_json = json.loads(raw_body.decode("utf-8"))
+            req_msgs = req_json["messages"]
+            captured_requests.append(list(req_msgs))
+            turn_no = len(captured_requests)
+            chunk = json.dumps(
+                {
+                    "id": f"chatcmpl-turn-{turn_no}",
+                    "object": "chat.completion.chunk",
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {"content": f"第{turn_no}轮答复完成"},
+                            "finish_reason": "stop",
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 15, "completion_tokens": 8},
+                },
+                ensure_ascii=False,
+            )
+            body = f"data: {chunk}\n\ndata: [DONE]\n\n".encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    llm_port = _pick_free_port()
+    llm_srv = ThreadingHTTPServer(("127.0.0.1", llm_port), _CaptureSseHandler)
+    llm_thread = threading.Thread(target=llm_srv.serve_forever, daemon=True)
+    llm_thread.start()
+
+    app = create_app(db_url, file_storage_dir=tmp_path / "files")
+    engine = app.state.database_engine
+    try:
+        with Session(engine) as session, session.begin():
+            admin_user = get_by_username(session, "admin")
+            assert admin_user is not None
+            admin_id_str = str(admin_user.id)
+            key_ver, cipher = SecretKeyRing.from_env().encrypt(
+                "sk-multi-turn-test-key", aad=DEFAULT_MODEL_CONFIG_AAD
+            )
+            session.add(
+                ModelConfigRecord(
+                    id=uuid.uuid4(),
+                    config_key="default",
+                    base_url=f"http://127.0.0.1:{llm_port}/v1",
+                    model="multi-turn-test-v1",
+                    api_key_ciphertext=cipher,
+                    masked_api_key="sk-****-key",
+                    key_version=key_ver,
+                    temperature_text="0.2",
+                    max_tokens=512,
+                    revision=1,
+                    last_test_at=datetime.now(UTC),
+                    last_test_ok=True,
+                    updated_by=admin_user.id,
+                    updated_at=datetime.now(UTC),
+                )
+            )
+
+        with TestClient(app) as client:
+            login_res = client.post(
+                "/api/v1/auth/login",
+                json={"username": "admin", "password": "CrossERP-2026!"},
+            )
+            assert login_res.status_code == 200
+            csrf = client.cookies["crosserp_csrf"]
+            th_res = client.post(
+                "/api/v1/agent/threads",
+                json={
+                    "title": "多轮上下文校验",
+                    "pageContext": {"pageName": "首页", "route": "/dashboard"},
+                },
+                headers={"X-CSRF-Token": csrf, "Idempotency-Key": "mt-thread-1"},
+            )
+            assert th_res.status_code == 201
+            thread_id = th_res.json()["id"]
+
+            prompts = [
+                ("第一轮: 请查 INT-CUP-500", {"pageName": "商品列表", "route": "/catalog/skus"}),
+                (
+                    "第二轮: 继续看它的利润",
+                    {"pageName": "单品利润", "route": "/finance/profit/sku/INT-CUP-500"},
+                ),
+                ("第三轮: 查看它的异常单", {"pageName": "异常订单", "route": "/orders/exceptions"}),
+                ("第四轮: 总结以上信息", {"pageName": "审批中心", "route": "/approvals"}),
+            ]
+            for idx, (text, page_ctx) in enumerate(prompts, start=1):
+                resp = client.post(
+                    f"/api/v1/agent/threads/{thread_id}/messages",
+                    json={
+                        "content": text,
+                        "initiator": {"userId": admin_id_str, "role": "admin"},
+                        "stream": False,
+                        "pageContext": page_ctx,
+                    },
+                    headers={"X-CSRF-Token": csrf, "Idempotency-Key": f"mt-msg-{idx}"},
+                )
+                assert resp.status_code == 200
+
+        assert len(captured_requests) == 4
+        # 第 2 轮应携带 system + 第1轮 user/assistant + 第2轮 user (共 4 条)
+        turn2_msgs = captured_requests[1]
+        assert len(turn2_msgs) == 4
+        assert "第一轮: 请查 INT-CUP-500" in str(turn2_msgs[1]["content"])
+        assert "第1轮答复完成" in str(turn2_msgs[2]["content"])
+        assert "第二轮: 继续看它的利润" in str(turn2_msgs[3]["content"])
+
+        # CROSSERP_AGENT_MAX_HISTORY_TURNS=2 -> 最近 2 轮(4 条) + system + 当前第4轮 = 6 条
+        turn4_msgs = captured_requests[3]
+        assert len(turn4_msgs) == 6
+        joined_turn4 = "\n".join(str(m["content"]) for m in turn4_msgs)
+        assert "第一轮: 请查 INT-CUP-500" not in joined_turn4
+        assert "第二轮: 继续看它的利润" in joined_turn4
+        assert "第三轮: 查看它的异常单" in joined_turn4
+        assert "第四轮: 总结以上信息" in str(turn4_msgs[-1]["content"])
+        assert "/approvals" in str(turn4_msgs[-1]["content"])
+
+        with Session(engine) as session:
+            th_row = session.get(AgentThread, uuid.UUID(thread_id))
+            assert th_row is not None
+            assert th_row.page_context_json["route"] == "/approvals"
+            msg_count = session.scalar(
+                select(func.count())
+                .select_from(AgentMessage)
+                .where(AgentMessage.thread_id == uuid.UUID(thread_id))
+            )
+            assert int(msg_count or 0) == 8
     finally:
         llm_srv.shutdown()
         llm_srv.server_close()
