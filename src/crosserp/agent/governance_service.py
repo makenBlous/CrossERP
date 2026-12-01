@@ -133,10 +133,26 @@ class ModelConfigUpdateBody(CamelModel):
         return None
 
 
+class _RemoteModelEntry(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+
+
+class _RemoteModelsPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    data: list[_RemoteModelEntry] = Field(default_factory=list)
+
+
 class ModelConfigTestBody(CamelModel):
-    """测试模型连通性请求体（兼容空体 ActionInput）。"""
+    """测试模型连通性或拉取远端模型列表请求体（兼容空体 ActionInput）。"""
 
     reason: str | None = Field(default=None, max_length=500)
+    fetch_models: StrictBool = Field(default=False, alias="fetchModels")
+    base_url: str = Field(default="", alias="baseUrl", max_length=512)
+    model: str = Field(default="", max_length=200)
+    api_key: str = Field(default="", alias="apiKey", max_length=2048)
 
 
 class AutonomyPolicyUpdateBody(CamelModel):
@@ -730,6 +746,49 @@ def _probe_openai_endpoint(*, base_url: str, model: str, api_key: str | None) ->
         return False, f"模型端点连接失败: {type(exc).__name__}"
 
 
+def _fetch_remote_models(*, base_url: str, api_key: str) -> tuple[bool, str, list[str]]:
+    cleaned_url = base_url.strip()
+    if cleaned_url.startswith("offline://"):
+        return True, "已加载本地内置模型", [DEFAULT_MODEL_NAME]
+    if not cleaned_url.startswith(_ALLOWED_MODEL_SCHEMES):
+        raise APIError(
+            ErrorCode.VALIDATION_FAILED,
+            "baseUrl 必须以 http://、https:// 或 offline:// 开头",
+            status_code=422,
+        )
+    url = cleaned_url.rstrip("/") + "/models"
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if api_key.strip():
+        headers["Authorization"] = f"Bearer {api_key.strip()}"
+    error_text = ""
+    raw_models: list[str] = []
+    status_code = 200
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.get(url, headers=headers)
+        status_code = resp.status_code
+        if status_code < 400:
+            parsed = _RemoteModelsPayload.model_validate_json(resp.text)
+            seen: set[str] = set()
+            for entry in parsed.data:
+                item_id = entry.id.strip()
+                if item_id and item_id not in seen:
+                    seen.add(item_id)
+                    raw_models.append(item_id)
+    except (httpx.HTTPError, ValidationError, ValueError) as exc:
+        error_text = f"获取远端模型列表失败: {type(exc).__name__}"
+    if error_text:
+        return False, error_text, []
+    if status_code >= 400:
+        return (
+            False,
+            f"远端模型列表接口返回状态 {status_code}，可直接手动输入或选择推荐模型",
+            [],
+        )
+    models = sorted(raw_models)
+    return True, f"已从远端获取 {len(models)} 个可用模型", models
+
+
 def test_model_config(
     session: Session,
     *,
@@ -739,48 +798,64 @@ def test_model_config(
     idempotency_key: str | None,
     request_id: str | None,
 ) -> dict[str, Any]:
-    """测试模型连通性（离线模式做确定性自检；在线模式向 /chat/completions 发最小探测）。"""
+    """测试模型连通性或拉取远端可用模型列表。"""
     dispatcher = _build_dispatcher(session, permission_service)
     reason_text = "" if body.reason is None else body.reason.strip()
+    input_key = body.api_key.strip()
+    validated_input_key = reject_masked_secret_input(input_key) if input_key else ""
 
     def work() -> dict[str, Any]:
         row = session.scalar(
             select(ModelConfigRecord).where(ModelConfigRecord.config_key == "default")
         )
         now = _utc_now()
+        custom_base = body.base_url.strip()
+        custom_model = body.model.strip()
+        target_base_url = (
+            custom_base
+            if custom_base
+            else (row.base_url if row is not None else DEFAULT_MODEL_BASE_URL)
+        )
+        target_model = (
+            custom_model if custom_model else (row.model if row is not None else DEFAULT_MODEL_NAME)
+        )
+        plain_key = ""
+        if validated_input_key:
+            plain_key = validated_input_key
+        elif row is not None and row.api_key_ciphertext is not None:
+            plain_key = SecretKeyRing.from_env().decrypt(
+                row.api_key_ciphertext, aad=DEFAULT_MODEL_CONFIG_AAD
+            )
+
         test_ok: bool
         message: str
-        model_name: str
-        target_id: str
+        models: list[str] = []
+        target_id = "default" if row is None else str(row.id)
 
-        if row is None or row.base_url.startswith("offline://"):
+        if body.fetch_models:
+            test_ok, message, models = _fetch_remote_models(
+                base_url=target_base_url,
+                api_key=plain_key,
+            )
+        elif target_base_url.startswith("offline://"):
             test_ok = True
             message = "离线确定性模式自检通过"
-            model_name = DEFAULT_MODEL_NAME if row is None else row.model
-            target_id = "default" if row is None else str(row.id)
-            if row is not None:
+            if row is not None and custom_base == "" and custom_model == "" and input_key == "":
                 row.last_test_at = now
                 row.last_test_ok = True
                 row.updated_at = now
                 session.flush()
         else:
-            model_name = row.model
-            target_id = str(row.id)
-            plain_key: str | None
-            plain_key = None
-            if row.api_key_ciphertext is not None:
-                plain_key = SecretKeyRing.from_env().decrypt(
-                    row.api_key_ciphertext, aad=DEFAULT_MODEL_CONFIG_AAD
-                )
             test_ok, message = _probe_openai_endpoint(
-                base_url=row.base_url,
-                model=row.model,
-                api_key=plain_key,
+                base_url=target_base_url,
+                model=target_model,
+                api_key=plain_key if plain_key else None,
             )
-            row.last_test_at = now
-            row.last_test_ok = test_ok
-            row.updated_at = now
-            session.flush()
+            if row is not None and custom_base == "" and custom_model == "" and input_key == "":
+                row.last_test_at = now
+                row.last_test_ok = test_ok
+                row.updated_at = now
+                session.flush()
 
         audit_id = _record_audit(
             dispatcher,
@@ -789,7 +864,9 @@ def test_model_config(
             action="ModelConfig.test",
             before=None,
             after={
-                "model": model_name,
+                "model": target_model,
+                "fetchModels": body.fetch_models,
+                "modelCount": len(models),
                 "lastTestOk": test_ok,
                 "lastTestAt": _iso_utc(now),
                 "message": message,
@@ -807,6 +884,7 @@ def test_model_config(
             "ok": test_ok,
             "message": message,
             "lastTestAt": _iso_utc(now),
+            "models": models,
         }
 
     result: dict[str, Any] = dispatcher.dispatch(
@@ -816,7 +894,7 @@ def test_model_config(
         action="ModelConfig.test",
         entity="ModelConfig",
         entity_id=None,
-        payload={"reason": reason_text},
+        payload={"reason": reason_text, "fetchModels": body.fetch_models},
         idempotency_key=idempotency_key,
         request_id=request_id,
         business_action=work,

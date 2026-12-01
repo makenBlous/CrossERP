@@ -65,6 +65,10 @@ export interface AgentModelConfigSaveInput {
 
 export interface AgentModelConfigTestInput {
   reason?: string
+  fetchModels?: boolean
+  baseUrl?: string
+  model?: string
+  apiKey?: string
 }
 
 export interface AgentModelConfigTestResult {
@@ -75,6 +79,7 @@ export interface AgentModelConfigTestResult {
   lastTestAt: string | null
   version: number
   auditLogId?: string | null
+  models: string[]
 }
 
 const autonomyPolicyVersions = new Map<string, number>()
@@ -718,13 +723,27 @@ export async function saveAgentModelConfig(input: AgentModelConfigSaveInput): Pr
 
 // 真实接口: POST /api/v1/agent/model-config/test
 export async function testAgentModelConfig(input?: AgentModelConfigTestInput): Promise<AgentModelConfigTestResult> {
+  const trimmedKey = typeof input?.apiKey === 'string' ? input.apiKey.trim() : ''
+
   if (isRealModule('agent')) {
     const body: Record<string, unknown> = {}
     if (input?.reason && input.reason.trim().length > 0)
       body.reason = input.reason.trim()
+    if (input?.fetchModels !== undefined)
+      body.fetchModels = input.fetchModels
+    if (input?.baseUrl && input.baseUrl.trim().length > 0)
+      body.baseUrl = input.baseUrl.trim()
+    if (input?.model && input.model.trim().length > 0)
+      body.model = input.model.trim()
+    if (trimmedKey.length > 0 && !isMaskedSecret(trimmedKey))
+      body.apiKey = trimmedKey
 
     const payload = await httpRequest<unknown>('POST', '/api/v1/agent/model-config/test', { body })
     const res = isRecord(payload) ? payload : {}
+
+    const models = Array.isArray(res.models)
+      ? res.models.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : []
 
     return {
       id: String(res.id ?? 'default'),
@@ -734,6 +753,7 @@ export async function testAgentModelConfig(input?: AgentModelConfigTestInput): P
       lastTestAt: typeof res.lastTestAt === 'string' ? res.lastTestAt : null,
       version: typeof res.version === 'number' ? res.version : 0,
       auditLogId: typeof res.auditLogId === 'string' ? res.auditLogId : null,
+      models,
     }
   }
 
@@ -741,6 +761,25 @@ export async function testAgentModelConfig(input?: AgentModelConfigTestInput): P
   assertPermission('agent_tool:write')
 
   const testedAt = new Date().toISOString()
+
+  if (input?.fetchModels) {
+    const targetUrl = input.baseUrl?.trim() ?? mockModelConfig.baseUrl
+
+    const mockModels = targetUrl.startsWith('offline://')
+      ? ['deterministic-worker-v1']
+      : ['qwen-plus', 'qwen-max', 'qwen-turbo', 'deepseek-v3']
+
+    return {
+      id: 'default',
+      ok: true,
+      status: 'succeeded',
+      message: `已获取 ${mockModels.length} 个推荐模型`,
+      lastTestAt: testedAt,
+      version: mockModelConfig.revision,
+      auditLogId: null,
+      models: mockModels,
+    }
+  }
 
   mockModelConfig.lastTestAt = testedAt
   mockModelConfig.lastTestOk = true
@@ -753,5 +792,21 @@ export async function testAgentModelConfig(input?: AgentModelConfigTestInput): P
     lastTestAt: testedAt,
     version: mockModelConfig.revision,
     auditLogId: null,
+    models: [],
   }
+}
+
+/** 从已配置或表单填写的远端服务地址拉取可用模型列表。 */
+export async function fetchRemoteAgentModels(input: {
+  baseUrl: string
+  apiKey?: string
+}): Promise<AgentModelConfigTestResult> {
+  const cleanedKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : ''
+
+  return testAgentModelConfig({
+    fetchModels: true,
+    baseUrl: input.baseUrl.trim(),
+    apiKey: cleanedKey.length > 0 && !isMaskedSecret(cleanedKey) ? cleanedKey : undefined,
+    reason: '获取远端可用模型列表',
+  })
 }

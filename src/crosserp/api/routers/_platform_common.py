@@ -138,11 +138,16 @@ def _user_payload(
     csrf: str | None = None,
 ) -> dict[str, Any]:
     roles = sorted(principal.roles)
+    permissions_list = (
+        sorted(principal.permissions)
+        if principal.permissions
+        else sorted(request.app.state.permission_service.current_permissions(principal))
+    )
     return {
         "userId": str(user.id),
         "displayName": user.display_name,
         "roles": roles,
-        "permissions": sorted(request.app.state.permission_service.current_permissions(principal)),
+        "permissions": permissions_list,
         "dataScopes": [_data_scope_view(request, principal, "UserAccount")],
         "fieldPolicies": [],
         "aiMode": "normal",
