@@ -46,10 +46,77 @@ const availableModels = ref<string[]>([])
 const defaultModel = ref('')
 const modelBaseUrl = ref('')
 const modelRevision = ref<number | undefined>(undefined)
+const SIDEBAR_WIDTH_KEY = 'crosserp-chat-sidebar-width'
+const DEFAULT_SIDEBAR_WIDTH = 340
+const MIN_SIDEBAR_WIDTH = 240
+const MAX_SIDEBAR_WIDTH = 560
+
 const modelLoading = ref(false)
 const savingDefaultModel = ref(false)
 const modelFeedback = ref('')
+const sidebarWidth = ref(DEFAULT_SIDEBAR_WIDTH)
+const sidebarResizing = ref(false)
 const adapter = createAgentAdapter()
+
+let sidebarMoveHandler: ((event: PointerEvent) => void) | null = null
+let sidebarStopHandler: (() => void) | null = null
+
+function clampSidebarWidth(rawWidth: number) {
+  if (typeof window === 'undefined')
+    return rawWidth
+
+  const upper = Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, window.innerWidth - 360))
+
+  return Math.min(upper, Math.max(MIN_SIDEBAR_WIDTH, Math.round(rawWidth)))
+}
+
+function stopSidebarResize() {
+  if (sidebarMoveHandler) {
+    window.removeEventListener('pointermove', sidebarMoveHandler)
+    sidebarMoveHandler = null
+  }
+  if (sidebarStopHandler) {
+    window.removeEventListener('pointerup', sidebarStopHandler)
+    window.removeEventListener('pointercancel', sidebarStopHandler)
+    sidebarStopHandler = null
+  }
+  if (sidebarResizing.value) {
+    sidebarResizing.value = false
+    if (typeof window !== 'undefined')
+      window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth.value))
+  }
+}
+
+function startSidebarResize(event: PointerEvent) {
+  if (event.button !== 0)
+    return
+
+  event.preventDefault()
+  stopSidebarResize()
+
+  const startX = event.clientX
+  const startWidth = sidebarWidth.value
+
+  sidebarResizing.value = true
+
+  sidebarMoveHandler = (moveEvent: PointerEvent) => {
+    sidebarWidth.value = clampSidebarWidth(startWidth + (moveEvent.clientX - startX))
+  }
+
+  sidebarStopHandler = () => {
+    stopSidebarResize()
+  }
+
+  window.addEventListener('pointermove', sidebarMoveHandler)
+  window.addEventListener('pointerup', sidebarStopHandler)
+  window.addEventListener('pointercancel', sidebarStopHandler)
+}
+
+function resetSidebarWidth() {
+  sidebarWidth.value = DEFAULT_SIDEBAR_WIDTH
+  if (typeof window !== 'undefined')
+    window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth.value))
+}
 
 const inflight = useChatInflight({
   userId: () => session.userId,
@@ -269,7 +336,16 @@ async function loadChat() {
   hydrating.value = false
 }
 
-onMounted(loadChat)
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    const saved = Number(window.localStorage.getItem(SIDEBAR_WIDTH_KEY))
+    if (Number.isFinite(saved) && saved >= MIN_SIDEBAR_WIDTH)
+      sidebarWidth.value = clampSidebarWidth(saved)
+  }
+
+  loadChat()
+})
+onBeforeUnmount(stopSidebarResize)
 inflight.watchIdentity(() => {
   latestRunId.value = null
   selectedModel.value = ''
@@ -427,7 +503,7 @@ async function submitSuggestion(message: { id: string }) {
       absolute
       touchless
       location="start"
-      width="370"
+      :width="sidebarWidth"
       class="chat-list-sidebar"
       :temporary="$vuetify.display.smAndDown"
       :permanent="$vuetify.display.mdAndUp"
@@ -484,6 +560,14 @@ async function submitSuggestion(message: { id: string }) {
           </div>
         </li>
       </PerfectScrollbar>
+      <div
+        v-if="vuetifyDisplays.mdAndUp.value"
+        class="chat-sidebar-resizer"
+        data-testid="chat-sidebar-resizer"
+        title="左右拖动调整会话栏与对话区宽度（双击重置）"
+        @pointerdown="startSidebarResize"
+        @dblclick.stop="resetSidebarWidth"
+      />
     </VNavigationDrawer>
     <VMain class="chat-content-container">
       <div class="d-flex flex-column h-100">
@@ -668,6 +752,21 @@ async function submitSuggestion(message: { id: string }) {
 
 .chat-content-container {
   min-inline-size: 0;
+}
+
+.chat-sidebar-resizer {
+  position: absolute;
+  z-index: 10;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: 6px;
+  cursor: col-resize;
+  touch-action: none;
+  transition: background-color .15s ease;
+}
+
+.chat-sidebar-resizer:hover {
+  background: rgba(var(--v-theme-primary), .24);
 }
 
 .chat-content-container > .d-flex > .v-alert {

@@ -18,6 +18,53 @@ const emit = defineEmits<{
 
 const model = defineModel<string>({ required: true })
 const attachmentNames = ref<string[]>([])
+const inputMinHeight = ref(40)
+const inputResizing = ref(false)
+
+let moveResizeHandler: ((event: PointerEvent) => void) | null = null
+let stopResizeHandler: (() => void) | null = null
+
+function stopInputResize() {
+  if (moveResizeHandler) {
+    window.removeEventListener('pointermove', moveResizeHandler)
+    moveResizeHandler = null
+  }
+  if (stopResizeHandler) {
+    window.removeEventListener('pointerup', stopResizeHandler)
+    window.removeEventListener('pointercancel', stopResizeHandler)
+    stopResizeHandler = null
+  }
+  inputResizing.value = false
+}
+
+function startInputResize(event: PointerEvent) {
+  if (event.button !== 0)
+    return
+
+  event.preventDefault()
+  stopInputResize()
+
+  const startY = event.clientY
+  const startHeight = inputMinHeight.value
+
+  inputResizing.value = true
+
+  moveResizeHandler = (moveEvent: PointerEvent) => {
+    const nextHeight = startHeight + (startY - moveEvent.clientY)
+
+    inputMinHeight.value = Math.min(280, Math.max(40, Math.round(nextHeight)))
+  }
+
+  stopResizeHandler = () => {
+    stopInputResize()
+  }
+
+  window.addEventListener('pointermove', moveResizeHandler)
+  window.addEventListener('pointerup', stopResizeHandler)
+  window.addEventListener('pointercancel', stopResizeHandler)
+}
+
+onBeforeUnmount(stopInputResize)
 
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
@@ -51,7 +98,20 @@ function onFiles(event: Event) {
     class="chat-log-message-form"
     @submit.prevent="emit('send')"
   >
-    <div class="chat-composer-shell">
+    <div
+      class="chat-composer-shell"
+      :class="{ 'chat-composer-shell--resizing': inputResizing }"
+      :style="{ '--chat-input-min-h': `${inputMinHeight}px` }"
+    >
+      <div
+        class="chat-composer-resizer"
+        data-testid="composer-resize-handle"
+        title="上下拖动调整输入框高度（双击恢复默认）"
+        @pointerdown="startInputResize"
+        @dblclick.stop="inputMinHeight = 40"
+      >
+        <span class="chat-composer-resizer__bar" />
+      </div>
       <div
         v-if="attachmentNames.length"
         class="chat-message-attachments"
@@ -143,13 +203,41 @@ function onFiles(event: Event) {
   border-radius: 1.25rem;
   background: rgb(var(--v-theme-surface));
   box-shadow: 0 8px 24px rgba(43, 46, 60, .08);
-  padding: .35rem .55rem .45rem;
+  padding: .15rem .55rem .45rem;
+}
+
+.chat-composer-shell--resizing {
+  user-select: none;
+}
+
+.chat-composer-resizer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  block-size: 10px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.chat-composer-resizer__bar {
+  inline-size: 36px;
+  block-size: 3px;
+  border-radius: 999px;
+  background: rgba(var(--v-theme-on-surface), .16);
+  transition: background-color .15s ease, inline-size .15s ease;
+}
+
+.chat-composer-resizer:hover .chat-composer-resizer__bar {
+  inline-size: 52px;
+  background: rgba(var(--v-theme-primary), .65);
 }
 
 .chat-message-input {
   .v-field__input {
-    min-block-size: 2.5rem;
-    padding: .45rem .55rem .3rem;
+    min-block-size: var(--chat-input-min-h, 2.5rem);
+    max-block-size: min(320px, 45vh);
+    overflow-y: auto;
+    padding: .35rem .55rem .3rem;
     font-size: 0.9375rem !important;
     line-height: 1.45rem !important;
   }
