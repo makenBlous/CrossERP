@@ -68,11 +68,171 @@ const inflight = useChatInflight({
 })
 
 const history = useChatHistory<Bubble>('assistant', computed(() => session.userId), computed(() => session.isLoggedIn))
+const STORAGE_SIZE_KEY = 'crosserp-assistant-window-size'
+const DEFAULT_WIDTH = 440
+const DEFAULT_HEIGHT = 680
+const MIN_WIDTH = 340
+const MIN_HEIGHT = 380
+
 const hydratedUserId = ref<string | null>(null)
 const hydrating = ref(false)
+const panelWidth = ref(DEFAULT_WIDTH)
+const panelHeight = ref(DEFAULT_HEIGHT)
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
+const resizing = ref(false)
+const isExpandedPreset = ref(false)
+const savedCompactSize = ref({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT })
 
 const canSuggest = computed(() => can(session.role, 'suggest'))
 const showFloatingEntry = computed(() => route.path !== '/agent/chat')
+
+function clampSize(rawWidth: number, rawHeight: number) {
+  if (typeof window === 'undefined')
+    return { width: rawWidth, height: rawHeight }
+
+  const maxWidth = Math.max(MIN_WIDTH, window.innerWidth - 48)
+  const maxHeight = Math.max(MIN_HEIGHT, window.innerHeight - 48)
+
+  return {
+    width: Math.min(maxWidth, Math.max(MIN_WIDTH, Math.round(rawWidth))),
+    height: Math.min(maxHeight, Math.max(MIN_HEIGHT, Math.round(rawHeight))),
+  }
+}
+
+function persistWindowSize() {
+  if (typeof window === 'undefined')
+    return
+
+  window.localStorage.setItem(
+    STORAGE_SIZE_KEY,
+    JSON.stringify({ width: panelWidth.value, height: panelHeight.value }),
+  )
+}
+
+function restoreWindowSize() {
+  if (typeof window === 'undefined')
+    return
+
+  try {
+    const raw = window.localStorage.getItem(STORAGE_SIZE_KEY)
+    if (!raw)
+      return
+
+    const parsed = JSON.parse(raw) as { width?: unknown; height?: unknown }
+    if (typeof parsed.width === 'number' && typeof parsed.height === 'number') {
+      const next = clampSize(parsed.width, parsed.height)
+
+      panelWidth.value = next.width
+      panelHeight.value = next.height
+      isExpandedPreset.value = next.width >= 720
+    }
+  }
+  catch {
+    // 忽略无效缓存
+  }
+}
+
+function resetWindowSize() {
+  const next = clampSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
+
+  panelWidth.value = next.width
+  panelHeight.value = next.height
+  isExpandedPreset.value = false
+  persistWindowSize()
+}
+
+function toggleExpandPreset() {
+  if (isExpandedPreset.value) {
+    const restored = clampSize(savedCompactSize.value.width, savedCompactSize.value.height)
+
+    panelWidth.value = restored.width
+    panelHeight.value = restored.height
+    isExpandedPreset.value = false
+    persistWindowSize()
+
+    return
+  }
+
+  savedCompactSize.value = { width: panelWidth.value, height: panelHeight.value }
+
+  const expanded = clampSize(820, 840)
+
+  panelWidth.value = expanded.width
+  panelHeight.value = expanded.height
+  isExpandedPreset.value = true
+  persistWindowSize()
+}
+
+let activeMoveHandler: ((event: PointerEvent) => void) | null = null
+let activeStopHandler: (() => void) | null = null
+
+function stopResize() {
+  if (activeMoveHandler) {
+    window.removeEventListener('pointermove', activeMoveHandler)
+    activeMoveHandler = null
+  }
+  if (activeStopHandler) {
+    window.removeEventListener('pointerup', activeStopHandler)
+    window.removeEventListener('pointercancel', activeStopHandler)
+    activeStopHandler = null
+  }
+  if (resizing.value) {
+    resizing.value = false
+    persistWindowSize()
+  }
+}
+
+function startResize(mode: 'left' | 'top' | 'corner', event: PointerEvent) {
+  if (event.button !== 0)
+    return
+
+  event.preventDefault()
+  stopResize()
+
+  const startX = event.clientX
+  const startY = event.clientY
+  const startWidth = panelWidth.value
+  const startHeight = panelHeight.value
+
+  resizing.value = true
+  isExpandedPreset.value = false
+
+  activeMoveHandler = (moveEvent: PointerEvent) => {
+    const rawW = mode === 'left' || mode === 'corner' ? startWidth + (startX - moveEvent.clientX) : startWidth
+    const rawH = mode === 'top' || mode === 'corner' ? startHeight + (startY - moveEvent.clientY) : startHeight
+    const clamped = clampSize(rawW, rawH)
+
+    panelWidth.value = clamped.width
+    panelHeight.value = clamped.height
+  }
+
+  activeStopHandler = () => {
+    stopResize()
+  }
+
+  window.addEventListener('pointermove', activeMoveHandler)
+  window.addEventListener('pointerup', activeStopHandler)
+  window.addEventListener('pointercancel', activeStopHandler)
+}
+
+function onViewportResize() {
+  viewportWidth.value = window.innerWidth
+
+  const clamped = clampSize(panelWidth.value, panelHeight.value)
+
+  panelWidth.value = clamped.width
+  panelHeight.value = clamped.height
+}
+
+const windowStyle = computed(() => {
+  if (viewportWidth.value <= 600)
+    return {}
+
+  return {
+    inlineSize: `${panelWidth.value}px`,
+    blockSize: `${panelHeight.value}px`,
+  }
+})
 
 watch(bubbles, value => {
   if (!hydrating.value && inflight.canPersist(hydratedUserId.value))
@@ -92,12 +252,18 @@ function loadHistory() {
 
 onMounted(() => {
   loadHistory()
+  restoreWindowSize()
   window.addEventListener('keydown', onWindowKeydown)
+  window.addEventListener('resize', onViewportResize)
 })
 
 inflight.watchIdentity(loadHistory)
 
-onBeforeUnmount(() => window.removeEventListener('keydown', onWindowKeydown))
+onBeforeUnmount(() => {
+  stopResize()
+  window.removeEventListener('keydown', onWindowKeydown)
+  window.removeEventListener('resize', onViewportResize)
+})
 
 function onWindowKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape' && open.value && !sending.value)
@@ -395,10 +561,34 @@ async function submit(message: { id: string }) {
     <VCard
       v-else-if="open"
       class="assistant-window assistant-drawer"
+      :class="{ 'assistant-window--resizing': resizing }"
+      :style="windowStyle"
       elevation="12"
       role="dialog"
       :aria-label="t('assistant.title')"
     >
+      <div
+        v-if="viewportWidth > 600"
+        class="assistant-resize-handle assistant-resize-handle--top"
+        data-testid="assistant-resize-top"
+        title="上下拖动调整高度"
+        @pointerdown="startResize('top', $event)"
+      />
+      <div
+        v-if="viewportWidth > 600"
+        class="assistant-resize-handle assistant-resize-handle--left"
+        data-testid="assistant-resize-left"
+        title="左右拖动调整宽度"
+        @pointerdown="startResize('left', $event)"
+      />
+      <div
+        v-if="viewportWidth > 600"
+        class="assistant-resize-handle assistant-resize-handle--corner"
+        data-testid="assistant-resize-corner"
+        title="拖动同时调整宽高（双击还原默认尺寸）"
+        @pointerdown="startResize('corner', $event)"
+        @dblclick.stop="resetWindowSize"
+      />
       <VCardTitle class="assistant-window__title text-body-1">
         <VIcon
           icon="tabler-message-chatbot"
@@ -407,6 +597,18 @@ async function submit(message: { id: string }) {
         />
         <span class="text-truncate">{{ t('assistant.title') }}</span>
         <VSpacer />
+        <VBtn
+          v-if="viewportWidth > 600"
+          icon
+          variant="text"
+          density="compact"
+          data-testid="assistant-toggle-expand"
+          :title="isExpandedPreset ? '还原标准尺寸' : '展开宽屏视图'"
+          :aria-label="isExpandedPreset ? '还原标准尺寸' : '展开宽屏视图'"
+          @click="toggleExpandPreset"
+        >
+          <VIcon :icon="isExpandedPreset ? 'tabler-arrows-minimize' : 'tabler-arrows-maximize'" />
+        </VBtn>
         <VBtn
           icon
           variant="text"
@@ -540,9 +742,67 @@ async function submit(message: { id: string }) {
 
 .assistant-window {
   display: flex;
-  block-size: min(680px, calc(100vh - 112px));
   flex-direction: column;
   overflow: hidden;
+  max-inline-size: calc(100vw - 32px);
+  max-block-size: calc(100vh - 32px);
+}
+
+.assistant-window--resizing {
+  user-select: none;
+  transition: none !important;
+}
+
+.assistant-resize-handle {
+  position: absolute;
+  z-index: 25;
+  touch-action: none;
+}
+
+.assistant-resize-handle--top {
+  inset-block-start: 0;
+  inset-inline: 16px 16px;
+  block-size: 8px;
+  cursor: ns-resize;
+}
+
+.assistant-resize-handle--left {
+  inset-block: 16px 16px;
+  inset-inline-start: 0;
+  inline-size: 8px;
+  cursor: ew-resize;
+}
+
+.assistant-resize-handle--corner {
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inline-size: 16px;
+  block-size: 16px;
+  cursor: nwse-resize;
+}
+
+.assistant-resize-handle--corner::after {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-start: 5px;
+  inline-size: 7px;
+  block-size: 7px;
+  border-inline-start: 2px solid rgba(var(--v-theme-on-surface), .28);
+  border-block-start: 2px solid rgba(var(--v-theme-on-surface), .28);
+  border-start-start-radius: 3px;
+  content: "";
+  transition: border-color .15s ease;
+}
+
+.assistant-resize-handle--corner:hover::after,
+.assistant-resize-handle--top:hover,
+.assistant-resize-handle--left:hover {
+  border-color: rgba(var(--v-theme-primary), .85);
+}
+
+.assistant-resize-handle--top:hover,
+.assistant-resize-handle--left:hover {
+  background: rgba(var(--v-theme-primary), .12);
 }
 
 .assistant-window__title {
