@@ -24,7 +24,7 @@ const emit = defineEmits<{
 
 const model = defineModel<string>({ required: true })
 const selectedModel = defineModel<string>('selectedModel', { default: '' })
-const attachmentNames = ref<string[]>([])
+const files = defineModel<File[]>('files', { default: () => [] })
 const inputMinHeight = ref(40)
 const inputResizing = ref(false)
 
@@ -86,7 +86,7 @@ function onKeydown(event: KeyboardEvent) {
       return
 
     event.preventDefault()
-    if (props.loading || props.disabled || !model.value.trim())
+    if (props.loading || props.disabled || (!model.value.trim() && files.value.length === 0))
       return
 
     emit('send')
@@ -95,8 +95,21 @@ function onKeydown(event: KeyboardEvent) {
 
 function onFiles(event: Event) {
   const input = event.target as HTMLInputElement
+  const picked = [...input.files ?? []]
+  if (picked.length === 0)
+    return
 
-  attachmentNames.value = [...input.files ?? []].map(file => file.name)
+  const existing = [...files.value]
+  for (const file of picked) {
+    if (!existing.some(item => item.name === file.name && item.size === file.size))
+      existing.push(file)
+  }
+  files.value = existing
+  input.value = ''
+}
+
+function removeFile(index: number) {
+  files.value = files.value.filter((_, idx) => idx !== index)
 }
 </script>
 
@@ -120,19 +133,30 @@ function onFiles(event: Event) {
         <span class="chat-composer-resizer__bar" />
       </div>
       <div
-        v-if="attachmentNames.length"
+        v-if="files.length"
         class="chat-message-attachments"
       >
         <span
-          v-for="name in attachmentNames"
-          :key="name"
+          v-for="(file, idx) in files"
+          :key="`${file.name}-${file.size}-${idx}`"
           class="chat-message-attachment"
         >
           <VIcon
             icon="tabler-paperclip"
             size="14"
           />
-          {{ name }}
+          <span class="text-truncate">{{ file.name }}</span>
+          <button
+            type="button"
+            class="chat-message-attachment__remove"
+            :aria-label="`移除附件 ${file.name}`"
+            @click="removeFile(idx)"
+          >
+            <VIcon
+              icon="tabler-x"
+              size="12"
+            />
+          </button>
         </span>
       </div>
       <VTextarea
@@ -160,6 +184,9 @@ function onFiles(event: Event) {
           />
           <input
             type="file"
+            multiple
+            accept=".csv,.tsv,.txt,.md,.json,.xlsx,.xls,.pdf,.docx"
+            data-testid="chat-file-input"
             hidden
             :disabled="disabled"
             @change="onFiles"
@@ -201,7 +228,7 @@ function onFiles(event: Event) {
           class="chat-send-button"
           color="primary"
           :loading="loading"
-          :disabled="disabled || !model.trim()"
+          :disabled="disabled || (!model.trim() && files.length === 0)"
           type="submit"
         >
           <VIcon icon="tabler-arrow-up" />
@@ -390,6 +417,22 @@ function onFiles(event: Event) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.chat-message-attachment__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.72;
+  padding: 0;
+}
+
+.chat-message-attachment__remove:hover {
+  opacity: 1;
 }
 
 @media (max-width: 600px) {

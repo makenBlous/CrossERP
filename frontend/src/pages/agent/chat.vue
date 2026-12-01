@@ -34,6 +34,7 @@ const { isLeftSidebarOpen } = useResponsiveLeftSidebar(vuetifyDisplays.smAndDown
 const threads = ref<ChatThreadModel[]>([])
 const bubbles = ref<Bubble[]>([])
 const draft = ref('')
+const pendingFiles = ref<File[]>([])
 const query = ref('')
 const activeId = ref('')
 const sending = ref(false)
@@ -402,20 +403,27 @@ function pushPart(part: AgentPart, pendingUiActions: AgentUiAction[]) {
   })
 }
 
-async function sendMessage(text: string) {
-  if (!aiMode.isEnabled || !text || sending.value)
+async function sendMessage(text: string, attachedFiles: File[] = []) {
+  const cleanedText = text.trim()
+  const finalPrompt = cleanedText || (attachedFiles.length > 0 ? '请读取我上传的附件并按内容处理。' : '')
+  if (!aiMode.isEnabled || !finalPrompt || sending.value)
     return
 
   const ticket = inflight.begin()
   const modelLabel = selectedModel.value.trim()
   const pendingUiActions: AgentUiAction[] = []
 
+  const displayText = attachedFiles.length > 0
+    ? `${finalPrompt}\n[附件: ${attachedFiles.map(item => item.name).join('、')}]`
+    : finalPrompt
+
   draft.value = ''
+  pendingFiles.value = []
   sending.value = true
   state.value = 'loading'
   statusText.value = modelLabel ? `正在使用 ${modelLabel} 分析与调度能力…` : '正在调用页面助理…'
-  lastPrompt.value = text
-  bubbles.value.push({ id: `local-${bubbles.value.length + 1}`, role: 'user', text, local: true })
+  lastPrompt.value = finalPrompt
+  bubbles.value.push({ id: `local-${bubbles.value.length + 1}`, role: 'user', text: displayText, local: true })
 
   try {
     await adapter.sendMessage({
@@ -425,7 +433,8 @@ async function sendMessage(text: string) {
       locale: String(locale.value).startsWith('en') ? 'en' : 'zh-CN',
       threadId: activeId.value || null,
       model: modelLabel || null,
-    }, text, part => {
+      files: attachedFiles,
+    }, finalPrompt, part => {
       inflight.writeIfCurrent(ticket, () => pushPart(part, pendingUiActions))
     })
     if (inflight.isLatest(ticket)) {
@@ -459,7 +468,7 @@ async function sendMessage(text: string) {
 }
 
 function send() {
-  sendMessage(draft.value.trim())
+  sendMessage(draft.value, [...pendingFiles.value])
 }
 
 function retry() {
@@ -614,6 +623,7 @@ async function submitSuggestion(message: { id: string }) {
         <ChatThread
           v-model="draft"
           v-model:selected-model="selectedModel"
+          v-model:files="pendingFiles"
           :messages="bubbles"
           :assistant-name="t('chat.title')"
           :self-name="session.displayName"

@@ -172,9 +172,7 @@ def test_agent_put_mapping_rule_enters_approval_without_changing_active_rule(
     assert response.status_code == 200
     assert response.json()["status"] == "pending"
     with Session(api_engine) as session:
-        approval = session.scalar(
-            select(Approval).where(Approval.target_id == rule_id)
-        )
+        approval = session.scalar(select(Approval).where(Approval.target_id == rule_id))
         active = session.get(MappingRule, UUID(rule_id))
         assert approval is not None and approval.state == "pending"
         assert active is not None and active.status == "active"

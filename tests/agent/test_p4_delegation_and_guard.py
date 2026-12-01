@@ -1335,9 +1335,7 @@ def test_worker_adapter_tool_value_error_returns_structured_tool_error(
         with Session(engine) as session, session.begin():
             user_row = session.get(AppUser, admin_id)
             assert user_row is not None
-            sess = create_session(
-                session, user_row, ip="127.0.0.1", user_agent="pytest", hours=2
-            )
+            sess = create_session(session, user_row, ip="127.0.0.1", user_agent="pytest", hours=2)
             sess_hash = hash_session_token(sess.value)
             principal = Principal(
                 user_id=admin_id,

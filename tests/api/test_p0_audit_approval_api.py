@@ -96,7 +96,8 @@ def _pending_approval(api_engine, *, approval_type: str = "api-voucher") -> tupl
         submitter = _user(session, f"submitter-{uuid4().hex[:8]}", Role.OPERATOR)
         approver = _user(session, f"approver-{uuid4().hex[:8]}", Role.FINANCE)
         _rule(session, approval_type)
-        row = _submit(session, 
+        row = _submit(
+            session,
             principal=Principal(user_id=submitter.id),
             entity="voucher",
             action="post",
@@ -120,7 +121,8 @@ def _awaiting_initiator(api_engine) -> tuple[UUID, UUID, Principal]:
             is_subagent=True,
             channel="mcp",
         )
-        row = _submit(session, 
+        row = _submit(
+            session,
             principal=agent,
             entity="voucher",
             action="post",
@@ -471,7 +473,8 @@ def test_approval_resolution_filter_and_three_reasons(
         session.add(self_rule)
         _rule(session, "api-no-account", role="viewer")
         human = Principal(user_id=submitter.id)
-        only_self = _submit(session, 
+        only_self = _submit(
+            session,
             principal=human,
             entity="mapping",
             action="create",
@@ -479,7 +482,8 @@ def test_approval_resolution_filter_and_three_reasons(
             risk_tier="low",
             approval_type="api-only-self",
         )
-        no_account = _submit(session, 
+        no_account = _submit(
+            session,
             principal=human,
             entity="mapping",
             action="create",
@@ -487,7 +491,8 @@ def test_approval_resolution_filter_and_three_reasons(
             risk_tier="low",
             approval_type="api-no-account",
         )
-        no_rule = _submit(session, 
+        no_rule = _submit(
+            session,
             principal=human,
             entity="mapping",
             action="create",
@@ -512,7 +517,8 @@ def test_admin_submitter_with_approver_rule_stays_pending(api_engine) -> None:
         admin = _user(session, f"admin-submit-{uuid4().hex[:8]}", Role.ADMIN)
         approver = _user(session, f"admin-approver-{uuid4().hex[:8]}", Role.FINANCE)
         _rule(session, "api-admin-rule")
-        row = _submit(session, 
+        row = _submit(
+            session,
             principal=Principal(user_id=admin.id),
             entity="voucher",
             action="post",
@@ -541,7 +547,8 @@ def test_multilevel_rule_with_no_live_steps_is_auto_effective(api_engine) -> Non
             updated_at=datetime.now(UTC),
         )
         session.add(row_rule)
-        row = _submit(session, 
+        row = _submit(
+            session,
             principal=Principal(user_id=submitter.id),
             entity="mapping",
             action="create",

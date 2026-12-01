@@ -49,7 +49,8 @@ def test_resolution_auto_effective_and_agent_confirmation(engine) -> None:
         with session_scope(engine) as session:
             user = create_user(session, username="submitter", password="long-password-1")
             human = Principal(user_id=user.id)
-            auto = _submit(session, 
+            auto = _submit(
+                session,
                 principal=human,
                 entity="mapping",
                 action="create",
@@ -66,7 +67,8 @@ def test_resolution_auto_effective_and_agent_confirmation(engine) -> None:
                 on_behalf_of=user.id,
                 channel="mcp",
             )
-            waiting = _submit(session, 
+            waiting = _submit(
+                session,
                 principal=agent,
                 entity="voucher",
                 action="post",
@@ -106,7 +108,8 @@ def test_configured_approver_excludes_submitter_and_rejects_self_approval(engine
             )
             session.add(rule)
             principal = Principal(user_id=submitter.id)
-            row = _submit(session, 
+            row = _submit(
+                session,
                 principal=principal,
                 entity="voucher",
                 action="post",
@@ -187,7 +190,8 @@ def test_resolution_no_account_and_only_self_are_distinct(engine) -> None:
                 )
             )
             principal = Principal(user_id=submitter.id)
-            no_account = _submit(session, 
+            no_account = _submit(
+                session,
                 principal=principal,
                 entity="no-account",
                 action="create",
@@ -195,7 +199,8 @@ def test_resolution_no_account_and_only_self_are_distinct(engine) -> None:
                 risk_tier="low",
                 approval_type="no-account",
             )
-            only_self = _submit(session, 
+            only_self = _submit(
+                session,
                 principal=principal,
                 entity="only-self",
                 action="create",
@@ -231,7 +236,8 @@ def test_multilevel_rule_skips_unresolvable_step_and_requires_each_live_step(eng
                     updated_at=datetime.now(UTC),
                 )
             )
-            row = _submit(session, 
+            row = _submit(
+                session,
                 principal=Principal(user_id=submitter.id),
                 entity="multi",
                 action="post",
@@ -290,7 +296,8 @@ def test_approval_rejects_payload_mismatch_and_represented_human(engine) -> None
                 is_subagent=True,
                 channel="mcp",
             )
-            row = _submit(session, 
+            row = _submit(
+                session,
                 principal=agent,
                 entity="represented",
                 action="post",

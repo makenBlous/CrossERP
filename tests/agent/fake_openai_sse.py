@@ -13,7 +13,7 @@ from typing import Any
 
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 
 def _pick_free_port() -> int:
@@ -44,19 +44,46 @@ class FakeOpenAISSE:
         parent = self
 
         @app.post("/v1/chat/completions")
-        async def chat_completions(request: Request) -> StreamingResponse:
+        async def chat_completions(request: Request) -> Any:
             body = await request.json()
             parent.received_requests.append(body)
+            req_seq = len(parent.received_requests)
             messages = body.get("messages", [])
-            has_tool_result = any(m.get("role") == "tool" for m in messages)
+            last_user_idx = -1
+            for idx, msg in enumerate(messages):
+                if msg.get("role") == "user" and msg.get("name") not in {
+                    "todo_completion_reminder",
+                    "loop_warning",
+                }:
+                    last_user_idx = idx
+            turn_messages = messages[last_user_idx + 1 :] if last_user_idx >= 0 else messages
+            has_tool_result = any(m.get("role") == "tool" for m in turn_messages)
+
+            if body.get("stream") is False:
+                return JSONResponse(
+                    {
+                        "id": f"chatcmpl-fake-sync-{req_seq}",
+                        "object": "chat.completion",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "message": {"role": "assistant", "content": parent.reply_text},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 12, "completion_tokens": 8},
+                    }
+                )
 
             def event_stream():
                 if parent.tool_call_name and not has_tool_result:
                     args_json = json.dumps(parent.tool_call_args, ensure_ascii=False)
                     mid = max(len(args_json) // 2, 1)
+                    tc_msg_id = f"chatcmpl-fake-tc-{req_seq}"
+                    tc_call_id = f"call_fake_{req_seq}"
                     chunks = [
                         {
-                            "id": "chatcmpl-fake-1",
+                            "id": tc_msg_id,
                             "object": "chat.completion.chunk",
                             "choices": [
                                 {
@@ -66,7 +93,7 @@ class FakeOpenAISSE:
                                         "tool_calls": [
                                             {
                                                 "index": 0,
-                                                "id": "call_fake_1",
+                                                "id": tc_call_id,
                                                 "type": "function",
                                                 "function": {
                                                     "name": parent.tool_call_name,
@@ -79,7 +106,7 @@ class FakeOpenAISSE:
                             ],
                         },
                         {
-                            "id": "chatcmpl-fake-1",
+                            "id": tc_msg_id,
                             "object": "chat.completion.chunk",
                             "choices": [
                                 {
@@ -103,16 +130,17 @@ class FakeOpenAISSE:
                     return
 
                 text = parent.reply_text
+                txt_msg_id = f"chatcmpl-fake-txt-{req_seq}"
                 step = max(len(text) // 3, 1)
                 for pos in range(0, len(text), step):
                     chunk = {
-                        "id": "chatcmpl-fake-2",
+                        "id": txt_msg_id,
                         "object": "chat.completion.chunk",
                         "choices": [{"index": 0, "delta": {"content": text[pos : pos + step]}}],
                     }
                     yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n"
                 usage_chunk = {
-                    "id": "chatcmpl-fake-2",
+                    "id": txt_msg_id,
                     "object": "chat.completion.chunk",
                     "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
                     "usage": {"prompt_tokens": 12, "completion_tokens": 8},

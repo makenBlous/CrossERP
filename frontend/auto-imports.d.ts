@@ -104,6 +104,7 @@ declare global {
   const mapStores: typeof import('pinia')['mapStores']
   const mapWritableState: typeof import('pinia')['mapWritableState']
   const markRaw: typeof import('vue')['markRaw']
+  const minorFromCents: typeof import('./src/utils/money')['minorFromCents']
   const minorFromDecimal: typeof import('./src/utils/money')['minorFromDecimal']
   const minorToDecimal: typeof import('./src/utils/money')['minorToDecimal']
   const moneyText: typeof import('./src/@core/utils/validators')['moneyText']
@@ -198,6 +199,7 @@ declare global {
   const useAbility: typeof import('./src/plugins/casl/composables/useAbility')['useAbility']
   const useAbs: typeof import('@vueuse/math')['useAbs']
   const useActiveElement: typeof import('@vueuse/core')['useActiveElement']
+  const useAgentUiBridge: typeof import('./src/composables/useAgentUiBridge')['useAgentUiBridge']
   const useAnimate: typeof import('@vueuse/core')['useAnimate']
   const useApi: typeof import('./src/composables/useApi')['useApi']
   const useArrayDifference: typeof import('@vueuse/core')['useArrayDifference']
@@ -510,6 +512,7 @@ declare module 'vue' {
     readonly mapStores: UnwrapRef<typeof import('pinia')['mapStores']>
     readonly mapWritableState: UnwrapRef<typeof import('pinia')['mapWritableState']>
     readonly markRaw: UnwrapRef<typeof import('vue')['markRaw']>
+    readonly minorFromCents: UnwrapRef<typeof import('./src/utils/money')['minorFromCents']>
     readonly minorFromDecimal: UnwrapRef<typeof import('./src/utils/money')['minorFromDecimal']>
     readonly minorToDecimal: UnwrapRef<typeof import('./src/utils/money')['minorToDecimal']>
     readonly moneyText: UnwrapRef<typeof import('./src/@core/utils/validators')['moneyText']>
@@ -602,6 +605,7 @@ declare module 'vue' {
     readonly urlValidator: UnwrapRef<typeof import('./src/@core/utils/validators')['urlValidator']>
     readonly useAbs: UnwrapRef<typeof import('@vueuse/math')['useAbs']>
     readonly useActiveElement: UnwrapRef<typeof import('@vueuse/core')['useActiveElement']>
+    readonly useAgentUiBridge: UnwrapRef<typeof import('./src/composables/useAgentUiBridge')['useAgentUiBridge']>
     readonly useAnimate: UnwrapRef<typeof import('@vueuse/core')['useAnimate']>
     readonly useApi: UnwrapRef<typeof import('./src/composables/useApi')['useApi']>
     readonly useArrayDifference: UnwrapRef<typeof import('@vueuse/core')['useArrayDifference']>

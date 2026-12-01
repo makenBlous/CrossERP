@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import importlib
+import importlib.util
 import json
 import os
 import time
@@ -349,6 +351,8 @@ class WorkerRunResult:
     citations: list[dict[str, Any]]
     steps: list[WorkerStepRecord]
     llm_call_id: UUID
+    generated_title: str = ""
+    summary_text: str = ""
 
 
 class AgentRuntimeAdapter(Protocol):
@@ -1243,7 +1247,7 @@ class DeterministicWorkerAdapter:
 
 
 class DeerFlowSdkAdapter:
-    """独立 worker-venv 生产适配壳：延迟导入 deerflow_harness。"""
+    """DeerFlow SDK 生产引擎适配器：集成规划、子智能体、上下文压缩与附件解析。"""
 
     def execute(
         self,
@@ -1255,22 +1259,214 @@ class DeerFlowSdkAdapter:
         on_delta: Callable[[str], None] | None,
     ) -> WorkerRunResult:
         try:
-            import importlib
-
-            importlib.import_module("deerflow_harness")
+            importlib.import_module("deerflow.client")
         except ImportError as exc:
             raise APIError(
                 ErrorCode.UPSTREAM_UNAVAILABLE,
-                "deerflow_harness 未在当前环境安装，请部署至独立 worker-venv 或切换确定性适配器",
+                "deerflow-harness 未在当前环境安装，请部署至独立 worker-venv 或切换确定性适配器",
                 status_code=503,
             ) from exc
-        return DeterministicWorkerAdapter().execute(
+
+        start_ns = time.monotonic_ns()
+        CrossErpGuardMiddleware.check_before_call(
             session,
+            permission_service=permission_service,
+            principal=principal,
+            delegation_id=req.delegation_id,
+            raw_session_token=req.raw_session_token,
+            required_permission=None,
+        )
+
+        cfg = session.scalar(
+            select(ModelConfigRecord).where(ModelConfigRecord.config_key == "default")
+        )
+        has_live_endpoint = (
+            cfg is not None
+            and bool(cfg.base_url.strip())
+            and cfg.api_key_ciphertext is not None
+            and not cfg.base_url.startswith("offline://")
+        )
+        if not has_live_endpoint or cfg is None or cfg.api_key_ciphertext is None:
+            return DeterministicWorkerAdapter().execute(
+                session,
+                principal=principal,
+                permission_service=permission_service,
+                req=req,
+                on_delta=on_delta,
+            )
+
+        selected_model = req.model_override if req.model_override else cfg.model
+        keyring = SecretKeyRing.from_env()
+        plain_key = keyring.decrypt(cfg.api_key_ciphertext, aad=DEFAULT_MODEL_CONFIG_AAD)
+
+        engine_mod = importlib.import_module("crosserp.agent.deerflow_engine")
+        df_output = engine_mod.execute_with_deerflow(
+            session,
+            cfg=cfg,
+            plain_key=plain_key,
+            selected_model=selected_model,
             principal=principal,
             permission_service=permission_service,
-            req=req,
+            run_id=req.run_id,
+            thread_id=req.thread_id,
+            delegation_id=req.delegation_id,
+            raw_session_token=req.raw_session_token,
+            question=req.question,
+            page_context=req.page_context,
+            release_lock_before_http=req.release_lock_before_http,
+            tool_invoker=_invoke_inprocess_tool,
             on_delta=on_delta,
         )
+
+        steps: list[WorkerStepRecord] = []
+        for s_item in df_output.steps:
+            steps.append(
+                WorkerStepRecord(
+                    seq=s_item.seq,
+                    step_kind=s_item.step_kind,
+                    tool_name=s_item.tool_name,
+                    status=s_item.status,
+                    output=s_item.output_json,
+                    latency_ms=s_item.latency_ms,
+                )
+            )
+            if req.release_lock_before_http:
+                session.add(
+                    AgentRunStep(
+                        id=uuid4(),
+                        run_id=req.run_id,
+                        seq=s_item.seq,
+                        step_kind=s_item.step_kind,
+                        tool_name=s_item.tool_name,
+                        status=s_item.status,
+                        input_json=s_item.input_json,
+                        output_json=s_item.output_json,
+                        latency_ms=s_item.latency_ms,
+                        created_at=datetime.now(UTC),
+                    )
+                )
+
+        prompt_row = _ensure_default_prompt(session)
+        total_latency = max((time.monotonic_ns() - start_ns) // 1_000_000, 1)
+        llm_call_id = uuid4()
+        session.add(
+            LlmCall(
+                id=llm_call_id,
+                ts=datetime.now(UTC),
+                user_id=principal.effective_user_id,
+                username=str(principal.effective_user_id),
+                channel=principal.channel,
+                model=selected_model,
+                prompt_version_id=prompt_row.id,
+                input_tokens=df_output.input_tokens,
+                output_tokens=df_output.output_tokens,
+                latency_ms=total_latency,
+                cost_estimate=Decimal("0.0010"),
+                currency="CNY",
+                status="ok",
+                refusal_reason=None,
+                question_text=req.question,
+                answer_text=df_output.answer,
+                trace_id=req.run_id.hex[:32],
+                request_id=None,
+            )
+        )
+        session.flush()
+        for step_item in steps:
+            session.add(
+                LlmToolCall(
+                    id=uuid4(),
+                    llm_call_id=llm_call_id,
+                    seq=step_item.seq,
+                    tool_name=step_item.tool_name or "crosserp_describe",
+                    args_json={},
+                    result_rows=len(step_item.output),
+                    latency_ms=step_item.latency_ms,
+                    status=step_item.status,
+                )
+            )
+
+        if req.thread_id is not None:
+            latest_cp = session.scalar(
+                select(AgentCheckpoint)
+                .where(AgentCheckpoint.thread_id == req.thread_id)
+                .order_by(
+                    AgentCheckpoint.expected_version.desc(), AgentCheckpoint.updated_at.desc()
+                )
+            )
+            expected_ver = 0 if latest_cp is None else int(latest_cp.expected_version)
+            cp_state: dict[str, Any] = {
+                "engine": "deerflow",
+                "question": req.question,
+                "answer": df_output.answer,
+                "stepCount": len(steps),
+            }
+            if df_output.summary_text:
+                cp_state["summaryText"] = df_output.summary_text
+            try:
+                save_checkpoint_optimistic(
+                    session,
+                    thread_id=req.thread_id,
+                    run_id=req.run_id,
+                    step_seq=len(steps) + 1,
+                    state=cp_state,
+                    expected_version=expected_ver,
+                )
+            except APIError as exc:
+                if exc.code is not ErrorCode.CONFLICT_VERSION:
+                    raise
+                reloaded_cp = session.scalar(
+                    select(AgentCheckpoint)
+                    .where(AgentCheckpoint.thread_id == req.thread_id)
+                    .order_by(
+                        AgentCheckpoint.expected_version.desc(), AgentCheckpoint.updated_at.desc()
+                    )
+                )
+                retry_ver = 0 if reloaded_cp is None else int(reloaded_cp.expected_version)
+                save_checkpoint_optimistic(
+                    session,
+                    thread_id=req.thread_id,
+                    run_id=req.run_id,
+                    step_seq=len(steps) + 1,
+                    state=cp_state,
+                    expected_version=retry_ver,
+                )
+        session.flush()
+        if req.release_lock_before_http and session.in_transaction():
+            session.commit()
+        return WorkerRunResult(
+            answer=df_output.answer,
+            model=selected_model,
+            input_tokens=df_output.input_tokens,
+            output_tokens=df_output.output_tokens,
+            latency_ms=total_latency,
+            citations=df_output.citations,
+            steps=steps,
+            llm_call_id=llm_call_id,
+            generated_title=df_output.generated_title,
+            summary_text=df_output.summary_text,
+        )
+
+
+def resolve_worker_adapter(session: Session) -> AgentRuntimeAdapter:
+    """优先使用 DeerFlow 原生框架；仅离线桩或显式指定 deterministic 时回退。"""
+    raw_mode = os.environ.get("CROSSERP_AGENT_WORKER_MODE")
+    mode = raw_mode.strip().casefold() if raw_mode is not None else "auto"
+    if mode == "deterministic":
+        return DeterministicWorkerAdapter()
+    if mode == "deerflow":
+        return DeerFlowSdkAdapter()
+
+    cfg = session.scalar(select(ModelConfigRecord).where(ModelConfigRecord.config_key == "default"))
+    has_live_endpoint = (
+        cfg is not None
+        and bool(cfg.base_url.strip())
+        and cfg.api_key_ciphertext is not None
+        and not cfg.base_url.startswith("offline://")
+    )
+    if has_live_endpoint and importlib.util.find_spec("deerflow") is not None:
+        return DeerFlowSdkAdapter()
+    return DeterministicWorkerAdapter()
 
 
 __all__ = [
@@ -1280,5 +1476,6 @@ __all__ = [
     "WorkerRunRequest",
     "WorkerRunResult",
     "WorkerStepRecord",
+    "resolve_worker_adapter",
     "save_checkpoint_optimistic",
 ]

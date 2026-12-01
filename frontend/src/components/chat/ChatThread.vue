@@ -49,6 +49,7 @@ const emit = defineEmits<{
 
 const draft = defineModel<string>({ required: true })
 const selectedModel = defineModel<string>('selectedModel', { default: '' })
+const files = defineModel<File[]>('files', { default: () => [] })
 const log = ref<HTMLElement | null>(null)
 const copiedMessageId = ref<string | null>(null)
 
@@ -189,6 +190,7 @@ async function copyMessage(message: ChatDisplayMessage) {
     <ChatMessageForm
       v-model="draft"
       v-model:selected-model="selectedModel"
+      v-model:files="files"
       :placeholder="placeholder"
       :send-label="sendLabel"
       :loading="loading"
