@@ -145,7 +145,7 @@ def post_agent_thread_messages(
     def capture_delta(chunk: str) -> None:
         deltas.append(chunk)
 
-    with Session(request.app.state.database_engine) as session, session.begin():
+    with Session(request.app.state.database_engine, expire_on_commit=False) as session:
         result = send_thread_message(
             session,
             principal,
@@ -157,7 +157,10 @@ def post_agent_thread_messages(
             request_id=request.state.request_id,
             tool_call_id=request.headers.get("X-Tool-Call-ID"),
             on_delta=capture_delta if wants_sse else None,
+            release_lock_before_http=True,
         )
+        if session.in_transaction():
+            session.commit()
 
     if wants_sse:
         frames = format_sse_events(result, deltas)
@@ -211,8 +214,8 @@ def post_agent_runs(
 ) -> dict[str, Any]:
     """登记并执行一次提问运行。"""
     _write_guard(request, principal, csrf)
-    with Session(request.app.state.database_engine) as session, session.begin():
-        return create_run(
+    with Session(request.app.state.database_engine, expire_on_commit=False) as session:
+        result = create_run(
             session,
             principal,
             body,
@@ -221,7 +224,11 @@ def post_agent_runs(
             idempotency_key=idempotency_key,
             request_id=request.state.request_id,
             tool_call_id=request.headers.get("X-Tool-Call-ID"),
+            release_lock_before_http=True,
         )
+        if session.in_transaction():
+            session.commit()
+        return result
 
 
 @router.get("/agent/runs/{id}")

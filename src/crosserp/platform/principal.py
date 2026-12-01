@@ -64,9 +64,11 @@ def principal_from_session(session: Session, request: Request) -> Principal | No
             session_id = str(_token.id)
     if user is None:
         return None
+    with session.no_autoflush:
+        roles = frozenset(session.scalars(select(UserRole.role).where(UserRole.user_id == user.id)))
     return Principal(
         user_id=user.id,
-        roles=frozenset(session.scalars(select(UserRole.role).where(UserRole.user_id == user.id))),
+        roles=roles,
         session_id=session_id,
         channel="web" if token else "mcp",
     )
@@ -74,9 +76,16 @@ def principal_from_session(session: Session, request: Request) -> Principal | No
 
 def get_principal(request: Request) -> Principal:
     """FastAPI 依赖: 先接现有 cookie 会话和 Bearer API Token。"""
+    from sqlalchemy.exc import OperationalError
+
     engine = request.app.state.database_engine
     with Session(engine) as session:
         principal = principal_from_session(session, request)
+        if bool(session.dirty):
+            try:
+                session.commit()
+            except OperationalError:
+                session.rollback()
     if principal is None:
         from crosserp.api.errors import APIError, ErrorCode
 

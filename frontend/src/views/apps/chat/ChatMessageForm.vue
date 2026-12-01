@@ -1,5 +1,5 @@
 <script setup lang="ts">
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   placeholder: string
   sendLabel: string
   loading?: boolean
@@ -28,7 +28,13 @@ function onKeydown(event: KeyboardEvent) {
   }
 
   if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.isComposing || event.keyCode === 229)
+      return
+
     event.preventDefault()
+    if (props.loading || props.disabled || !model.value.trim())
+      return
+
     emit('send')
   }
 }

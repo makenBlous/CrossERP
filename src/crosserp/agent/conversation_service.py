@@ -45,6 +45,7 @@ from crosserp.db.schema import (
 )
 from crosserp.platform.dispatcher import ActionDispatcher, RiskTier, action_audit
 from crosserp.platform.factory import make_action_dispatcher
+from crosserp.platform.idempotency import find_action_replay
 from crosserp.platform.permissions import PermissionService
 from crosserp.platform.principal import ActorType, Principal
 
@@ -424,7 +425,7 @@ def list_thread_messages(
     }
 
 
-def _execute_worker_turn(
+def _prepare_worker_turn(
     session: Session,
     *,
     user: AppUser,
@@ -435,10 +436,8 @@ def _execute_worker_turn(
     initiator: InitiatorSnapshot,
     page_context: dict[str, Any],
     raw_session_token: str | None,
-    requested_model: str | None,
-    on_delta: Callable[[str], None] | None,
-) -> tuple[AgentRun, UUID, WorkerRunResult]:
-    """落库运行记录、签发委托并调用确定性/SSE Worker 执行问答。"""
+) -> tuple[AgentRun, UUID]:
+    """落库运行记录、用户消息并签发委托通行证。"""
     now = _utc_now()
     run_id = uuid4()
     run_row = AgentRun(
@@ -491,24 +490,43 @@ def _execute_worker_turn(
             )
         )
         session.flush()
+    return run_row, delegation.id
 
+
+def _run_worker_prepared(
+    session: Session,
+    *,
+    user: AppUser,
+    principal: Principal,
+    permission_service: PermissionService,
+    run_row: AgentRun,
+    delegation_id: UUID,
+    thread: AgentThread | None,
+    question: str,
+    page_context: dict[str, Any],
+    raw_session_token: str | None,
+    requested_model: str | None,
+    release_lock_before_http: bool,
+    on_delta: Callable[[str], None] | None,
+) -> WorkerRunResult:
+    """在已准备的 AgentRun 上执行守卫、模型调用与工具链路，完成后更新 run_row 终态。"""
     exec_principal = replace(
         principal,
         actor_type=ActorType.AGENT if principal.is_agent else principal.actor_type,
         on_behalf_of=user.id,
-        delegation_id=str(delegation.id),
-        run_id=str(run_id),
+        delegation_id=str(delegation_id),
+        run_id=str(run_row.id),
     )
     # 先校验外部调用边界并触发一次运行时执行。
     CrossErpGuardMiddleware.check_before_call(
         session,
         permission_service=permission_service,
         principal=exec_principal,
-        delegation_id=delegation.id,
+        delegation_id=delegation_id,
         raw_session_token=raw_session_token,
         required_permission=None,
     )
-    resolved_model: str | None
+    resolved_model = cast(str | None, None)
     if requested_model is not None and requested_model.strip():
         resolved_model = requested_model.strip()
     elif (
@@ -525,26 +543,34 @@ def _execute_worker_turn(
             and def_row.model_override.strip()
         ):
             resolved_model = def_row.model_override.strip()
-        else:
-            resolved_model = None
-    else:
-        resolved_model = None
 
-    worker_result = DeterministicWorkerAdapter().execute(
-        session,
-        principal=exec_principal,
-        permission_service=permission_service,
-        req=WorkerRunRequest(
-            run_id=run_id,
-            thread_id=thread.id if thread is not None else None,
-            delegation_id=delegation.id,
-            question=question,
-            page_context=page_context,
-            raw_session_token=raw_session_token,
-            model_override=resolved_model,
-        ),
-        on_delta=on_delta,
-    )
+    try:
+        worker_result = DeterministicWorkerAdapter().execute(
+            session,
+            principal=exec_principal,
+            permission_service=permission_service,
+            req=WorkerRunRequest(
+                run_id=run_row.id,
+                thread_id=thread.id if thread is not None else None,
+                delegation_id=delegation_id,
+                question=question,
+                page_context=page_context,
+                raw_session_token=raw_session_token,
+                model_override=resolved_model,
+                release_lock_before_http=release_lock_before_http,
+            ),
+            on_delta=on_delta,
+        )
+    except APIError as exc:
+        if release_lock_before_http:
+            fail_at = _utc_now()
+            run_row.status = "failed"
+            run_row.error_code = exc.code.value
+            run_row.error_message = str(exc)[:500]
+            run_row.finished_at = fail_at
+            run_row.updated_at = fail_at
+            session.commit()
+        raise
 
     done_at = _utc_now()
     run_row.status = "finished"
@@ -553,7 +579,53 @@ def _execute_worker_turn(
     run_row.updated_at = done_at
     run_row.version = int(run_row.version) + 1
     session.flush()
-    return run_row, delegation.id, worker_result
+    if release_lock_before_http and session.in_transaction():
+        session.commit()
+    return worker_result
+
+
+def _execute_worker_turn(
+    session: Session,
+    *,
+    user: AppUser,
+    principal: Principal,
+    permission_service: PermissionService,
+    thread: AgentThread | None,
+    question: str,
+    initiator: InitiatorSnapshot,
+    page_context: dict[str, Any],
+    raw_session_token: str | None,
+    requested_model: str | None,
+    on_delta: Callable[[str], None] | None,
+) -> tuple[AgentRun, UUID, WorkerRunResult]:
+    """落库运行记录、签发委托并调用确定性/SSE Worker 执行问答（单事务模式）。"""
+    run_row, delegation_id = _prepare_worker_turn(
+        session,
+        user=user,
+        principal=principal,
+        permission_service=permission_service,
+        thread=thread,
+        question=question,
+        initiator=initiator,
+        page_context=page_context,
+        raw_session_token=raw_session_token,
+    )
+    worker_result = _run_worker_prepared(
+        session,
+        user=user,
+        principal=principal,
+        permission_service=permission_service,
+        run_row=run_row,
+        delegation_id=delegation_id,
+        thread=thread,
+        question=question,
+        page_context=page_context,
+        raw_session_token=raw_session_token,
+        requested_model=requested_model,
+        release_lock_before_http=False,
+        on_delta=on_delta,
+    )
+    return run_row, delegation_id, worker_result
 
 
 def _serialize_steps(result: WorkerRunResult) -> list[dict[str, Any]]:
@@ -582,6 +654,7 @@ def send_thread_message(
     request_id: str | None,
     tool_call_id: str | None,
     on_delta: Callable[[str], None] | None,
+    release_lock_before_http: bool = False,
 ) -> dict[str, Any]:
     """向本人会话发送消息并触发一次问答运行。"""
     permission_service.require(principal, "system:read")
@@ -602,6 +675,104 @@ def send_thread_message(
         "stream": body.stream,
         "model": body.model,
     }
+
+    if release_lock_before_http:
+        replay = find_action_replay(
+            session,
+            principal,
+            key=idempotency_key,
+            payload=payload_data,
+            action="AgentThread.messages",
+        )
+        if replay is not None:
+            if session.in_transaction():
+                session.commit()
+            return cast(dict[str, Any], replay)
+
+        before_snap = {
+            "threadId": str(thread.id),
+            "lastMessageAt": thread.last_message_at.isoformat(),
+        }
+        run_row, delegation_id = _prepare_worker_turn(
+            session,
+            user=user,
+            principal=principal,
+            permission_service=permission_service,
+            thread=thread,
+            question=body.content,
+            initiator=body.initiator,
+            page_context=thread.page_context_json,
+            raw_session_token=raw_session_token,
+        )
+        session.commit()
+
+        worker_result = _run_worker_prepared(
+            session,
+            user=user,
+            principal=principal,
+            permission_service=permission_service,
+            run_row=run_row,
+            delegation_id=delegation_id,
+            thread=thread,
+            question=body.content,
+            page_context=thread.page_context_json,
+            raw_session_token=raw_session_token,
+            requested_model=body.model,
+            release_lock_before_http=True,
+            on_delta=on_delta,
+        )
+
+        def finalize_action() -> dict[str, Any]:
+            msg_id = uuid4()
+            now = _utc_now()
+            serialized_steps = _serialize_steps(worker_result)
+            assistant_msg = AgentMessage(
+                id=msg_id,
+                thread_id=thread.id,
+                role="assistant",
+                content=worker_result.answer,
+                run_id=run_row.id,
+                tool_calls_json=serialized_steps,
+                citations_json=worker_result.citations,
+                created_at=now,
+            )
+            session.add(assistant_msg)
+            thread.last_message_at = now
+            thread.updated_at = now
+            session.flush()
+            result_body: dict[str, Any] = {
+                "id": str(msg_id),
+                "messageId": str(msg_id),
+                "threadId": str(thread.id),
+                "runId": str(run_row.id),
+                "delegationId": str(delegation_id),
+                "status": run_row.status,
+                "answer": worker_result.answer,
+                "model": worker_result.model,
+                "citations": worker_result.citations,
+                "steps": serialized_steps,
+            }
+            return {
+                **result_body,
+                **action_audit(before=before_snap, after=result_body),
+            }
+
+        return cast(
+            dict[str, Any],
+            _dispatcher(session, permission_service).dispatch(
+                principal=principal,
+                permission="system:read",
+                risk_tier=RiskTier.NONE,
+                action="AgentThread.messages",
+                entity="AgentThread",
+                entity_id=thread.id,
+                payload=payload_data,
+                idempotency_key=idempotency_key,
+                request_id=request_id,
+                tool_call_id=tool_call_id,
+                business_action=finalize_action,
+            ),
+        )
 
     def business_action() -> dict[str, Any]:
         before_snap = {
@@ -756,6 +927,7 @@ def create_run(
     idempotency_key: str | None,
     request_id: str | None,
     tool_call_id: str | None,
+    release_lock_before_http: bool = False,
 ) -> dict[str, Any]:
     """登记并执行一次提问运行（绑定发起人、签发委托并生成 Checkpoint）。"""
     permission_service.require(principal, "system:read")
@@ -782,6 +954,116 @@ def create_run(
         "pageContext": body.page_context,
         "model": body.model,
     }
+
+    if release_lock_before_http:
+        replay = find_action_replay(
+            session,
+            principal,
+            key=idempotency_key,
+            payload=payload_data,
+            action="AgentRun.create",
+        )
+        if replay is not None:
+            if session.in_transaction():
+                session.commit()
+            return cast(dict[str, Any], replay)
+
+        now = _utc_now()
+        target_thread = existing_thread
+        if target_thread is None:
+            raw_preview = body.question.strip()[:40]
+            title_preview = raw_preview if raw_preview else "智能体问答"
+            target_thread = AgentThread(
+                id=uuid4(),
+                user_id=user.id,
+                agent_definition_id=None,
+                title=title_preview,
+                page_context_json=body.page_context,
+                status="active",
+                last_message_at=now,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(target_thread)
+            session.flush()
+
+        run_row, delegation_id = _prepare_worker_turn(
+            session,
+            user=user,
+            principal=principal,
+            permission_service=permission_service,
+            thread=target_thread,
+            question=body.question,
+            initiator=body.initiator,
+            page_context=body.page_context,
+            raw_session_token=raw_session_token,
+        )
+        session.commit()
+
+        worker_result = _run_worker_prepared(
+            session,
+            user=user,
+            principal=principal,
+            permission_service=permission_service,
+            run_row=run_row,
+            delegation_id=delegation_id,
+            thread=target_thread,
+            question=body.question,
+            page_context=body.page_context,
+            raw_session_token=raw_session_token,
+            requested_model=body.model,
+            release_lock_before_http=True,
+            on_delta=None,
+        )
+
+        def finalize_run_action() -> dict[str, Any]:
+            serialized_steps = _serialize_steps(worker_result)
+            assistant_msg = AgentMessage(
+                id=uuid4(),
+                thread_id=target_thread.id,
+                role="assistant",
+                content=worker_result.answer,
+                run_id=run_row.id,
+                tool_calls_json=serialized_steps,
+                citations_json=worker_result.citations,
+                created_at=_utc_now(),
+            )
+            session.add(assistant_msg)
+            target_thread.last_message_at = _utc_now()
+            target_thread.updated_at = _utc_now()
+            session.flush()
+            result_body: dict[str, Any] = {
+                "id": str(run_row.id),
+                "runId": str(run_row.id),
+                "threadId": str(target_thread.id),
+                "delegationId": str(delegation_id),
+                "status": run_row.status,
+                "answer": worker_result.answer,
+                "model": worker_result.model,
+                "citations": worker_result.citations,
+                "steps": serialized_steps,
+            }
+            return {
+                **result_body,
+                **action_audit(before=None, after=result_body),
+            }
+
+        return cast(
+            dict[str, Any],
+            _dispatcher(session, permission_service).dispatch(
+                principal=principal,
+                permission="system:read",
+                risk_tier=RiskTier.NONE,
+                action="AgentRun.create",
+                entity="AgentRun",
+                entity_id=run_row.id,
+                payload=payload_data,
+                idempotency_key=idempotency_key,
+                request_id=request_id,
+                tool_call_id=tool_call_id,
+                business_action=finalize_run_action,
+            ),
+        )
 
     def business_action() -> dict[str, Any]:
         now = _utc_now()
