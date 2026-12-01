@@ -765,7 +765,7 @@ def _fetch_remote_models(*, base_url: str, api_key: str) -> tuple[bool, str, lis
     status_code = 200
     try:
         with httpx.Client(timeout=10.0) as client:
-            resp = client.get(url, headers=headers)
+            resp = client.request("GET", url, headers=headers)
         status_code = resp.status_code
         if status_code < 400:
             parsed = _RemoteModelsPayload.model_validate_json(resp.text)
