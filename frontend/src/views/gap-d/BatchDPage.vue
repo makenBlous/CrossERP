@@ -26,6 +26,8 @@ const aiMode = useAiModeStore()
 const loading = ref(false)
 const saving = ref(false)
 const message = ref('')
+const messageType = ref<'success' | 'error'>('success')
+const defaultEmployeeId = ref('demo-employee')
 const records = ref<GapDRecord[]>([])
 const policies = ref<Awaited<ReturnType<typeof fetchGapDAutonomyPolicies>>>([])
 const tools = ref<Awaited<ReturnType<typeof fetchGapDTools>>>([])
@@ -109,6 +111,14 @@ async function load() {
   loading.value = true
   try {
     records.value = await fetchGapDRecords(props.pageId)
+    if (props.pageId === 'HR02' && records.value[0]?.id) {
+      defaultEmployeeId.value = records.value[0].id
+    }
+    else if (props.pageId === 'HR11' || props.pageId === 'AM02' || props.pageId === 'AM03') {
+      const emps = await fetchGapDRecords('HR02').catch(() => [])
+      if (emps[0]?.id)
+        defaultEmployeeId.value = emps[0].id
+    }
     if (props.pageId === 'G18') {
       policies.value = await fetchGapDAutonomyPolicies()
       for (const item of policies.value)
@@ -122,6 +132,7 @@ async function load() {
       payrollRun.value = await fetchGapDPayrollRun(String(routeParams.id ?? 'payroll-2026-11'))
   }
   catch (error) {
+    messageType.value = 'error'
     message.value = error instanceof Error ? error.message : '加载失败'
   }
   finally { loading.value = false }
@@ -135,7 +146,10 @@ async function setMode(mode: 'normal' | 'degraded' | 'off') {
     aiMode.setMode(result.mode, result.changedBy, result.reason)
     message.value = `AI 状态已切换为${mode === 'normal' ? '正常' : mode === 'degraded' ? '降级' : '关闭'}`
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '切换失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '切换失败'
+  }
   finally { saving.value = false }
 }
 
@@ -146,7 +160,10 @@ async function savePolicy(id: string) {
     message.value = '自治等级已保存；涉及凭证、付款、薪资的 L3 会被硬上限拦截。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '保存失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '保存失败'
+  }
   finally { saving.value = false }
 }
 
@@ -158,7 +175,10 @@ async function createTool() {
     message.value = '工具已登记，默认停用且只读；密钥只保存“已配置”状态。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '保存工具失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '保存工具失败'
+  }
   finally { saving.value = false }
 }
 
@@ -168,7 +188,10 @@ async function importMcp(id: string) {
     message.value = 'MCP 工具已导入，默认停用。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '导入失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '导入失败'
+  }
 }
 
 async function uploadInbox() {
@@ -180,7 +203,10 @@ async function uploadInbox() {
     inboxFile.value = null
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '上传失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '上传失败'
+  }
 }
 
 async function toggleTool(id: string, enabled: boolean) {
@@ -189,7 +215,10 @@ async function toggleTool(id: string, enabled: boolean) {
     message.value = enabled ? '工具已启用；联网工具仍是只读且必须带出处。' : '工具已停用。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '更新工具失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '更新工具失败'
+  }
 }
 
 async function configureTool(id: string) {
@@ -198,7 +227,10 @@ async function configureTool(id: string) {
     message.value = '密钥已配置（仅保存状态），频率上限已更新。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '配置工具失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '配置工具失败'
+  }
 }
 
 async function testTool(id: string) {
@@ -208,7 +240,10 @@ async function testTool(id: string) {
     message.value = `测试调用成功：${result.citation}`
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '测试调用失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '测试调用失败'
+  }
 }
 
 async function registerMcp() {
@@ -217,7 +252,10 @@ async function registerMcp() {
     message.value = 'MCP 服务器已登记，导入工具默认停用。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '登记 MCP 服务器失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '登记 MCP 服务器失败'
+  }
 }
 
 async function calculatePayroll() {
@@ -229,7 +267,10 @@ async function calculatePayroll() {
     message.value = `${period.value} 算薪完成，${result.employeeCount} 人进入 HR 复核。`
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '算薪失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '算薪失败'
+  }
   finally { saving.value = false }
 }
 
@@ -266,16 +307,25 @@ async function saveOperation() {
     message.value = '人工记录已保存并写入审计；后续状态流转仍需按权限处理。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '保存记录失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '保存记录失败'
+  }
 }
 
 async function transitionEmployee() {
+  messageType.value = 'success'
   try {
-    await transitionEmployeeStatus('demo-employee', '离职')
+    const targetId = records.value[0]?.id || defaultEmployeeId.value
+
+    await transitionEmployeeStatus(targetId, '离职')
     message.value = '员工已转为离职状态并写入审计。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '状态流转失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '状态流转失败'
+  }
 }
 
 async function importAttendance() {
@@ -284,7 +334,10 @@ async function importAttendance() {
     message.value = '考勤模拟导入已登记（不保存真实文件），审计记录已写入。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '登记考勤导入失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '登记考勤导入失败'
+  }
 }
 
 async function editSelectedContract() {
@@ -296,20 +349,27 @@ async function editSelectedContract() {
     message.value = '合同状态已保存并写入审计。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '编辑合同失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '编辑合同失败'
+  }
 }
 
 async function checkoutSelectedAsset() {
   const record = drawerRecord.value ?? selectedRecord.value
   if (!record)
     return
+  messageType.value = 'success'
   try {
-    await checkoutAsset(record.id, 'demo-employee')
-    drawerRecord.value = { ...record, status: '已领用', owner: 'demo-employee' }
-    message.value = '资产已领用，库存/持有人由模拟服务更新。'
+    await checkoutAsset(record.id, defaultEmployeeId.value)
+    drawerRecord.value = { ...record, status: '已领用', owner: records.value.find(item => item.id === defaultEmployeeId.value)?.title || '在职员工' }
+    message.value = '资产已领用并写入台账记录。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '资产领用失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '资产领用失败'
+  }
 }
 
 async function returnSelectedAsset() {
@@ -322,7 +382,10 @@ async function returnSelectedAsset() {
     message.value = '资产已归还并写入审计，现可再次领用。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '资产归还失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '资产归还失败'
+  }
 }
 
 async function approveSelectedLeave() {
@@ -334,7 +397,10 @@ async function approveSelectedLeave() {
     message.value = '请假审批状态已推进，不能跳过主管/人事顺序。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '请假审批失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '请假审批失败'
+  }
 }
 
 async function approveCurrentPayroll() {
@@ -345,7 +411,10 @@ async function approveCurrentPayroll() {
     message.value = '财务审批已完成，薪资批次进入已出凭证。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '财务审批失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '财务审批失败'
+  }
 }
 
 async function publishCurrentPayslips() {
@@ -356,7 +425,10 @@ async function publishCurrentPayslips() {
     message.value = '工资条已发布，员工只能通过本人范围查看。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '工资条发布失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '工资条发布失败'
+  }
 }
 
 async function saveFormDraft() {
@@ -366,10 +438,12 @@ async function saveFormDraft() {
       message.value = '请假申请已提交，当前状态为待主管审批。'
     }
     else if (props.pageId === 'HR11') {
-      await saveDeduction({ employeeId: 'demo-employee', category: formDraft.value.title || '子女教育', monthlyAmountMinor: 10000000, effectiveFrom: '2026-01-01' })
+      messageType.value = 'success'
+      await saveDeduction({ employeeId: defaultEmployeeId.value, category: formDraft.value.title || '子女教育', monthlyAmountMinor: 10000000, effectiveFrom: '2026-01-01' })
       message.value = '专项附加扣除草稿已保存并写入审计。'
     }
     else if (props.pageId === 'HR10') {
+      messageType.value = 'success'
       await savePayrollRule({ city: ruleDraft.value.city || '上海', effectiveFrom: ruleDraft.value.effectiveFrom || '2026-01-01', pensionRate: ruleDraft.value.pensionRate, medicalRate: ruleDraft.value.medicalRate, unemploymentRate: ruleDraft.value.unemploymentRate, housingFundRate: ruleDraft.value.housingFundRate, baseMinAmountMinor: ruleDraft.value.baseMinAmountMinor, baseMaxAmountMinor: ruleDraft.value.baseMaxAmountMinor })
       message.value = '规则草稿已保存，核实前不会用于生产算薪。'
     }
@@ -381,7 +455,10 @@ async function saveFormDraft() {
     }
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '保存失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '保存失败'
+  }
 }
 
 function openPayslip(row: GapDPayslip) {
@@ -403,7 +480,10 @@ async function submitReview() {
     message.value = '薪资复核已提交并写入审计，下一步进入财务审批。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '薪资复核失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '薪资复核失败'
+  }
 }
 
 function openRule(rule?: GapDPayrollRule) {
@@ -426,7 +506,10 @@ async function saveRule() {
     message.value = '规则草稿已保存，核实前不会用于生产算薪。'
     await load()
   }
-  catch (error) { message.value = error instanceof Error ? error.message : '保存规则失败' }
+  catch (error) {
+    messageType.value = 'error'
+    message.value = error instanceof Error ? error.message : '保存规则失败'
+  }
 }
 
 const payrollRows = computed(() => payrollRun.value?.payslips ?? [])
@@ -463,11 +546,11 @@ onMounted(load)
     </VAlert>
     <VAlert
       v-if="message"
-      type="success"
+      :type="messageType"
       variant="tonal"
       closable
       class="mb-4"
-      @click:close="message = ''"
+      @click:close="message = ''; messageType = 'success'"
     >
       {{ message }}
     </VAlert>

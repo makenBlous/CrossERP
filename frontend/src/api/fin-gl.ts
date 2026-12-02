@@ -1,3 +1,4 @@
+import { resolveLookupBundle } from '@/api/_lookup-resolver'
 import { decidePendingEntityApproval } from '@/api/_p3-approval'
 import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, database, delay, getRealPermissionSnapshot, readMock } from '@/api/mock-client'
@@ -195,24 +196,14 @@ async function loadWarehouseNameMap(): Promise<Map<string, string>> {
 }
 
 async function loadUserNameMap(): Promise<Map<string, string>> {
-  const map = new Map<string, string>()
-  if (!canAttemptAuxRead('user:read') && !canAttemptAuxRead('iam:read'))
-    return map
-
   try {
-    const rows = await fetchAllPages<Record<string, unknown>>('/api/v1/iam/users')
-    for (const row of rows) {
-      const id = safeText(row.id ?? row.userId)
-      const name = safeText(row.displayName ?? row.name ?? row.username)
-      if (id && name)
-        map.set(id, name)
-    }
+    const bundle = await resolveLookupBundle(['users'])
+
+    return bundle.users
   }
   catch {
-    // 无用户读取权限时回退为用户 ID 展示
+    return new Map<string, string>()
   }
-
-  return map
 }
 
 function emptyOpeningBatch(): OpeningBatch {

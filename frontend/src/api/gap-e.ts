@@ -1,5 +1,6 @@
 /* eslint-disable max-statements-per-line */
 import { httpRequest, isRealModule } from '@/api/http'
+import { formatNotificationKind } from '@/utils/friendly-labels'
 import { assertCan, currentActor, database, delay, readMock } from '@/api/mock-client'
 import { FlowError } from '@/mocks/services/errors'
 import * as service from '@/mocks/services/gap-e'
@@ -1594,6 +1595,16 @@ function resolveInboxHref(refEntity: string, refId: string): string | undefined 
   return undefined
 }
 
+const ENTITY_LABEL_MAP: Record<string, string> = {
+  Approval: '审批单据',
+  SalesOrder: '销售订单',
+  PurchaseOrder: '采购订单',
+  InventoryAlert: '库存预警',
+  OrderException: '异常订单',
+  Shipment: '头程运单',
+  Batch: '商品批次',
+}
+
 function mapInboxNotification(raw: unknown, role: Role): InboxNotification {
   const item = isRecord(raw) ? raw : {}
   const id = String(item.messageId ?? item.id ?? '')
@@ -1605,13 +1616,23 @@ function mapInboxNotification(raw: unknown, role: Role): InboxNotification {
     ? item.isRead
     : Boolean(item.readAt) || String(item.status ?? '') === 'read'
 
-  const defaultTitle = refEntity && refId ? `${kind} · ${refEntity}` : (kind || '站内消息')
-  const defaultDetail = [refEntity, refId].filter(Boolean).join(' / ') || kind
+  const kindLabel = formatNotificationKind(kind)
+  const entityLabel = ENTITY_LABEL_MAP[refEntity] ?? '业务事项'
+  const defaultTitle = refEntity ? `${kindLabel} · ${entityLabel}` : kindLabel
+  const defaultDetail = refEntity ? `涉及${entityLabel}，请点击进入对应页面核查处理` : kindLabel
+
+  const rawTitle = typeof item.title === 'string' ? item.title.trim() : ''
+
+  const rawDetail = typeof item.detail === 'string'
+    ? item.detail.trim()
+    : (typeof item.body === 'string' ? item.body.trim() : '')
+
+  const cleanDetail = rawDetail.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '').trim()
 
   return {
     id,
-    title: String(item.title ?? defaultTitle),
-    detail: String(item.detail ?? item.body ?? defaultDetail),
+    title: rawTitle && !rawTitle.includes('_') ? rawTitle : defaultTitle,
+    detail: cleanDetail && !cleanDetail.startsWith(kind) ? cleanDetail : defaultDetail,
     type: mapInboxType(kind),
     href: typeof item.href === 'string' ? item.href : resolveInboxHref(refEntity, refId),
     at: String(item.createdAt ?? item.at ?? ''),

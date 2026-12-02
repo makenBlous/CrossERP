@@ -45,9 +45,9 @@ const skuItems = computed(() => skus.value.map(item => item.label.split(' ')[0])
 
 const columns = computed(() => [
   { key: 'parentInternalSku', title: t('catalog.parentSku') },
-  { key: 'parentTitle', title: t('catalog.name') },
+  { key: 'parentTitle', title: '主件名称' },
   { key: 'childInternalSku', title: t('catalog.childSku') },
-  { key: 'childTitle', title: t('catalog.name') },
+  { key: 'childTitle', title: '子件名称' },
   { key: 'qty', title: t('catalog.qty') },
   { key: 'actions', title: t('common.actions') },
 ])

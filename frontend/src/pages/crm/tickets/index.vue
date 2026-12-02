@@ -64,7 +64,7 @@ const columns = [{ key: 'subject', title: '主题' }, { key: 'accountName', titl
     >
       <template #item.status="{ item }">
         <StatusChip
-          domain="generic"
+          domain="crm"
           :value="String(item.status)"
         />
       </template>

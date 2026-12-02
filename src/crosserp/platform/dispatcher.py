@@ -21,6 +21,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from crosserp.api.errors import APIError, ErrorCode
 from crosserp.audit.diff import diff_json
+from crosserp.db.dialects import lock_for_update
 from crosserp.db.schema import ActionExecution, AgentUndo, Approval, EntityEvent, EntityVersion
 from crosserp.iam.scope import AllStores, AllWarehouses
 from crosserp.ontology.catalog import load_catalog
@@ -329,7 +330,7 @@ class ActionDispatcher:
                 entity=context["entity"],
                 entity_id=context["entity_id"],
                 result=result,
-                current_version=current_version,
+                expected_version=expected_version,
                 source_batch_id=source_batch_id,
                 source_raw_row_id=source_raw_row_id,
                 source_file=source_file,
@@ -403,7 +404,16 @@ class ActionDispatcher:
             approval_id=approval.id,
             request_id=request_id,
         )
-        current_version = self._current_version(effect["entity"], effect["entityId"])
+        current_version = self._locked_current_version(effect["entity"], effect["entityId"])
+        if current_version != effect["boundVersion"]:
+            raise APIError(
+                ErrorCode.CONFLICT_VERSION,
+                "实体版本已变化",
+                details={
+                    "expectedVersion": effect["boundVersion"],
+                    "actualVersion": current_version,
+                },
+            )
         row = EntityVersion(
             id=uuid4(),
             entity_type=effect["entity"],
@@ -707,6 +717,22 @@ class ActionDispatcher:
             return int(value)
         return 0
 
+    def _locked_current_version(self, entity: str, entity_id: str | None) -> int:
+        """在写锁保护下按降序取最新版本号，绕过 MVCC 快照避免并发写版本撞车。"""
+        if entity_id is None:
+            return 0
+        statement = lock_for_update(
+            self.session,
+            select(EntityVersion.version)
+            .where(EntityVersion.entity_type == entity, EntityVersion.entity_id == entity_id)
+            .order_by(EntityVersion.version.desc())
+            .limit(1),
+        )
+        value = self.session.scalar(statement)
+        if value is not None:
+            return int(value)
+        return 0
+
     def _write_version_and_audit(
         self,
         *,
@@ -715,7 +741,7 @@ class ActionDispatcher:
         entity: str,
         entity_id: str | None,
         result: Any,
-        current_version: int,
+        expected_version: int | None,
         source_batch_id: UUID | None,
         source_raw_row_id: int | None,
         source_file: str | None,
@@ -738,11 +764,18 @@ class ActionDispatcher:
             request_id=request_id,
             tool_call_id=tool_call_id,
         )
+        latest_version = self._locked_current_version(entity, entity_id)
+        if expected_version is not None and expected_version != latest_version:
+            raise APIError(
+                ErrorCode.CONFLICT_VERSION,
+                "实体版本已变化",
+                details={"expectedVersion": expected_version, "actualVersion": latest_version},
+            )
         row = EntityVersion(
             id=uuid4(),
             entity_type=entity,
             entity_id=entity_id,
-            version=current_version + 1,
+            version=latest_version + 1,
             changed_at=datetime.now(UTC),
             actor_type="agent" if principal.is_agent else "human",
             actor_id=principal.user_id,

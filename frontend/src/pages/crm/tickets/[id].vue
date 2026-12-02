@@ -23,7 +23,7 @@ async function setStatus(status: string) {
     v-if="item"
     :title="item.subject"
     :subtitle="`${item.account?.name ?? item.accountId} · 工单 ${item.id}`"
-    domain="generic"
+    domain="crm"
     :status="item.status"
     :related="item.orderId ? [{ id: item.orderId, type: '订单', label: item.orderNo, to: `/orders/${item.orderId}` }] : []"
   >

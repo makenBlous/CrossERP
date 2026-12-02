@@ -1,3 +1,4 @@
+import { UuidLookupMap, normalizeUuidKey, resolveLabelOrFallback } from '@/api/_lookup-resolver'
 import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, database, delay, getRealPermissionSnapshot } from '@/api/mock-client'
 import {
@@ -259,11 +260,11 @@ function formatDocNo(prefix: string, id: string, rawNo?: unknown): string {
 }
 
 async function loadLookupMaps(): Promise<{
-  suppliers: Map<string, string>
-  warehouses: Map<string, string>
+  suppliers: UuidLookupMap<string>
+  warehouses: UuidLookupMap<string>
 }> {
-  const suppliers = new Map<string, string>()
-  const warehouses = new Map<string, string>()
+  const suppliers = new UuidLookupMap<string>()
+  const warehouses = new UuidLookupMap<string>()
 
   if (canAttemptAuxRead('purchase_order:read')) {
     try {
@@ -300,7 +301,7 @@ function buildSupplierContactSummary(raw: Record<string, unknown>): string {
   const taxId = safeText(raw.taxId)
   const bankAccount = safeText(raw.bankAccount)
 
-  return [aliases[0] ?? '', taxId, bankAccount].filter(item => item.length > 0).join(' · ')
+  return [aliases[0] ?? '', taxId, bankAccount].filter(item => item.length > 0).join(' · ') || '已建档合作方'
 }
 
 function buildSupplierRemark(raw: Record<string, unknown>): string {
@@ -337,7 +338,7 @@ function mapSupplierEntity(raw: Record<string, unknown>): Supplier {
 
 function mapPoRow(
   raw: Record<string, unknown>,
-  supplierNames: Map<string, string>,
+  supplierNames: UuidLookupMap<string>,
 ): PurchaseOrderRow {
   const id = safeText(raw.id)
   const supplierId = safeText(raw.supplierId)
@@ -350,7 +351,7 @@ function mapPoRow(
     id,
     no: formatPoNo(id, raw.no),
     supplierId,
-    supplierName: supplierNames.get(supplierId) ?? supplierId,
+    supplierName: resolveLabelOrFallback(supplierNames, normalizeUuidKey(supplierId), raw.supplierName, '合作供应商'),
     status: mapPoStatus(raw.status),
     currency: total.currency,
     expectedAt: firstExpected || formatDateOnly(raw.updatedAt),
@@ -758,7 +759,7 @@ export async function fetchPurchaseOrder(id: string): Promise<PurchaseOrderDetai
           receiptRows.push({
             id: receiptId,
             no: formatDocNo('PRC', receiptId, rawReceipt.no),
-            warehouseName: lookupMaps.warehouses.get(warehouseId) ?? warehouseId,
+            warehouseName: resolveLabelOrFallback(lookupMaps.warehouses, warehouseId, rawReceipt.warehouseName, '默认仓库'),
             receivedAt: formatDateOnly(rawReceipt.occurredAt ?? rawReceipt.createdAt),
             qty: totalQty,
             status: mapReceiptStatus(rawReceipt.status),
@@ -980,7 +981,7 @@ export async function fetchReceipts(): Promise<ReceiptRow[]> {
         no: formatDocNo('PRC', id, raw.no),
         purchaseOrderId: poId,
         purchaseOrderNo: formatPoNo(poId),
-        warehouseName: lookupMaps.warehouses.get(warehouseId) ?? warehouseId,
+        warehouseName: resolveLabelOrFallback(lookupMaps.warehouses, warehouseId, raw.warehouseName, '默认仓库'),
         receivedAt: formatDateOnly(raw.occurredAt ?? raw.createdAt),
         status: mapReceiptStatus(raw.status),
         qty,
@@ -1009,7 +1010,7 @@ export async function fetchPurchaseReturns(): Promise<PurchaseReturnRow[]> {
       const poId = safeText(raw.poId)
       const supplierId = safeText(raw.supplierId)
       const warehouseId = safeText(raw.warehouseId)
-      const warehouseLabel = lookupMaps.warehouses.get(warehouseId) ?? warehouseId
+      const warehouseLabel = resolveLabelOrFallback(lookupMaps.warehouses, warehouseId, raw.warehouseName, '默认仓库')
       const currency = normalizeCurrency(raw.currency)
       const total = moneyDisplay(raw.totalAmount, currency)
       const rawLines = Array.isArray(raw.lines) ? raw.lines.filter(isRecord) : []
@@ -1018,7 +1019,7 @@ export async function fetchPurchaseReturns(): Promise<PurchaseReturnRow[]> {
         id,
         no: formatDocNo('PR', id, raw.no),
         supplierId,
-        supplierName: lookupMaps.suppliers.get(supplierId) ?? supplierId,
+        supplierName: resolveLabelOrFallback(lookupMaps.suppliers, supplierId, raw.supplierName, '合作供应商'),
         purchaseOrderId: poId,
         purchaseOrderNo: formatPoNo(poId),
         status: safeText(raw.status, 'draft'),
@@ -1203,7 +1204,7 @@ export async function fetchStatements(): Promise<StatementRow[]> {
         id,
         no: formatDocNo('ST', id, raw.no),
         supplierId,
-        supplierName: lookupMaps.suppliers.get(supplierId) ?? supplierId,
+        supplierName: resolveLabelOrFallback(lookupMaps.suppliers, supplierId, raw.supplierName, '合作供应商'),
         period,
         status: safeText(raw.status, 'draft'),
         currency: balance.currency,

@@ -16,12 +16,18 @@ const selectedPeriod = ref('2026-09')
 const reason = ref('')
 const impact = ref('')
 
+const periodStatusZh: Record<string, string> = {
+  open: '未结账',
+  closing: '结账核对中',
+  closed: '已结账',
+}
+
 const checks = (row: Awaited<ReturnType<typeof fetchGapAPeriods>>[number]) => [
   ...row.checks,
   { id: 'inventory-gl', label: '库存台账与库存科目', passed: row.period === '2026-09', detail: row.period === '2026-09' ? '9,175,001 = 9,175,001，已核对' : '待完成库存与总账核对' },
   { id: 'grni', label: '暂估未清', passed: row.period === '2026-09', detail: row.period === '2026-09' ? '余额为 0' : '存在暂估未清，需留到下期并由财务主管确认' },
   { id: 'fx', label: '汇率重估', passed: true, detail: '有外币余额的科目已生成重估草稿' },
-  { id: 'negative-stock', label: '负库存', passed: true, detail: '无 open 个案' },
+  { id: 'negative-stock', label: '负库存', passed: true, detail: '无未决异常个案' },
   { id: 'profit-close', label: '损益结转', passed: true, detail: '结转凭证借贷相等' },
   { id: 'settlement-complete', label: '方案 A 结算凭证', passed: true, detail: '已导入结算单均已生成凭证或写明不入账原因' },
 ]
@@ -73,7 +79,7 @@ async function approve(id: string) {
   error.value = ''
   try {
     await approvePeriodReopen(id)
-    message.value = '反结账已批准，期间回到 open；结转凭证只生成红字草稿。'
+    message.value = '反结账已批准，期间回到未结账状态；结转凭证只生成红字草稿。'
     await load()
   }
   catch (err) {
@@ -180,7 +186,7 @@ onMounted(load)
           <VExpansionPanel
             v-for="row in periods"
             :key="`check-${row.period}`"
-            :title="`${row.period} · ${row.status}`"
+            :title="`${row.period} · ${periodStatusZh[row.status] ?? row.status}`"
           >
             <VExpansionPanelText>
               <VList density="compact">

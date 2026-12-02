@@ -1,3 +1,4 @@
+import { type LookupBundle, resolveLabelOrFallback, resolveLookupBundle } from '@/api/_lookup-resolver'
 import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, database, delay } from '@/api/mock-client'
 import { projectApprovals } from '@/mocks/project'
@@ -6,11 +7,12 @@ import { FlowError } from '@/mocks/services/errors'
 import { projectMyApprovals } from '@/mocks/services/home'
 import { useSessionStore } from '@/stores/session'
 import type { ApprovalItem, ApprovalLine, ApprovalStatus, CurrencyCode } from '@/types/domain'
-import { formatApprovalSummary, formatApprovalTitle } from '@/utils/friendly-labels'
+import { formatApprovalSummary, formatApprovalTitle, formatApprovalType, formatShortTime } from '@/utils/friendly-labels'
 import { roleSubject } from '@/utils/permission-engine'
 
 interface MappedApproval extends ApprovalItem {
   rawStatus: string
+  rawSubmitter: string
   onBehalfOf: string | null
   origin: string
   resolution: Record<string, unknown> | null
@@ -51,24 +53,49 @@ function mapLines(rawLines: unknown): ApprovalLine[] {
   }))
 }
 
-function mapApprovalItem(raw: unknown): MappedApproval {
+const DEMO_USER_ALIAS: Record<string, string> = {
+  'demo-admin': '管理员',
+  'demo-finance': '财务专员',
+  'demo-ops-manager': '跨境运营主管',
+  'demo-operator': '运营专员',
+  'demo-purchaser': '采购专员',
+  'demo-auditor': '内审专员',
+}
+
+function resolveSubmitterLabel(rawSubmitter: string, users?: LookupBundle['users']): string {
+  const cleaned = rawSubmitter.trim()
+  if (!cleaned)
+    return '系统自动'
+
+  if (DEMO_USER_ALIAS[cleaned])
+    return DEMO_USER_ALIAS[cleaned]
+
+  return resolveLabelOrFallback(users ?? new Map<string, string>(), cleaned, undefined, cleaned)
+}
+
+function mapApprovalItem(raw: unknown, users?: LookupBundle['users']): MappedApproval {
   const item = isRecord(raw) ? raw : {}
   const resolution = isRecord(item.resolution) ? item.resolution : null
   const effect = resolution && isRecord(resolution.effect) ? resolution.effect : {}
+  const payloadObj = isRecord(item.payload) ? item.payload : {}
   const rawStatus = String(item.status ?? 'pending')
   const targetType = String(item.targetType ?? '')
-  const amountRaw = effect.amountMinor ?? effect.amount ?? item.amount ?? 0
-  const currencyRaw = effect.currency ?? item.currency ?? 'CNY'
+  const rawType = String(item.type ?? 'default')
+  const amountRaw = effect.amountMinor ?? effect.amount ?? payloadObj.amountMinor ?? payloadObj.totalMinor ?? item.amount ?? 0
+  const currencyRaw = effect.currency ?? payloadObj.currency ?? item.currency ?? 'CNY'
 
   const rawTitle = typeof item.title === 'string' ? item.title : undefined
-  const rawSummary = String(resolution?.note ?? item.summary ?? '')
+  const rawSummary = String(resolution?.note ?? item.summary ?? payloadObj.note ?? payloadObj.reason ?? '')
+  const rawSubmitter = String(item.submitter ?? '')
+  const rawTime = String(item.submittedAt ?? item.initiatorConfirmedAt ?? item.createdAt ?? '')
 
   return {
     id: String(item.id ?? ''),
     title: formatApprovalTitle(targetType, rawTitle),
-    type: String(item.type ?? 'default'),
-    submitter: String(item.submitter ?? ''),
-    submittedAt: String(item.submittedAt ?? item.initiatorConfirmedAt ?? ''),
+    type: formatApprovalType(rawType),
+    submitter: resolveSubmitterLabel(rawSubmitter, users),
+    rawSubmitter,
+    submittedAt: formatShortTime(rawTime),
     amount: Number(amountRaw) || 0,
     currency: String(currencyRaw) as CurrencyCode,
     status: mapUiStatus(rawStatus),
@@ -110,9 +137,12 @@ async function withPayloadHashes(projected = projectApprovals(database().db)) {
 // 真实接口: GET /api/v1/approvals
 export async function fetchApprovals(): Promise<ApprovalItem[]> {
   if (isRealModule('approvals')) {
-    const payload = await httpRequest<unknown>('GET', '/api/v1/approvals')
+    const [payload, bundle] = await Promise.all([
+      httpRequest<unknown>('GET', '/api/v1/approvals'),
+      resolveLookupBundle(['users']),
+    ])
 
-    return extractItems(payload).map(mapApprovalItem)
+    return extractItems(payload).map(item => mapApprovalItem(item, bundle.users))
   }
 
   await delay()
@@ -125,12 +155,17 @@ export async function fetchApprovals(): Promise<ApprovalItem[]> {
 export async function fetchMyApprovals(): Promise<ApprovalItem[]> {
   if (isRealModule('approvals')) {
     const session = useSessionStore()
-    const payload = await httpRequest<unknown>('GET', '/api/v1/approvals')
-    const mapped = extractItems(payload).map(mapApprovalItem)
+
+    const [payload, bundle] = await Promise.all([
+      httpRequest<unknown>('GET', '/api/v1/approvals'),
+      resolveLookupBundle(['users']),
+    ])
+
+    const mapped = extractItems(payload).map(item => mapApprovalItem(item, bundle.users))
     const currentUserId = session.realUserId ?? session.userId
 
     return mapped.filter(item => {
-      const isMine = item.submitter === currentUserId || item.onBehalfOf === currentUserId
+      const isMine = item.rawSubmitter === currentUserId || item.onBehalfOf === currentUserId
       if (isMine)
         return true
 
@@ -156,9 +191,12 @@ export async function fetchMyApprovals(): Promise<ApprovalItem[]> {
 // 真实接口: GET /api/v1/approvals/{id}
 export async function fetchApproval(id: string): Promise<ApprovalItem | null> {
   if (isRealModule('approvals')) {
-    const payload = await httpRequest<unknown>('GET', `/api/v1/approvals/${encodeURIComponent(id)}`)
+    const [payload, bundle] = await Promise.all([
+      httpRequest<unknown>('GET', `/api/v1/approvals/${encodeURIComponent(id)}`),
+      resolveLookupBundle(['users']),
+    ])
 
-    return mapApprovalItem(payload)
+    return mapApprovalItem(payload, bundle.users)
   }
 
   await delay()
@@ -171,12 +209,17 @@ export async function fetchApproval(id: string): Promise<ApprovalItem | null> {
 export async function fetchSubmittedApprovals(): Promise<ApprovalItem[]> {
   if (isRealModule('approvals')) {
     const session = useSessionStore()
-    const payload = await httpRequest<unknown>('GET', '/api/v1/approvals')
+
+    const [payload, bundle] = await Promise.all([
+      httpRequest<unknown>('GET', '/api/v1/approvals'),
+      resolveLookupBundle(['users']),
+    ])
+
     const currentUserId = session.realUserId ?? session.userId
 
     return extractItems(payload)
-      .map(mapApprovalItem)
-      .filter(item => item.submitter === currentUserId || item.onBehalfOf === currentUserId)
+      .map(item => mapApprovalItem(item, bundle.users))
+      .filter(item => item.rawSubmitter === currentUserId || item.onBehalfOf === currentUserId)
   }
 
   await delay()

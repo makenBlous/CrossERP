@@ -18,9 +18,9 @@ const relatedLinks = computed(() => {
     return []
 
   return [
-    item.accountId ? { id: item.accountId, type: '客户', label: item.accountId, to: `/crm/accounts/${item.accountId}` } : null,
-    item.contactId ? { id: item.contactId, type: '联系人', label: item.contactId, to: `/crm/contacts/${item.contactId}` } : null,
-    item.opportunityId ? { id: item.opportunityId, type: '商机', label: item.opportunityId, to: `/crm/opportunities/${item.opportunityId}` } : null,
+    item.accountId ? { id: item.accountId, type: '客户', label: item.company || '查看客户档案', to: `/crm/accounts/${item.accountId}` } : null,
+    item.contactId ? { id: item.contactId, type: '联系人', label: item.name || '查看联系人档案', to: `/crm/contacts/${item.contactId}` } : null,
+    item.opportunityId ? { id: item.opportunityId, type: '商机', label: `${item.company || item.name} 关联商机`, to: `/crm/opportunities/${item.opportunityId}` } : null,
   ].filter(Boolean) as { id: string; type: string; label: string; to: string }[]
 })
 

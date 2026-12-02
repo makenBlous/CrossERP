@@ -1,3 +1,4 @@
+import { resolveLabelOrFallback, resolveLookupBundle } from '@/api/_lookup-resolver'
 import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, database, delay } from '@/api/mock-client'
 import { pageCatalog } from '@/config/pages'
@@ -312,7 +313,87 @@ function formatDateTimeLabel(raw: unknown): string {
   return trimmed
 }
 
-function mapCrmAccountEntity(raw: Record<string, unknown>): CrmAccountEntity {
+const CRM_KIND_ZH: Record<string, string> = {
+  enterprise: '企业客户',
+  distributor: '渠道分销商',
+  retailer: '零售商',
+  retail: '海外零售商',
+  wholesale: '批发分销商',
+  marketplace: '平台卖家',
+  agency: '品牌代理商',
+  vip: '重点客户',
+  individual: '个人买家',
+  b2b: 'B2B 合作客户',
+}
+
+const CRM_SOURCE_ZH: Record<string, string> = {
+  website: '官网询盘',
+  exhibition: '行业展会',
+  referral: '老客推荐',
+  amazon: '亚马逊',
+  shopify: '独立站',
+  ads: '广告投放',
+  partner: '合作伙伴',
+  manual: '人工录入',
+  import: '批量导入',
+  linkedin: '领英开发',
+  cold_email: '开发信触达',
+  facebook: '社媒引流',
+  google: '搜索引擎',
+  inbound: '主动询盘',
+}
+
+const OPPORTUNITY_STAGE_ZH: Record<string, string> = {
+  initial: '初步沟通',
+  open: '初步沟通',
+  discovery: '初步沟通',
+  qualified: '初步沟通',
+  proposal: '报价',
+  quoted: '报价',
+  negotiating: '谈判',
+  negotiation: '谈判',
+  won: '赢单',
+  lost: '已输单',
+  初步沟通: '初步沟通',
+  报价: '报价',
+  谈判: '谈判',
+  赢单: '赢单',
+  已输单: '已输单',
+  输单: '已输单',
+}
+
+function formatCrmKind(rawKind: unknown): string {
+  const key = String(rawKind ?? 'enterprise').trim()
+
+  return CRM_KIND_ZH[key.toLowerCase()] ?? (key || '企业客户')
+}
+
+function formatCrmSource(rawSource: unknown): string {
+  const key = String(rawSource ?? '').trim()
+  if (!key)
+    return '系统登记'
+
+  return CRM_SOURCE_ZH[key.toLowerCase()] ?? key
+}
+
+function normalizeOpportunityStageLabel(rawStage: unknown): string {
+  const raw = String(rawStage ?? 'open').trim()
+
+  return OPPORTUNITY_STAGE_ZH[raw] ?? OPPORTUNITY_STAGE_ZH[raw.toLowerCase()] ?? '初步沟通'
+}
+
+function resolveCrmActorName(
+  explicitName: unknown,
+  userId: unknown,
+  fallback: string,
+  userMap?: ReadonlyMap<string, string>,
+): string {
+  const emptyMap = userMap ?? new Map<string, string>()
+
+  return resolveLabelOrFallback(emptyMap, userId ?? explicitName, explicitName, fallback)
+}
+
+function mapCrmAccountEntity(raw: Record<string, unknown>, userMap?: ReadonlyMap<string, string>): CrmAccountEntity {
   const id = String(raw.id ?? '')
 
   cacheVersion(accountVersionCache, raw, id)
@@ -324,9 +405,9 @@ function mapCrmAccountEntity(raw: Record<string, unknown>): CrmAccountEntity {
   return {
     id,
     name: String(raw.name ?? ''),
-    kind: String(raw.kind ?? raw.type ?? 'enterprise'),
+    kind: formatCrmKind(raw.kind ?? raw.type),
     country: String(raw.country ?? ''),
-    owner: String(raw.owner ?? raw.ownerName ?? raw.ownerUserId ?? '—'),
+    owner: resolveCrmActorName(raw.owner ?? raw.ownerName, raw.ownerUserId, '团队负责人', userMap),
     currency: normalizeCurrency(raw.currency),
     status: normalizeAccountStatus(raw.status),
     tags,
@@ -341,8 +422,10 @@ function mapCrmAccountSummary(
   raw: Record<string, unknown>,
   opportunities: Record<string, unknown>[],
   tickets: Record<string, unknown>[],
+  userMap?: ReadonlyMap<string, string>,
+  orders: Record<string, unknown>[] = [],
 ): CrmAccount {
-  const entity = mapCrmAccountEntity(raw)
+  const entity = mapCrmAccountEntity(raw, userMap)
 
   const pipelineMinor = opportunities
     .filter(item => String(item.customerId ?? item.accountId ?? '') === entity.id)
@@ -352,9 +435,13 @@ function mapCrmAccountSummary(
       return addMinor(sum, convertMinor(money.amountMinor, money.currency, entity.currency))
     }, 0)
 
-  const relatedOrderCount = tickets.filter(
+  const salesOrderCount = orders.filter(order => String(order.customerId ?? '') === entity.id).length
+
+  const ticketOrderCount = tickets.filter(
     item => String(item.customerId ?? item.accountId ?? '') === entity.id && Boolean(item.salesOrderId ?? item.orderId ?? item.orderNo),
   ).length
+
+  const relatedOrderCount = salesOrderCount > 0 ? salesOrderCount : ticketOrderCount
 
   return {
     id: entity.id,
@@ -370,7 +457,7 @@ function mapCrmAccountSummary(
   }
 }
 
-function mapCrmLead(raw: Record<string, unknown>): CrmLead {
+function mapCrmLead(raw: Record<string, unknown>, userMap?: ReadonlyMap<string, string>): CrmLead {
   const id = String(raw.id ?? '')
 
   cacheVersion(leadVersionCache, raw, id)
@@ -384,8 +471,8 @@ function mapCrmLead(raw: Record<string, unknown>): CrmLead {
     name: String(raw.name ?? ''),
     company: String(raw.company ?? ''),
     email: raw.email == null ? '' : String(raw.email),
-    source: String(raw.source ?? ''),
-    owner: String(raw.owner ?? raw.ownerName ?? raw.ownerUserId ?? '—'),
+    source: formatCrmSource(raw.source),
+    owner: resolveCrmActorName(raw.owner ?? raw.ownerName, raw.ownerUserId, '团队负责人', userMap),
     stage: normalizeLeadStage(raw.stage),
     accountId: accountId ? String(accountId) : null,
     contactId: contactId ? String(contactId) : null,
@@ -422,11 +509,11 @@ function mapCrmOpportunityEntity(raw: Record<string, unknown>): CrmOpportunityEn
     name: String(raw.name ?? ''),
     amount: money.amountMinor,
     currency: money.currency,
-    stage: String(raw.stage ?? 'open'),
+    stage: normalizeOpportunityStageLabel(raw.stage),
   }
 }
 
-function mapCrmOpportunityView(raw: Record<string, unknown>): CrmOpportunityView {
+function mapCrmOpportunityView(raw: Record<string, unknown>, accountMap?: ReadonlyMap<string, string>): CrmOpportunityView {
   const entity = mapCrmOpportunityEntity(raw)
 
   return {
@@ -436,7 +523,7 @@ function mapCrmOpportunityView(raw: Record<string, unknown>): CrmOpportunityView
     amount: toDisplay(entity.amount, entity.currency),
     currency: entity.currency,
     stage: entity.stage,
-    accountName: String(raw.accountName ?? entity.accountId),
+    accountName: resolveLabelOrFallback(accountMap ?? new Map(), entity.accountId, raw.accountName, '企业客户'),
   }
 }
 
@@ -464,7 +551,7 @@ function mapCrmOpportunityDetail(raw: Record<string, unknown>): CrmOpportunityDe
   }
 }
 
-function mapCrmActivity(raw: Record<string, unknown>): {
+function mapCrmActivity(raw: Record<string, unknown>, userMap?: ReadonlyMap<string, string>): {
   id: string
   subject: string
   kind: CrmActivity['kind']
@@ -481,12 +568,12 @@ function mapCrmActivity(raw: Record<string, unknown>): {
     kind: normalizeActivityKind(raw.kind),
     at: formatDateTimeLabel(raw.scheduledAt ?? raw.at ?? raw.createdAt),
     accountId: accountId ? String(accountId) : null,
-    owner: String(raw.owner ?? raw.ownerName ?? raw.ownerUserId ?? '—'),
+    owner: resolveCrmActorName(raw.owner ?? raw.ownerName, raw.ownerUserId, '团队负责人', userMap),
     status: normalizeActivityStatus(raw.status),
   }
 }
 
-function mapCrmTicketSummary(raw: Record<string, unknown>) {
+function mapCrmTicketSummary(raw: Record<string, unknown>, accountMap?: ReadonlyMap<string, string>) {
   const id = String(raw.id ?? '')
 
   cacheVersion(ticketVersionCache, raw, id)
@@ -499,11 +586,11 @@ function mapCrmTicketSummary(raw: Record<string, unknown>) {
     subject: String(raw.subject ?? ''),
     status: String(raw.status ?? 'open'),
     orderNo: raw.orderNo ? String(raw.orderNo) : null,
-    accountName: String(raw.accountName ?? (accountId || '—')),
+    accountName: resolveLabelOrFallback(accountMap ?? new Map(), accountId, raw.accountName, '企业客户'),
   }
 }
 
-function mapTicketReplies(ticketId: string, rawReplies: unknown): CrmTicketMessage[] {
+function mapTicketReplies(ticketId: string, rawReplies: unknown, userMap?: ReadonlyMap<string, string>): CrmTicketMessage[] {
   if (!Array.isArray(rawReplies))
     return []
 
@@ -511,12 +598,12 @@ function mapTicketReplies(ticketId: string, rawReplies: unknown): CrmTicketMessa
     .filter(isRecord)
     .map((reply, index) => {
       const actorType = typeof reply.actorType === 'string' ? reply.actorType : ''
-      const fallbackAuthor = actorType === 'agent' ? '智能体' : '客服'
+      const fallbackAuthor = actorType === 'agent' ? '智能助手' : '客服专员'
 
       return {
         id: String(reply.id ?? `${ticketId}-reply-${index + 1}`),
         ticketId,
-        author: String(reply.author ?? reply.authorName ?? reply.authorUserId ?? fallbackAuthor),
+        author: resolveCrmActorName(reply.author ?? reply.authorName, reply.authorUserId, fallbackAuthor, userMap),
         text: String(reply.text ?? reply.content ?? reply.body ?? reply.message ?? ''),
         at: formatDateTimeLabel(reply.at ?? reply.repliedAt),
         internal: Boolean(reply.internal ?? false),
@@ -527,6 +614,7 @@ function mapTicketReplies(ticketId: string, rawReplies: unknown): CrmTicketMessa
 function mapCrmTicketDetail(
   raw: Record<string, unknown>,
   accountEntity?: CrmAccountEntity,
+  userMap?: ReadonlyMap<string, string>,
 ): CrmTicketDetail {
   const summary = mapCrmTicketSummary(raw)
   const rawOrderId = raw.salesOrderId ?? raw.orderId
@@ -537,7 +625,7 @@ function mapCrmTicketDetail(
     fallbackAccount = {
       id: summary.accountId,
       name: summary.accountName || summary.accountId,
-      kind: 'enterprise',
+      kind: '企业客户',
       country: '',
       owner: '—',
       currency: 'USD',
@@ -558,7 +646,7 @@ function mapCrmTicketDetail(
     orderNo: summary.orderNo,
     orderId: rawOrderId ? String(rawOrderId) : null,
     account: fallbackAccount,
-    messages: mapTicketReplies(summary.id, rawMessages),
+    messages: mapTicketReplies(summary.id, rawMessages, userMap),
   }
 }
 
@@ -577,7 +665,7 @@ function mapCrmReview(raw: Record<string, unknown>): {
 
   return {
     id: String(raw.id ?? ''),
-    source: String(raw.source ?? ''),
+    source: formatCrmSource(raw.source),
     author: String(raw.author ?? ''),
     rating: Number(raw.rating ?? 0),
     title: String(raw.title ?? ''),
@@ -666,13 +754,15 @@ function defaultTemplatePermissions(role: Role): Record<string, string> {
 /** 查询 CRM 客户列表（GET /api/v1/crm/accounts）。 */
 export async function fetchAccounts() {
   if (isRealModule('crm')) {
-    const [accounts, opportunities, tickets] = await Promise.all([
+    const [accounts, opportunities, tickets, orders, lookups] = await Promise.all([
       fetchAllPages('/api/v1/crm/accounts'),
       tryFetchAllPages('/api/v1/crm/opportunities'),
       tryFetchAllPages('/api/v1/crm/tickets'),
+      isRealModule('sales') ? tryFetchAllPages('/api/v1/sales/orders') : Promise.resolve([]),
+      resolveLookupBundle(['users']),
     ])
 
-    return accounts.map(item => mapCrmAccountSummary(item, opportunities, tickets))
+    return accounts.map(item => mapCrmAccountSummary(item, opportunities, tickets, lookups.users, orders))
   }
 
   await delay()
@@ -688,17 +778,18 @@ export async function fetchAccount(id: string): Promise<CrmAccountDetail | null>
     if (!raw)
       return null
 
-    const [contactsRaw, opportunitiesRaw, ticketsRaw, ordersRaw] = await Promise.all([
+    const [contactsRaw, opportunitiesRaw, ticketsRaw, ordersRaw, lookups] = await Promise.all([
       tryFetchAllPages('/api/v1/crm/contacts', { customerId: id }),
       tryFetchAllPages('/api/v1/crm/opportunities'),
       tryFetchAllPages('/api/v1/crm/tickets'),
       isRealModule('sales') ? tryFetchAllPages('/api/v1/sales/orders') : Promise.resolve([]),
+      resolveLookupBundle(['users']),
     ])
 
     const accountOpps = opportunitiesRaw.filter(item => String(item.customerId ?? item.accountId ?? '') === id)
     const accountTickets = ticketsRaw.filter(item => String(item.customerId ?? item.accountId ?? '') === id)
-    const summary = mapCrmAccountSummary(raw, accountOpps, accountTickets)
-    const entity = mapCrmAccountEntity(raw)
+    const summary = mapCrmAccountSummary(raw, accountOpps, accountTickets, lookups.users, ordersRaw)
+    const entity = mapCrmAccountEntity(raw, lookups.users)
 
     const contacts = contactsRaw.map(person => ({
       name: String(person.name ?? ''),
@@ -713,7 +804,7 @@ export async function fetchAccount(id: string): Promise<CrmAccountDetail | null>
         name: String(opp.name ?? ''),
         amount: toDisplay(money.amountMinor, money.currency),
         currency: money.currency,
-        stage: String(opp.stage ?? 'open'),
+        stage: normalizeOpportunityStageLabel(opp.stage),
       }
     })
 
@@ -875,9 +966,12 @@ export async function deactivateCrmAccount(id: string, reason?: string): Promise
 /** 分页查询销售线索列表（GET /api/v1/crm/leads）。 */
 export async function fetchCrmLeads() {
   if (isRealModule('crm')) {
-    const items = await fetchAllPages('/api/v1/crm/leads')
+    const [items, lookups] = await Promise.all([
+      fetchAllPages('/api/v1/crm/leads'),
+      resolveLookupBundle(['users']),
+    ])
 
-    return items.map(mapCrmLead)
+    return items.map(item => mapCrmLead(item, lookups.users))
   }
 
   await delay()
@@ -940,9 +1034,12 @@ export async function createCrmLead(input: CrmLeadCreateInput): Promise<CrmLead>
 /** 分页查询商机列表（GET /api/v1/crm/opportunities）。 */
 export async function fetchCrmOpportunities() {
   if (isRealModule('crm')) {
-    const items = await fetchAllPages('/api/v1/crm/opportunities')
+    const [items, lookups] = await Promise.all([
+      fetchAllPages('/api/v1/crm/opportunities'),
+      resolveLookupBundle(['customers']),
+    ])
 
-    return items.map(mapCrmOpportunityView)
+    return items.map(item => mapCrmOpportunityView(item, lookups.customers))
   }
 
   await delay()
@@ -1007,9 +1104,12 @@ export async function fetchCrmActivities(): Promise<Array<{
   status: CrmActivity['status']
 }>> {
   if (isRealModule('crm')) {
-    const items = await fetchAllPages('/api/v1/crm/activities')
+    const [items, lookups] = await Promise.all([
+      fetchAllPages('/api/v1/crm/activities'),
+      resolveLookupBundle(['users']),
+    ])
 
-    return items.map(mapCrmActivity)
+    return items.map(item => mapCrmActivity(item, lookups.users))
   }
 
   await delay()
@@ -1082,9 +1182,12 @@ export async function createCrmActivity(input: CrmActivityCreateInput): Promise<
 /** 分页查询售后工单列表（GET /api/v1/crm/tickets）。 */
 export async function fetchCrmTickets() {
   if (isRealModule('crm')) {
-    const items = await fetchAllPages('/api/v1/crm/tickets')
+    const [items, lookups] = await Promise.all([
+      fetchAllPages('/api/v1/crm/tickets'),
+      resolveLookupBundle(['customers']),
+    ])
 
-    return items.map(mapCrmTicketSummary)
+    return items.map(item => mapCrmTicketSummary(item, lookups.customers))
   }
 
   await delay()
@@ -1174,9 +1277,12 @@ export async function fetchCrmDashboard() {
 /** 获取销售线索详情（GET /api/v1/crm/leads/{id}）。 */
 export async function fetchLead(id: string): Promise<CrmLead | null> {
   if (isRealModule('crm')) {
-    const raw = await getDetailOrNull(`/api/v1/crm/leads/${encodeURIComponent(id)}`)
+    const [raw, lookups] = await Promise.all([
+      getDetailOrNull(`/api/v1/crm/leads/${encodeURIComponent(id)}`),
+      resolveLookupBundle(['users']),
+    ])
 
-    return raw ? mapCrmLead(raw) : null
+    return raw ? mapCrmLead(raw, lookups.users) : null
   }
 
   await delay()
@@ -1188,9 +1294,20 @@ export async function fetchLead(id: string): Promise<CrmLead | null> {
 /** 获取商机详情（GET /api/v1/crm/opportunities/{id}）。 */
 export async function fetchOpportunity(id: string): Promise<CrmOpportunityDetail | null> {
   if (isRealModule('crm')) {
-    const raw = await getDetailOrNull(`/api/v1/crm/opportunities/${encodeURIComponent(id)}`)
+    const [raw, lookups] = await Promise.all([
+      getDetailOrNull(`/api/v1/crm/opportunities/${encodeURIComponent(id)}`),
+      resolveLookupBundle(['customers']),
+    ])
 
-    return raw ? mapCrmOpportunityDetail(raw) : null
+    if (!raw)
+      return null
+
+    const detail = mapCrmOpportunityDetail(raw)
+
+    return {
+      ...detail,
+      accountName: resolveLabelOrFallback(lookups.customers, detail.accountId, raw.accountName, '企业客户'),
+    }
   }
 
   await delay()
@@ -1327,19 +1444,22 @@ export async function fetchTicket(id: string): Promise<CrmTicketDetail | null> {
     const customerId = String(raw.customerId ?? raw.accountId ?? '')
     let accountEntity: CrmAccountEntity | undefined
 
-    if (customerId) {
-      try {
-        const accountRaw = await getDetailOrNull(`/api/v1/crm/accounts/${encodeURIComponent(customerId)}`)
-        if (accountRaw)
-          accountEntity = mapCrmAccountEntity(accountRaw)
-      }
-      catch (err: unknown) {
-        if (!isAuxAccessFallbackError(err))
-          throw err
-      }
-    }
+    const [customerResult, lookups] = await Promise.all([
+      customerId
+        ? getDetailOrNull(`/api/v1/crm/accounts/${encodeURIComponent(customerId)}`).catch(err => {
+          if (!isAuxAccessFallbackError(err))
+            throw err
 
-    return mapCrmTicketDetail(raw, accountEntity)
+          return null
+        })
+        : Promise.resolve(null),
+      resolveLookupBundle(['users']),
+    ])
+
+    if (customerResult)
+      accountEntity = mapCrmAccountEntity(customerResult, lookups.users)
+
+    return mapCrmTicketDetail(raw, accountEntity, lookups.users)
   }
 
   await delay()

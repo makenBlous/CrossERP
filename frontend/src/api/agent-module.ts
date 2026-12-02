@@ -110,7 +110,7 @@ function mapSecurityEvent(raw: unknown): SecurityEvent {
   return {
     id: String(item.id ?? ''),
     at: String(item.at ?? ''),
-    actor: String(detail.username ?? item.userId ?? 'system'),
+    actor: String(detail.username ?? (detail.actorName ?? '系统操作')),
     actorRole: (typeof detail.role === 'string' && detail.role.length > 0 ? detail.role : 'admin') as Role,
     event: normalizeSecurityEvent(eventRaw),
     summary: String(detail.summary ?? detail.reason ?? (detailKeys.length > 0 ? JSON.stringify(detail) : eventRaw)),

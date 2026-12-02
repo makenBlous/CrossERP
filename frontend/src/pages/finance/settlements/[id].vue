@@ -6,14 +6,22 @@ import FinanceDetail from '@/views/finance/FinanceDetail.vue'
 const route = useRoute()
 const isSplitChild = computed(() => route.path.includes('/split'))
 const row = ref<NonNullable<Awaited<ReturnType<typeof fetchSettlement>>> | null>(null)
+const loading = ref(true)
 
 onMounted(async () => {
-  row.value = await fetchSettlement(String((route.params as Record<string, string>).id))
+  loading.value = true
+  try {
+    row.value = await fetchSettlement(String((route.params as Record<string, string>).id))
+  }
+  finally {
+    loading.value = false
+  }
 })
 </script>
 
 <template>
   <RouterView v-if="isSplitChild" />
+  <LoadingState v-else-if="loading" />
   <FinanceDetail
     v-else-if="row"
     :title="row.externalId"

@@ -78,8 +78,8 @@ const taskTimeline = computed(() => task.value?.steps.map((step, index) => ({ id
       </VTabs><VDivider /><VWindow v-model="activeTab">
         <VWindowItem value="basics">
           <VCardText>
-            <VChip color="success">
-              {{ definition.status }}
+            <VChip :color="definition.status === 'active' ? 'success' : 'warning'">
+              {{ definition.status === 'active' ? '运行中' : (definition.status === 'paused' ? '已暂停' : '已停用') }}
             </VChip><p class="mt-4">
               {{ t('agentModule.scope') }}：{{ definition.storeScope }}
             </p>
@@ -87,8 +87,8 @@ const taskTimeline = computed(() => task.value?.steps.map((step, index) => ({ id
         </VWindowItem><VWindowItem value="model">
           <VCardText>
             <AppTextField
-              :model-value="definition.model"
-              label="Model"
+              :model-value="definition.model === 'auto' ? '自动优选模型' : definition.model"
+              label="当前模型"
               readonly
             />
           </VCardText>

@@ -1,5 +1,6 @@
 <script lang="ts" setup>
 import Footer from '@/layouts/components/Footer.vue'
+import NavBarNotifications from '@/layouts/components/NavBarNotifications.vue'
 import NavbarThemeSwitcher from '@/layouts/components/NavbarThemeSwitcher.vue'
 import RoleSwitcher from '@/layouts/components/RoleSwitcher.vue'
 import UserProfile from '@/layouts/components/UserProfile.vue'
@@ -31,6 +32,7 @@ const navItems = computed(() => buildHorizontalNav(session.role))
       </RouterLink>
       <VSpacer />
 
+      <NavBarNotifications class="me-1" />
       <RoleSwitcher />
       <NavBarI18n
         v-if="themeConfig.app.i18n.enable && themeConfig.app.i18n.langConfig?.length"
@@ -40,7 +42,9 @@ const navItems = computed(() => buildHorizontalNav(session.role))
       <UserProfile />
     </template>
 
-    <slot />
+    <div style="padding-block-end: 72px;">
+      <slot />
+    </div>
 
     <template #footer>
       <Footer />

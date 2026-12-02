@@ -4,6 +4,7 @@ import { shipSalesOrders } from '@/api/workflows'
 import ListPage from '@/components/biz/ListPage.vue'
 import MoneyText from '@/components/biz/MoneyText.vue'
 import StatusChip from '@/components/biz/StatusChip.vue'
+import { statusLabel } from '@/config/status'
 import { usePageContext } from '@/composables/usePageContext'
 import { useSessionStore } from '@/stores/session'
 import type { OrderSummary } from '@/types/domain'
@@ -53,7 +54,7 @@ const filters = computed(() => {
   return [
     { key: 'storeName', label: t('common.store'), items: names.map(name => ({ title: name, value: name })) },
     { key: 'platform', label: t('orders.platform'), items: platforms.map(name => ({ title: name, value: name })) },
-    { key: 'status', label: t('common.status'), items: [...new Set(orders.value.map(item => item.status))].map(name => ({ title: name, value: name })) },
+    { key: 'status', label: t('common.status'), items: [...new Set(orders.value.map(item => item.status))].map(name => ({ title: statusLabel('sales_order', name, 'zh-CN'), value: name })) },
   ]
 })
 

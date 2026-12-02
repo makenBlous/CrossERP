@@ -1,5 +1,7 @@
+import { type LookupBundle, isUuidLike, resolveLabelOrFallback, resolveLookupBundle } from '@/api/_lookup-resolver'
 import { decidePendingEntityApproval } from '@/api/_p3-approval'
 import { httpRequest, isRealModule } from '@/api/http'
+import { formatDeptLabel } from '@/utils/friendly-labels'
 import { currentActor, database, delay } from '@/api/mock-client'
 import { FlowError } from '@/mocks/services/errors'
 import { approveGapDLeave, approveGapDPayroll, calculateGapDPayroll, checkoutGapDAsset, configureGapDTool, editGapDContract, gapDAutonomyPolicies, gapDPayrollRules, gapDTools, getGapDPayrollRun, importGapDMcpTool, ingestGapDInbox, listGapDAudit, listGapDRecords, publishGapDPayslips, registerGapDImport, registerGapDMcpServer, returnGapDAsset, reviewGapDPayroll, saveGapDDeduction, saveGapDPayrollRule, saveGapDRecord, saveGapDTool, submitGapDLeave, testGapDTool, toggleGapDTool, transitionGapDEmployeeStatus, updateGapDAiMode, updateGapDAutonomy } from '@/mocks/services/gap-d'
@@ -547,17 +549,28 @@ function mapEmployeeItemToEntity(raw: unknown): GapDEmployee {
   }
 }
 
-function mapEmployeeItemToRecord(raw: unknown): GapDRecord {
+function mapEmployeeItemToRecord(raw: unknown, lookups?: LookupBundle): GapDRecord {
   const item = isRecord(raw) ? raw : {}
   const emp = mapEmployeeItemToEntity(item)
-  const detailParts = [item.employeeNo, item.position, item.departmentCode].map(v => (typeof v === 'string' ? v.trim() : '')).filter(Boolean)
+
+  const deptName = lookups
+    ? formatDeptLabel(resolveLabelOrFallback(lookups.departments, emp.department, undefined, emp.department || '公司部门'))
+    : formatDeptLabel(emp.department)
+
+  const detailParts = [item.employeeNo, item.position, deptName].map(v => (typeof v === 'string' ? v.trim() : '')).filter(Boolean)
+  const ownerRaw = emp.managerUserId || emp.userId
+
+  const ownerName = ownerRaw && lookups
+    ? resolveLabelOrFallback(lookups.users, ownerRaw, undefined, '直属主管')
+    : (ownerRaw && !isUuidLike(ownerRaw) ? ownerRaw : '直属主管')
 
   return {
     ...emp,
     id: emp.id,
     title: emp.name,
+    department: deptName,
     status: emp.status,
-    owner: emp.managerUserId || emp.userId || undefined,
+    owner: ownerName,
     detail: detailParts.join(' · ') || '员工档案',
     updatedAt: String(item.updatedAt ?? item.createdAt ?? new Date().toISOString()),
   }
@@ -589,9 +602,11 @@ function mapPayslipItem(raw: unknown): GapDPayslip {
   const employeeUserId = typeof item.employeeUserId === 'string' ? item.employeeUserId : ''
   const cachedName = employeeNames.get(employeeId)
 
-  const employeeName = typeof item.employeeName === 'string' && item.employeeName.length > 0
+  const rawEmpName = typeof item.employeeName === 'string' && item.employeeName.length > 0
     ? item.employeeName
     : (cachedName || employeeUserId || employeeId)
+
+  const employeeName = isUuidLike(rawEmpName) ? '在职员工' : rawEmpName
 
   return {
     id: String(item.id ?? ''),
@@ -614,7 +629,6 @@ function mapPayrollRunItem(raw: unknown): GapDPayrollRun {
   const item = isRecord(raw) ? raw : {}
   const id = String(item.id ?? '')
   const backendStatus = String(item.status ?? '')
-  const approvalId = typeof item.approvalId === 'string' && item.approvalId.length > 0 ? item.approvalId : undefined
   if (id && typeof item.version === 'number' && Number.isFinite(item.version))
     payrollRunVersions.set(id, item.version)
 
@@ -623,8 +637,10 @@ function mapPayrollRunItem(raw: unknown): GapDPayrollRun {
   const publishedAt = typeof item.publishedAt === 'string' && item.publishedAt.length > 0 ? item.publishedAt : undefined
   const reviewedBy = typeof item.reviewedBy === 'string' && item.reviewedBy.length > 0 ? item.reviewedBy : undefined
 
+  const rawApprovedBy = typeof item.approvedBy === 'string' ? item.approvedBy.trim() : ''
+
   const approvedBy = backendStatus === 'approved' || backendStatus === 'published'
-    ? String(item.approvedBy ?? approvalId ?? 'approved')
+    ? (rawApprovedBy && !isUuidLike(rawApprovedBy) ? rawApprovedBy : '财务审批人')
     : undefined
 
   return {
@@ -664,9 +680,11 @@ function mapDeductionItem(raw: unknown): GapDDeduction {
   const employeeId = String(item.employeeId ?? '')
   const cachedName = employeeNames.get(employeeId)
 
-  const employeeName = typeof item.employeeName === 'string' && item.employeeName.length > 0
+  const rawEmpName = typeof item.employeeName === 'string' && item.employeeName.length > 0
     ? item.employeeName
     : (cachedName || String(item.employeeUserId ?? employeeId))
+
+  const employeeName = isUuidLike(rawEmpName) ? '在职员工' : rawEmpName
 
   return {
     id: String(item.id ?? ''),
@@ -841,19 +859,29 @@ function isoDateDaysFromNow(daysOffset: number): string {
 // 真实接口: 智能体页面 G04/G18-G26 走 /api/v1/agent/*；HR01-HR12 走 /api/v1/hr/*；AM01-AM05 走 /api/v1/office/*
 export async function fetchGapDRecords(pageId: GapDPageId): Promise<GapDRecord[]> {
   if (isRealHrPage(pageId)) {
+    const lookups = await resolveLookupBundle(['employees', 'users', 'departments'])
+
     if (pageId === 'HR01') {
       const payload = await httpRequest<unknown>('GET', '/api/v1/hr/departments', { query: { pageSize: 200 } })
 
       return extractItems(payload).map(raw => {
         const item = isRecord(raw) ? raw : {}
 
+        const headName = typeof item.headUserId === 'string' && item.headUserId.length > 0
+          ? resolveLabelOrFallback(lookups.users, item.headUserId, item.headName, '部门负责人')
+          : '未指定'
+
+        const parentName = item.parentId
+          ? resolveLabelOrFallback(lookups.departments, item.parentId, undefined, '上级部门')
+          : ''
+
         return {
           id: String(item.id ?? ''),
           title: String(item.name ?? item.code ?? ''),
           status: item.status === 'inactive' ? '已停用' : (item.parentId ? '子部门' : '根部门'),
-          owner: typeof item.headUserId === 'string' && item.headUserId.length > 0 ? item.headUserId : '未指定',
+          owner: headName,
           detail: item.parentId
-            ? `编码 ${String(item.code ?? '')} · 上级 ${String(item.parentId)}`
+            ? `编码 ${String(item.code ?? '')} · 上级：${parentName}`
             : `编码 ${String(item.code ?? '')} · 组织根节点`,
           updatedAt: String(item.updatedAt ?? item.createdAt ?? new Date().toISOString()),
           code: item.code,
@@ -865,21 +893,32 @@ export async function fetchGapDRecords(pageId: GapDPageId): Promise<GapDRecord[]
     if (pageId === 'HR02' || pageId === 'HR03' || pageId === 'HR04') {
       const items = await fetchEmployeeRecordsRaw()
 
-      return items.map(mapEmployeeItemToRecord)
+      return items.map(item => mapEmployeeItemToRecord(item, lookups))
     }
 
     if (pageId === 'HR05') {
       const payload = await httpRequest<unknown>('GET', '/api/v1/hr/attendance', { query: { pageSize: 200 } })
 
+      const attStatusZh: Record<string, string> = {
+        present: '正常出勤',
+        late: '迟到',
+        absent: '缺勤',
+        leave: '请假',
+        overtime: '加班',
+      }
+
       return extractItems(payload).map(raw => {
         const item = isRecord(raw) ? raw : {}
+        const rawEmp = item.employeeId ?? item.userId
+        const ownerName = resolveLabelOrFallback(lookups.employees, rawEmp, resolveLabelOrFallback(lookups.users, rawEmp, item.employeeName, ''), '在职员工')
+        const rawAttStatus = String(item.status ?? 'present').trim().toLowerCase()
 
         return {
           id: String(item.id ?? ''),
-          title: `${String(item.workDate ?? '')} ${String(item.sourceFile ?? '考勤记录')}`.trim(),
-          status: String(item.status ?? 'present'),
-          owner: String(item.employeeId ?? item.userId ?? ''),
-          department: typeof item.departmentCode === 'string' ? item.departmentCode : undefined,
+          title: `${String(item.workDate ?? '')} 考勤记录`.trim(),
+          status: attStatusZh[rawAttStatus] ?? String(item.status ?? '正常出勤'),
+          owner: ownerName,
+          department: typeof item.departmentCode === 'string' ? formatDeptLabel(item.departmentCode) : undefined,
           detail: `迟到 ${String(item.lateMinutes ?? 0)} 分钟 · 加班 ${String(item.overtimeMinutes ?? 0)} 分钟`,
           updatedAt: String(item.updatedAt ?? item.createdAt ?? new Date().toISOString()),
         }
@@ -896,7 +935,7 @@ export async function fetchGapDRecords(pageId: GapDPageId): Promise<GapDRecord[]
           id: leave.id,
           title: `${leave.startDate} 至 ${leave.endDate} 请假`,
           status: leave.status,
-          owner: leave.employeeId,
+          owner: resolveLabelOrFallback(lookups.employees, leave.employeeId, undefined, '请假员工'),
           detail: `${leave.days} 天：${leave.reason}`,
           updatedAt: leave.updatedAt,
         }
@@ -985,6 +1024,8 @@ export async function fetchGapDRecords(pageId: GapDPageId): Promise<GapDRecord[]
   }
 
   if (isRealOfficePage(pageId)) {
+    const lookups = await resolveLookupBundle(['employees', 'users'])
+
     if (pageId === 'AM01') {
       const payload = await httpRequest<unknown>('GET', '/api/v1/office/contracts', { query: { pageSize: 200 } })
 
@@ -1018,7 +1059,9 @@ export async function fetchGapDRecords(pageId: GapDPageId): Promise<GapDRecord[]
           id: asset.id,
           title: asset.name,
           status: asset.status,
-          owner: asset.holderEmployeeId,
+          owner: asset.holderEmployeeId
+            ? resolveLabelOrFallback(lookups.employees, asset.holderEmployeeId, undefined, '在职员工')
+            : '待领用 / 公共资产',
           amount: toDisplay(asset.purchaseAmountMinor, currency),
           currency,
           detail: `月折旧 ${toDisplay(asset.monthlyDepreciationAmountMinor, currency)}`,
@@ -1034,13 +1077,19 @@ export async function fetchGapDRecords(pageId: GapDPageId): Promise<GapDRecord[]
         const item = isRecord(raw) ? raw : {}
         const id = String(item.id ?? '')
 
+        const createdPublisher = typeof item.createdBy === 'string' && item.createdBy.length > 0
+          ? resolveLabelOrFallback(lookups.users, item.createdBy, undefined, '行政专员')
+          : '行政部'
+
+        const publisher = typeof item.publishedBy === 'string' && item.publishedBy.length > 0
+          ? resolveLabelOrFallback(lookups.users, item.publishedBy, undefined, '行政专员')
+          : createdPublisher
+
         return {
           id,
           title: String(item.title ?? ''),
           status: item.status === 'published' ? '已发布' : '草稿',
-          owner: typeof item.publishedBy === 'string' && item.publishedBy.length > 0
-            ? item.publishedBy
-            : (typeof item.createdBy === 'string' && item.createdBy.length > 0 ? item.createdBy : '行政部'),
+          owner: publisher,
           detail: String(item.content ?? item.audience ?? ''),
           updatedAt: String(item.publishedAt ?? item.updatedAt ?? item.createdAt ?? new Date().toISOString()),
         }

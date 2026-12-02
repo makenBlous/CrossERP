@@ -115,7 +115,7 @@ async function save() {
     <DetailPage
       v-else
       :title="listing.title"
-      :subtitle="`${listing.platform} · ${listing.marketplace} · ${listing.storeName}`"
+      :subtitle="[listing.platform, listing.marketplace, listing.storeName].filter(Boolean).join(' · ')"
       domain="generic"
       :status="listing.status"
       :related="related"
@@ -188,7 +188,11 @@ async function save() {
       />
       <AppSelect
         v-model="form.status"
-        :items="['active', 'paused', 'disabled']"
+        :items="[
+          { title: '上架销售中', value: 'active' },
+          { title: '已暂停销售', value: 'paused' },
+          { title: '已停用下架', value: 'disabled' },
+        ]"
         :label="t('common.status')"
         class="mb-4"
       />

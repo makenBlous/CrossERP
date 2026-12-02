@@ -92,12 +92,17 @@ export function useAgentUiBridge() {
     return val
   }
 
+  function bumpRefresh() {
+    refreshSignal.value += 1
+  }
+
   return {
     drawerOpen,
     handoffPayload,
     pendingFormPrefill,
     refreshSignal,
     lastNavBanner,
+    bumpRefresh,
     triggerUiAction,
     navigateWithAssistant,
     clearPendingPrefill,

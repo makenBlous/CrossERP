@@ -489,7 +489,7 @@ export interface AgentDefinitionEntity {
   duty: string
   model: string
   status: 'active' | 'paused'
-  source: 'DeerFlow'
+  source: string
   tools: string[]
   storeScope: string
   kind: 'builtin_ask' | 'deerflow'

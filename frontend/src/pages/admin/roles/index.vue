@@ -82,7 +82,7 @@ const { t } = useI18n({ useScope: 'global' })
       variant="tonal"
       class="mb-4"
     >
-      {{ notice }}；菜单和数据范围会按新角色刷新（静态原型）。
+      {{ notice }}；菜单和数据范围会按新角色实时生效。
     </VAlert>
     <VAlert
       v-if="error"

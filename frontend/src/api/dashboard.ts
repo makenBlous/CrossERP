@@ -1,5 +1,6 @@
+import { UuidLookupMap, normalizeUuidKey, toStandardUuid } from '@/api/_lookup-resolver'
 import { httpRequest, isRealModule } from '@/api/http'
-import { assertPermission, canPermission, currentActor, database, delay, getRealPermissionSnapshot } from '@/api/mock-client'
+import { assertPermission, canPermission, database, delay, getRealPermissionSnapshot } from '@/api/mock-client'
 import { TWIN_ROUTE_REGISTRY, type TwinOverview, fetchTwinOverview } from '@/api/twin'
 import { projectCalendar, projectPeriods, projectTodos } from '@/mocks/project-ops'
 import { projectDashboard, projectStores } from '@/mocks/project'
@@ -7,6 +8,7 @@ import { projectMyDashboard, projectMyTodos } from '@/mocks/services/home'
 import { useSessionStore } from '@/stores/session'
 import type { CalendarEventRow, CurrencyCode, DashboardPayload, Store, StoreRank, TodoRow } from '@/types/domain'
 import {
+  formatAlertDetail,
   formatAlertKindLabel,
   formatApprovalSummary,
   formatApprovalTitle,
@@ -156,29 +158,53 @@ function buildDashboardPayload(
     ? storeRows.filter(item => item.id === storeId)
     : storeRows
 
-  const profitByStore = new Map<string, { sales: number; profit: number; fees: number; currency: CurrencyCode }>()
+  const profitPrimary = new UuidLookupMap<{ sales: number; profit: number; fees: number; currency: CurrencyCode }>()
+  const profitLatest = new UuidLookupMap<{ period: string; sales: number; profit: number; fees: number; currency: CurrencyCode }>()
+  const latestProfitPeriodByStore = new UuidLookupMap<string>()
+
   for (const entry of profitItems.filter(isRecord)) {
-    const sid = String(entry.storeId ?? '')
+    const sid = normalizeUuidKey(entry.storeId)
+    const entryPeriod = String(entry.period ?? '')
+    if (!sid || !entryPeriod)
+      continue
+    const prevBest = latestProfitPeriodByStore.get(sid) ?? ''
+    if (entryPeriod > prevBest)
+      latestProfitPeriodByStore.set(sid, entryPeriod)
+  }
+
+  for (const entry of profitItems.filter(isRecord)) {
+    const sid = normalizeUuidKey(entry.storeId)
     if (!sid)
       continue
     const entryPeriod = String(entry.period ?? '')
-    if (entryPeriod && entryPeriod !== periodLabel)
-      continue
     const curr = toCurrencyCode(entry.currency, 'USD')
     const rev = parseMoneyField(entry.revenue, curr).value
     const prof = parseMoneyField(entry.profit, curr).value
     const fees = parseMoneyField(entry.fees, curr).value
-    const acc = profitByStore.get(sid) ?? { sales: 0, profit: 0, fees: 0, currency: curr }
 
-    acc.sales += rev
-    acc.profit += prof
-    acc.fees += fees
-    profitByStore.set(sid, acc)
+    if (!entryPeriod || entryPeriod === periodLabel) {
+      const acc = profitPrimary.get(sid) ?? { sales: 0, profit: 0, fees: 0, currency: curr }
+
+      acc.sales += rev
+      acc.profit += prof
+      acc.fees += fees
+      profitPrimary.set(sid, acc)
+    }
+
+    const bestPeriod = latestProfitPeriodByStore.get(sid) ?? ''
+    if (entryPeriod && entryPeriod === bestPeriod) {
+      const accLatest = profitLatest.get(sid) ?? { period: entryPeriod, sales: 0, profit: 0, fees: 0, currency: curr }
+
+      accLatest.sales += rev
+      accLatest.profit += prof
+      accLatest.fees += fees
+      profitLatest.set(sid, accLatest)
+    }
   }
 
-  const reconByStore = new Map<string, number>()
+  const reconByStore = new UuidLookupMap<number>()
   for (const entry of reconItems.filter(isRecord)) {
-    const sid = String(entry.storeId ?? '')
+    const sid = normalizeUuidKey(entry.storeId)
     if (!sid)
       continue
     const entryPeriod = String(entry.period ?? '')
@@ -188,19 +214,20 @@ function buildDashboardPayload(
       reconByStore.set(sid, parseMatchRatePercent(entry))
   }
   for (const entry of reconItems.filter(isRecord)) {
-    const sid = String(entry.storeId ?? '')
+    const sid = normalizeUuidKey(entry.storeId)
     if (sid && !reconByStore.has(sid))
       reconByStore.set(sid, parseMatchRatePercent(entry))
   }
 
   const storeRanks: StoreRank[] = scopedStores.map(store => {
-    const pAgg = profitByStore.get(store.id)
+    const normSid = normalizeUuidKey(store.id)
+    const pAgg = profitPrimary.get(normSid) ?? profitLatest.get(normSid)
     const salesVal = pAgg ? Number(pAgg.sales.toFixed(2)) : 0
     const profitVal = pAgg ? Number(pAgg.profit.toFixed(2)) : 0
-    const matchVal = reconByStore.get(store.id) ?? 0
+    const matchVal = reconByStore.get(normSid) ?? 0
 
     return {
-      storeId: store.id,
+      storeId: toStandardUuid(store.id) || store.id,
       storeName: formatStoreDisplayName(store.name),
       platform: formatPlatformLabel(store.platform, store.marketplace) as Store['platform'],
       marketplace: '',
@@ -218,7 +245,7 @@ function buildDashboardPayload(
     totalSalesUsd += toUsdAmount(rank.sales, rank.currency)
     totalProfitUsd += toUsdAmount(rank.profit, rank.currency)
 
-    const pAgg = profitByStore.get(rank.storeId)
+    const pAgg = profitPrimary.get(rank.storeId) ?? profitLatest.get(rank.storeId)
     if (pAgg)
       totalFeesUsd += toUsdAmount(pAgg.fees, pAgg.currency)
   }
@@ -274,9 +301,9 @@ function mapTodoKind(rawKind: string): string {
 }
 
 interface TodoFriendlyLookup {
-  approvals: Map<string, { title: string; detail: string }>
-  alerts: Map<string, { title: string; detail: string }>
-  exceptions: Map<string, { title: string; detail: string }>
+  approvals: UuidLookupMap<{ title: string; detail: string }>
+  alerts: UuidLookupMap<{ title: string; detail: string }>
+  exceptions: UuidLookupMap<{ title: string; detail: string }>
 }
 
 function buildTodoLookup(
@@ -285,7 +312,7 @@ function buildTodoLookup(
   exceptionsRaw: unknown,
   ordersRaw: unknown,
 ): TodoFriendlyLookup {
-  const approvals = new Map<string, { title: string; detail: string }>()
+  const approvals = new UuidLookupMap<{ title: string; detail: string }>()
   for (const entry of extractItems(approvalsRaw).filter(isRecord)) {
     const id = String(entry.id ?? '')
     if (!id)
@@ -299,23 +326,24 @@ function buildTodoLookup(
     approvals.set(id, { title, detail })
   }
 
-  const alerts = new Map<string, { title: string; detail: string }>()
+  const alerts = new UuidLookupMap<{ title: string; detail: string }>()
   for (const entry of extractItems(alertsRaw).filter(isRecord)) {
     const id = String(entry.id ?? '')
     if (!id)
       continue
     const sku = String(entry.internalSku ?? '').trim()
-    const kindText = formatAlertKindLabel(String(entry.kind ?? ''))
+    const rawKind = String(entry.kind ?? '')
+    const kindText = formatAlertKindLabel(rawKind)
     const cur = Number(entry.currentQty ?? 0)
     const thresh = Number(entry.thresholdQty ?? 0)
 
     alerts.set(id, {
-      title: sku ? `${sku} ${kindText}` : '库存安全线提醒',
-      detail: thresh > 0 ? `当前可用 ${cur} 件，低于安全阈值 ${thresh} 件` : '安全库存或断货预警待确认',
+      title: sku ? `${sku} · ${kindText}` : '库存安全线提醒',
+      detail: formatAlertDetail(rawKind, cur, thresh),
     })
   }
 
-  const orderNoById = new Map<string, string>()
+  const orderNoById = new UuidLookupMap<string>()
   for (const ord of extractItems(ordersRaw).filter(isRecord)) {
     const oid = String(ord.id ?? '')
     const ono = String(ord.orderNo ?? '').trim()
@@ -323,7 +351,7 @@ function buildTodoLookup(
       orderNoById.set(oid, ono)
   }
 
-  const exceptions = new Map<string, { title: string; detail: string }>()
+  const exceptions = new UuidLookupMap<{ title: string; detail: string }>()
   for (const entry of extractItems(exceptionsRaw).filter(isRecord)) {
     const id = String(entry.id ?? '')
     if (!id)
@@ -460,8 +488,8 @@ export async function fetchDashboard(storeId = 'all', period = '2026-10'): Promi
       httpRequest<unknown>('GET', '/api/v1/dashboard/home'),
       httpRequest<unknown>('GET', '/api/v1/stores', { query: { pageSize: 200 } }),
       twinLoader ? twinLoader() : Promise.resolve(null),
-      httpRequest<unknown>('GET', '/api/v1/finance/profit', { query: { ...query, pageSize: 200 } }),
-      httpRequest<unknown>('GET', '/api/v1/finance/recon-runs', { query: { q: normalizedPeriod, pageSize: 50 } }),
+      httpRequest<unknown>('GET', '/api/v1/finance/profit', { query: { pageSize: 200 } }),
+      httpRequest<unknown>('GET', '/api/v1/finance/recon-runs', { query: { pageSize: 100 } }),
     ])
 
     if (summaryResult.status === 'rejected')
@@ -510,8 +538,8 @@ export async function fetchMyDashboard(storeId = 'all', period = '2026-10'): Pro
       httpRequest<unknown>('GET', '/api/v1/dashboard/home'),
       httpRequest<unknown>('GET', '/api/v1/dashboard/summary', { query: summaryQuery }),
       httpRequest<unknown>('GET', '/api/v1/stores', { query: { pageSize: 200 } }),
-      httpRequest<unknown>('GET', '/api/v1/finance/profit', { query: { ...summaryQuery, pageSize: 200 } }),
-      httpRequest<unknown>('GET', '/api/v1/finance/recon-runs', { query: { q: normalizedPeriod, pageSize: 50 } }),
+      httpRequest<unknown>('GET', '/api/v1/finance/profit', { query: { pageSize: 200 } }),
+      httpRequest<unknown>('GET', '/api/v1/finance/recon-runs', { query: { pageSize: 100 } }),
     ])
 
     if (homeResult.status === 'rejected' && summaryResult.status === 'rejected')
@@ -612,7 +640,7 @@ export async function fetchMyTodos(): Promise<TodoRow[]> {
 
   const session = useSessionStore()
 
-  return projectMyTodos(database().db, roleSubject(session.role, session.userId), session.userId, currentActor().name)
+  return projectMyTodos(database().db, roleSubject(session.role, session.userId), session.userId, '工作台专员')
 }
 
 // 真实接口: GET /api/v1/dashboard/calendar

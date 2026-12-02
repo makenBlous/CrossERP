@@ -21,7 +21,7 @@ const home = ref<HomePayload | null>(null)
 const error = ref('')
 const reportData = ref<DashboardPayload | null>(null)
 const reportPeriods = ref<string[]>([])
-const reportPeriod = ref('2026-10')
+const reportPeriod = ref('')
 const reportStoreId = ref('all')
 
 const roleNames: Record<string, string> = {
@@ -123,9 +123,16 @@ async function load() {
   try {
     home.value = await fetchHome()
     reportData.value = home.value.dashboard ?? null
+
+    const homePeriod = reportData.value && 'period' in reportData.value && typeof reportData.value.period === 'string'
+      ? reportData.value.period
+      : ''
+
+    if (homePeriod)
+      reportPeriod.value = homePeriod
     if (reportReadable.value) {
       reportPeriods.value = await fetchPeriods()
-      if (reportPeriods.value.length && !reportPeriods.value.includes(reportPeriod.value))
+      if (reportPeriods.value.length && (!reportPeriod.value || !reportPeriods.value.includes(reportPeriod.value)))
         reportPeriod.value = reportPeriods.value[reportPeriods.value.length - 1]!
     }
   }

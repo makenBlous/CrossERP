@@ -13,20 +13,73 @@ const APPROVAL_TARGET_LABELS: Record<string, string> = {
   Voucher: '财务凭证审批',
   Sku: '商品资料审批',
   Warehouse: '仓库资料审批',
+  ExpenseClaim: '费用报销审批',
+  EmployeeLoan: '备用金借款审批',
+  TravelRequest: '差旅申请审批',
+  HrPayrollRun: '月度薪资发放审批',
+  PeriodReopenRequest: '会计期间反结账审批',
+  HrLeaveRequest: '员工请假审批',
+  LeaveRequest: '员工请假审批',
+  VatReturn: '海外增值税申报审批',
 }
 
 const EXCEPTION_KIND_LABELS: Record<string, string> = {
   ADDRESS_INVALID: '收货地址待核实',
   TRACKING_MISSING: '缺少物流单号',
   OUT_OF_STOCK: '库存不足待调拨',
+  STOCK_SHORTAGE: '指定仓可售库存不足',
+  CARRIER_DELAY: '目的国清关或物流延迟',
+  HIGH_REFUND_RISK: '高客单退款风控核实',
   CUSTOMS_HOLD: '清关信息待补充',
   PAYMENT_PENDING: '平台款项待确认',
 }
 
 const ALERT_KIND_LABELS: Record<string, string> = {
   low_stock: '库存低于安全线',
+  below_safety: '库存低于安全线',
+  overstock: '库存超安全上限提醒',
   out_of_stock: '已断货待补货',
-  near_expiry: '临近效期提醒',
+  near_expiry: '批次临近效期提醒',
+}
+
+const NOTIFICATION_KIND_LABELS: Record<string, string> = {
+  inventory_alert: '库存预警',
+  order_exception: '订单异常',
+  approval: '审批待办',
+  shipment: '头程物流',
+  replenishment: '补货提醒',
+  expiry: '预警与效期',
+  system: '系统通知',
+  review: '审批与复核',
+}
+
+const APPROVAL_TYPE_LABELS: Record<string, string> = {
+  'default': '通用审批',
+  'skucost': '商品成本变更',
+  'payroll.publish': '薪资发放审批',
+  'period.reopen': '期间反结账审批',
+  'expense.pay': '费用报销付款',
+  'purchase.approve': '采购订单审批',
+  'voucher.post': '会计凭证过账',
+  'agent.action': '智能助手操作',
+  'approval': '业务审批',
+}
+
+const DEPT_FRIENDLY_LABELS: Record<string, string> = {
+  'ops': '跨境运营部',
+  'operations': '跨境运营部',
+  'finance': '财务核算部',
+  'supply_chain': '供应链采购部',
+  'hr_admin': '人事行政部',
+  'product_rnd': '产品研发部',
+  'warehouse': '仓储物流部',
+  'hq': '总经办',
+  'DEPT-HQ': '总经办',
+  'DEPT-OPS': '跨境运营部',
+  'DEPT-SCM': '供应链采购部',
+  'DEPT-FIN': '财务核算部',
+  'DEPT-WH': '仓储物流部',
+  'DEPT-ADM': '人事行政部',
 }
 
 const TOOL_STEP_LABELS: Record<string, string> = {
@@ -112,9 +165,58 @@ export function formatAlertKindLabel(kind: string): string {
   return ALERT_KIND_LABELS[kind] ?? '库存异常提醒'
 }
 
+export function formatAlertDetail(kind: string, cur: number, thresh: number): string {
+  if (kind === 'overstock')
+    return thresh > 0 ? `当前库存 ${cur} 件，超出安全上限 ${thresh} 件，建议控制补货` : '仓库库存积压提醒'
+
+  if (kind === 'near_expiry')
+    return cur > 0 ? `批次临近效期（当前库存 ${cur} 件），请优先周转` : '批次临近效期提醒'
+
+  return thresh > 0 ? `当前可用 ${cur} 件，低于安全阈值 ${thresh} 件` : '安全库存或断货预警待确认'
+}
+
+export function formatNotificationKind(kind: string): string {
+  const cleaned = kind.trim()
+
+  return NOTIFICATION_KIND_LABELS[cleaned] ?? (cleaned ? '业务提醒' : '系统通知')
+}
+
+export function formatApprovalType(type: string): string {
+  const cleaned = type.trim()
+
+  return APPROVAL_TYPE_LABELS[cleaned] ?? (cleaned || '业务审批')
+}
+
+export function formatDeptLabel(code: string): string {
+  const cleaned = code.trim()
+  if (!cleaned)
+    return '未分配部门'
+
+  return DEPT_FRIENDLY_LABELS[cleaned] ?? DEPT_FRIENDLY_LABELS[cleaned.toLowerCase()] ?? cleaned
+}
+
+export function formatShortTime(raw: string): string {
+  const cleaned = raw.trim()
+  if (!cleaned)
+    return '—'
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(cleaned))
+    return cleaned
+
+  const dt = new Date(cleaned)
+  if (Number.isNaN(dt.getTime()))
+    return cleaned.slice(0, 16).replace('T', ' ')
+
+  const pad = (n: number) => String(n).padStart(2, '0')
+
+  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())} ${pad(dt.getHours())}:${pad(dt.getMinutes())}`
+}
+
+const ENTITY_UUID_TITLE_REGEX = /^[A-Z_]\w*\s*\([0-9a-f-]{6,}\)$/i
+
 export function formatApprovalTitle(targetType: string, rawTitle?: string): string {
   const cleaned = (rawTitle ?? '').trim()
-  if (cleaned && cleaned !== targetType && !UUID_REGEX.test(cleaned))
+  if (cleaned && cleaned !== targetType && !UUID_REGEX.test(cleaned) && !ENTITY_UUID_TITLE_REGEX.test(cleaned))
     return cleaned
 
   return APPROVAL_TARGET_LABELS[targetType] ?? '业务单据审批'

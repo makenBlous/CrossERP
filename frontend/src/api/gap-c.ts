@@ -1,3 +1,4 @@
+import { type LookupBundle, isUuidLike, resolveLabelOrFallback, resolveLookupBundle } from '@/api/_lookup-resolver'
 import { httpRequest, isRealModule } from '@/api/http'
 import { delay } from '@/api/mock-client'
 import { permissionCatalog, roleTemplates } from '@/config/permissions'
@@ -231,16 +232,17 @@ function mapGapCDataScope(raw: unknown): GapCDataScope {
   }
 }
 
-function mapGapCTemporaryGrant(raw: unknown): GapCTemporaryGrant {
+function mapGapCTemporaryGrant(raw: unknown, bundle?: LookupBundle): GapCTemporaryGrant {
   const item = isRecord(raw) ? raw : {}
   const expiresAt = String(item['expires_at'] ?? item.expiresAt ?? '')
   const revokedAt = item['revoked_at'] ?? item.revokedAt
   const expired = Boolean(revokedAt) || (expiresAt.length > 0 && Date.parse(expiresAt) <= Date.now())
+  const uid = String(item['user_id'] ?? item.userId ?? '')
 
   return {
     id: String(item.id ?? ''),
-    userId: String(item['user_id'] ?? item.userId ?? ''),
-    userName: String(item.userName ?? item['user_id'] ?? item.userId ?? ''),
+    userId: uid,
+    userName: bundle ? resolveLabelOrFallback(bundle.users, uid, item.userName, '系统用户') : (isUuidLike(item.userName) ? '系统用户' : String(item.userName ?? '系统用户')),
     permissionKey: String(item.permission ?? item.permissionKey ?? ''),
     effect: (item.effect === 'deny' ? 'deny' : 'allow') as PermissionEffect,
     reason: String(item.reason ?? ''),
@@ -250,17 +252,19 @@ function mapGapCTemporaryGrant(raw: unknown): GapCTemporaryGrant {
   }
 }
 
-function mapGapCAccessReview(raw: unknown): GapCAccessReview {
+function mapGapCAccessReview(raw: unknown, bundle?: LookupBundle): GapCAccessReview {
   const item = isRecord(raw) ? raw : {}
   const snapshot = isRecord(item.snapshot) ? item.snapshot : {}
   const rawState = String(item.state ?? 'open')
   const status: GapCAccessReview['status'] = rawState === 'confirmed' ? 'confirmed' : rawState === 'revoked' ? 'revoked' : 'pending'
+  const uid = String(item['user_id'] ?? item.userId ?? '')
+  const revUid = String(item['reviewed_by'] ?? item.reviewedBy ?? '')
 
   return {
     id: String(item.id ?? ''),
-    userId: String(item['user_id'] ?? item.userId ?? ''),
-    userName: String(snapshot.userName ?? item['user_id'] ?? item.userId ?? ''),
-    reviewer: String(item['reviewed_by'] ?? item.reviewedBy ?? '待指派'),
+    userId: uid,
+    userName: bundle ? resolveLabelOrFallback(bundle.users, uid, snapshot.userName, '系统用户') : (isUuidLike(snapshot.userName) ? '系统用户' : String(snapshot.userName ?? '系统用户')),
+    reviewer: revUid ? (bundle ? resolveLabelOrFallback(bundle.users, revUid, undefined, '管理员') : (isUuidLike(revUid) ? '管理员' : revUid)) : '待指派',
     dueAt: String(item['created_at'] ?? item.createdAt ?? ''),
     permissionCount: Number(snapshot.permissionCount ?? 0),
     unusedCount: Number(snapshot.unusedCount ?? 0),
@@ -1125,9 +1129,12 @@ export async function saveGapCDataScope(id: string, scope: GapCDataScope['scope'
 // 真实接口: GET /api/v1/admin/temp-grants
 export async function fetchGapCTemporaryGrants(): Promise<GapCTemporaryGrant[]> {
   if (isRealModule('iam')) {
-    const payload = await httpRequest<unknown>('GET', '/api/v1/admin/temp-grants')
+    const [payload, bundle] = await Promise.all([
+      httpRequest<unknown>('GET', '/api/v1/admin/temp-grants'),
+      resolveLookupBundle(['users']),
+    ])
 
-    return extractItems(payload).map(mapGapCTemporaryGrant)
+    return extractItems(payload).map(item => mapGapCTemporaryGrant(item, bundle))
   }
 
   await delay()
@@ -1165,9 +1172,12 @@ export async function createGapCTemporaryGrant(input: Omit<GapCTemporaryGrant, '
 // 真实接口: GET /api/v1/admin/access-reviews
 export async function fetchGapCAccessReviews(): Promise<GapCAccessReview[]> {
   if (isRealModule('iam')) {
-    const payload = await httpRequest<unknown>('GET', '/api/v1/admin/access-reviews')
+    const [payload, bundle] = await Promise.all([
+      httpRequest<unknown>('GET', '/api/v1/admin/access-reviews'),
+      resolveLookupBundle(['users']),
+    ])
 
-    return extractItems(payload).map(mapGapCAccessReview)
+    return extractItems(payload).map(item => mapGapCAccessReview(item, bundle))
   }
 
   await delay()
@@ -1178,11 +1188,14 @@ export async function fetchGapCAccessReviews(): Promise<GapCAccessReview[]> {
 // 真实接口: POST /api/v1/admin/access-reviews/{id}/confirm
 export async function confirmGapCAccessReview(id: string): Promise<GapCAccessReview> {
   if (isRealModule('iam')) {
-    const payload = await httpRequest<unknown>('POST', `/api/v1/admin/access-reviews/${encodeURIComponent(id)}/confirm`, {
-      body: {},
-    })
+    const [payload, bundle] = await Promise.all([
+      httpRequest<unknown>('POST', `/api/v1/admin/access-reviews/${encodeURIComponent(id)}/confirm`, {
+        body: {},
+      }),
+      resolveLookupBundle(['users']),
+    ])
 
-    return mapGapCAccessReview(unwrapData(payload))
+    return mapGapCAccessReview(unwrapData(payload), bundle)
   }
 
   await delay()

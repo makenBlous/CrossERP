@@ -67,6 +67,7 @@ const zhCN = {
     all: '全部',
     allStores: '全部店铺',
     view: '查看',
+    edit: '编辑',
     status: '状态',
     amount: '金额',
     actions: '操作',

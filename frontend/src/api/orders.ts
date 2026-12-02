@@ -1,4 +1,6 @@
+import { resolveLabelOrFallback, resolveLookupBundle } from '@/api/_lookup-resolver'
 import { httpRequest, isRealModule } from '@/api/http'
+import { formatExceptionKindLabel } from '@/utils/friendly-labels'
 import { assertPermission, database, delay, getRealPermissionSnapshot } from '@/api/mock-client'
 import { projectOrder, projectOrders } from '@/mocks/project'
 import { projectChannels, projectExceptions, projectFulfillment, projectReturns } from '@/mocks/project-ops'
@@ -387,10 +389,27 @@ function mapOrderSummary(
   }
 }
 
+async function loadOpportunityName(opportunityId?: string | null): Promise<string | undefined> {
+  if (!opportunityId || !canAttemptAuxRead('lead:read'))
+    return undefined
+
+  try {
+    const raw = await httpRequest<Record<string, unknown>>('GET', `/api/v1/crm/opportunities/${encodeURIComponent(opportunityId)}`)
+    const name = typeof raw.name === 'string' ? raw.name.trim() : ''
+
+    return name || undefined
+  }
+  catch {
+    return undefined
+  }
+}
+
 function mapOrderDetail(
   order: BackendSalesOrder,
   channelMap: Map<string, BackendSalesChannel>,
   warehouseMap: Map<string, string>,
+  customerMap: ReadonlyMap<string, string>,
+  opportunityName?: string,
 ): OrderDetail {
   const summary = mapOrderSummary(order, channelMap)
   const rawLines = Array.isArray(order.lines) ? order.lines : []
@@ -423,22 +442,30 @@ function mapOrderDetail(
   if (order.shippedAt)
     timeline.push({ time: utcLabel(order.shippedAt), title: '订单发货', detail: order.trackingNo || '已出库' })
 
+  const customerName = order.customerId
+    ? resolveLabelOrFallback(customerMap, order.customerId, undefined, '企业客户')
+    : ''
+
+  const resolvedOppName = order.opportunityId
+    ? (opportunityName || `关联商机 (${order.opportunityId.slice(0, 6).toUpperCase()})`)
+    : ''
+
   const related: RelatedDoc[] = []
   if (order.customerId)
-    related.push({ id: order.customerId, type: '客户', label: order.customerId, to: `/crm/accounts/${order.customerId}` })
+    related.push({ id: order.customerId, type: '客户', label: customerName, to: `/crm/accounts/${order.customerId}` })
   if (order.opportunityId)
-    related.push({ id: order.opportunityId, type: '商机', label: order.opportunityId, to: `/crm/opportunities/${order.opportunityId}` })
+    related.push({ id: order.opportunityId, type: '商机', label: resolvedOppName, to: `/crm/opportunities/${order.opportunityId}` })
   if (order.shipmentId)
-    related.push({ id: order.shipmentId, type: '物流运单', label: order.trackingNo || order.shipmentId, to: `/logistics/shipments/${order.shipmentId}` })
+    related.push({ id: order.shipmentId, type: '物流运单', label: order.trackingNo || '头程运单', to: `/logistics/shipments/${order.shipmentId}` })
 
   return {
     ...summary,
     buyerRef,
     customer: order.customerId
-      ? { id: order.customerId, name: order.customerId, to: `/crm/accounts/${order.customerId}` }
+      ? { id: order.customerId, name: customerName, to: `/crm/accounts/${order.customerId}` }
       : undefined,
     opportunity: order.opportunityId
-      ? { id: order.opportunityId, name: order.opportunityId, stage: '', to: `/crm/opportunities/${order.opportunityId}` }
+      ? { id: order.opportunityId, name: resolvedOppName, stage: '', to: `/crm/opportunities/${order.opportunityId}` }
       : undefined,
     lines,
     fees: [],
@@ -491,12 +518,14 @@ export async function fetchOrder(id: string) {
     throw err
   }
 
-  const [channelMap, warehouseMap] = await Promise.all([
+  const [channelMap, warehouseMap, lookups, opportunityName] = await Promise.all([
     loadChannelMap(),
     loadWarehouseMap(),
+    resolveLookupBundle(['customers']),
+    loadOpportunityName(order.opportunityId),
   ])
 
-  return mapOrderDetail(order, channelMap, warehouseMap)
+  return mapOrderDetail(order, channelMap, warehouseMap, lookups.customers, opportunityName)
 }
 
 // 真实接口: GET /api/v1/sales/returns
@@ -578,14 +607,17 @@ export async function fetchExceptions(): Promise<ExceptionRow[]> {
     const currency = order ? resolveOrderCurrency(order, channel) : normalizeCurrency(channel?.currency)
     const grossMinor = order ? computeOrderTotals(order, currency).grossMinor : 0
     const tags = Array.isArray(exc.tags) ? exc.tags : []
-    const summary = exc.resolutionNote?.trim() || (tags.length > 0 ? tags.join('、') : exc.kind)
+    const kindLabel = formatExceptionKindLabel(exc.kind)
+    const sevKey = (exc.severity?.trim() || 'medium').toLowerCase()
+    const sevLabelMap: Record<string, string> = { critical: '紧急', high: '高', medium: '中', low: '低' }
+    const summary = exc.resolutionNote?.trim() || (tags.length > 0 ? tags.join('、') : kindLabel)
 
     return {
       id: exc.id,
-      code: exc.kind,
-      severity: exc.severity?.trim() || 'medium',
+      code: kindLabel,
+      severity: sevLabelMap[sevKey] ?? '中',
       storeName: channel?.name ?? exc.storeId,
-      refNo: order?.orderNo ?? exc.orderId,
+      refNo: order?.orderNo ?? `ORD-${exc.orderId.slice(0, 8).toUpperCase()}`,
       orderId: exc.orderId,
       amount: toDisplay(grossMinor, currency),
       currency,

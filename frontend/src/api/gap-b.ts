@@ -1,4 +1,6 @@
+import { normalizeUuidKey } from '@/api/_lookup-resolver'
 import { type RealModuleKey, httpRequest, isRealModule } from '@/api/http'
+import { formatApprovalTitle } from '@/utils/friendly-labels'
 import { assertCan, delay } from '@/api/mock-client'
 import { FlowError } from '@/mocks/services/errors'
 import { applyGapBAction, getGapBPage } from '@/mocks/services/gap-b'
@@ -829,19 +831,59 @@ function mapCountDetail(
 
 async function fetchInvPage(key: 'I12' | 'I13' | 'I14' | 'I15', id?: string): Promise<GapBPageData> {
   if (key === 'I12') {
-    const payload = await httpRequest<unknown>('GET', '/api/v1/inventory/batches', {
-      query: { page: 1, pageSize: 100 },
-    })
+    const [payload, balancesPayload, warehouseMap] = await Promise.all([
+      httpRequest<unknown>('GET', '/api/v1/inventory/batches', {
+        query: { page: 1, pageSize: 100 },
+      }),
+      httpRequest<unknown>('GET', '/api/v1/inventory/balances', {
+        query: { page: 1, pageSize: 200 },
+      }).catch(() => ({ items: [] })),
+      fetchWarehouseMap(),
+    ])
+
+    const batchStockMap = new Map<string, { warehouseName: string; qty: number }>()
+    const skuStockMap = new Map<string, { warehouseName: string; qty: number }>()
+
+    for (const bal of extractItems(balancesPayload)) {
+      const sku = toStr(bal.internalSku)
+      const batchId = toStr(bal.batchId)
+      const whId = toStr(bal.warehouseId)
+      const whName = warehouseMap.get(whId) ?? warehouseMap.get(normalizeUuidKey(whId)) ?? ''
+      const qty = toNum(bal.balanceQty ?? bal.onHand, 0)
+
+      if (batchId && batchId !== 'unbatched') {
+        const prev = batchStockMap.get(batchId)
+
+        batchStockMap.set(batchId, {
+          warehouseName: prev?.warehouseName || whName,
+          qty: (prev?.qty ?? 0) + qty,
+        })
+      }
+      if (sku) {
+        const prevSku = skuStockMap.get(sku)
+
+        skuStockMap.set(sku, {
+          warehouseName: prevSku?.warehouseName || whName,
+          qty: (prevSku?.qty ?? 0) + qty,
+        })
+      }
+    }
 
     const rows: GapBRow[] = extractItems(payload).map(item => {
+      const batchId = toStr(item.id)
+      const sku = toStr(item.internalSku)
       const expiresAt = typeof item.expiresAt === 'string' ? item.expiresAt : null
+      const whId = toStr(item.warehouseId)
+      const stockInfo = batchStockMap.get(batchId) ?? skuStockMap.get(sku)
+      const whName = toStr(item.warehouseName) || (whId ? (warehouseMap.get(whId) ?? warehouseMap.get(normalizeUuidKey(whId)) ?? '') : '') || stockInfo?.warehouseName || '主仓 / 默认仓库'
+      const qty = item.qty !== undefined && item.qty !== null ? toNum(item.qty, 0) : (stockInfo?.qty ?? 0)
 
       return {
-        id: toStr(item.id),
+        id: batchId,
         batchNo: toStr(item.batchNo),
-        sku: toStr(item.internalSku),
-        warehouse: toStr(item.warehouseName ?? item.warehouseId, '-'),
-        qty: item.qty !== undefined && item.qty !== null ? toNum(item.qty, 0) : '-',
+        sku,
+        warehouse: whName,
+        qty,
         expiresAt: expiresAt ?? '-',
         status: toStr(item.status, batchExpiryStatus(expiresAt)),
         version: toNum(item.version, 0),
@@ -882,7 +924,7 @@ async function fetchInvPage(key: 'I12' | 'I13' | 'I14' | 'I15', id?: string): Pr
         planVersion,
         sku: toStr(line.internalSku),
         warehouseId,
-        warehouse: warehouseMap.get(warehouseId) ?? warehouseId,
+        warehouse: warehouseMap.get(warehouseId) ?? warehouseMap.get(normalizeUuidKey(warehouseId)) ?? '默认仓库',
         onHand: toNum(line.available, 0),
         safetyStock: toNum(line.safetyStock, 0),
         stockoutAt: `${toNum(line.leadTimeDays, 0)} 天交期`,
@@ -1838,10 +1880,9 @@ function buildW08CardEntry(
     ? toStr(card.notice, `超过 ${rawThresholdStr} ${currency}，去网页确认`)
     : '可在 IM 批准'
 
-  const title = toStr(
-    card.title,
-    `${toStr(approval.targetType, toStr(approval.title, '审批单'))} (${toStr(approval.targetId, approvalId.slice(0, 8))})`,
-  )
+  const targetType = toStr(approval.targetType, 'Approval')
+
+  const title = formatApprovalTitle(targetType, toStr(card.title || approval.title))
 
   const cache: ImCardCacheEntry = {
     approvalId,
@@ -2534,7 +2575,8 @@ async function fetchIntegPage(
       const status = toStr(item.status, 'sandbox_simulated')
       const summary = isRecord(item.summary) ? item.summary : {}
       const simulated = toNum(summary.simulatedRecords, 0)
-      const authStatus = toStr(summary.authStatus, 'disconnected')
+      const authStatusRaw = toStr(summary.authStatus, 'disconnected')
+      const authStatusZh = authStatusRaw === 'connected' ? '已授权' : authStatusRaw === 'sandbox' ? '沙盒模式' : '未配置正式授权'
 
       return {
         id: toStr(item.id),
@@ -2545,8 +2587,8 @@ async function fetchIntegPage(
         status,
         startedAt: toStr(item.createdAt).slice(0, 19).replace('T', ' '),
         message: summary.mode === 'sandbox_stub'
-          ? `沙盒模拟 ${simulated} 条（授权状态：${authStatus}，未调用公网）`
-          : `同步状态：${status}`,
+          ? `沙盒模拟 ${simulated} 条（授权状态：${authStatusZh}，暂未调用公网）`
+          : '同步完成',
       }
     })
 

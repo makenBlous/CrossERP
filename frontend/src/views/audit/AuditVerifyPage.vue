@@ -70,12 +70,12 @@ async function verify() {
       {{ t('auditModule.verify.broken', { index: verified.brokenIndex }) }}
     </VAlert><VCard>
       <VTable>
-        <thead><tr><th>#</th><th>event</th><th>prev_hash</th><th>hash</th></tr></thead><tbody>
+        <thead><tr><th>序号</th><th>业务事件编号</th><th>上条校验摘要</th><th>本条校验摘要</th></tr></thead><tbody>
           <tr
             v-for="entry in chain"
             :key="entry.eventId"
           >
-            <td>{{ entry.index }}</td><td>{{ entry.eventId }}</td><td class="text-caption">
+            <td>{{ entry.index }}</td><td>EVT-{{ String(entry.eventId).replace(/-/g, '').slice(0, 8).toUpperCase() }}</td><td class="text-caption">
               {{ entry.prevHash }}
             </td><td class="text-caption">
               {{ entry.hash }}

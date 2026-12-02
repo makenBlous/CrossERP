@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { fetchLandedCosts } from '@/api/fin-cost'
+import { isUuidLike } from '@/api/_lookup-resolver'
 import ListPage from '@/components/biz/ListPage.vue'
 import MoneyText from '@/components/biz/MoneyText.vue'
+import { statusLabel } from '@/config/status'
 import type { LandedCostVoucher } from '@/mocks/services/fin-cost'
 
 const { t } = useI18n({ useScope: 'global' })
@@ -39,7 +41,10 @@ const columns = computed(() => [
 const filters = computed(() => [{
   key: 'status',
   label: t('finance.status'),
-  items: [...new Set(rows.value.map(item => item.status))].map(value => ({ title: value, value })),
+  items: [...new Set(rows.value.map(item => item.status))].map(value => ({
+    title: statusLabel('voucher', value, 'zh-CN'),
+    value,
+  })),
 }])
 </script>
 
@@ -63,6 +68,9 @@ const filters = computed(() => [{
     @retry="load"
     @open="row => router.push(`/finance/landed-costs/${row.id}`)"
   >
+    <template #item.shipmentId="{ item }">
+      {{ isUuidLike(item.shipmentId) ? `SHP-${String(item.shipmentId).replace(/-/g, '').slice(0, 8).toUpperCase()}` : item.shipmentId }}
+    </template>
     <template #item.basis>
       {{ t('finance.financeCost.chargeableWeight') }}
     </template>

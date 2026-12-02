@@ -57,7 +57,6 @@ onMounted(load)
 
 const columns = computed(() => [
   { key: 'platform', title: t('orders.platform') },
-  { key: 'marketplace', title: t('common.store') },
   { key: 'storeName', title: t('common.store') },
   { key: 'title', title: t('catalog.name') },
   { key: 'platformListingId', title: t('catalog.listingId') },
@@ -68,9 +67,9 @@ const columns = computed(() => [
 ])
 
 const filters = computed(() => [
-  { key: 'platform', label: t('orders.platform'), items: [...new Set(rows.value.map(item => item.platform))].map(name => ({ title: name, value: name })) },
-  { key: 'marketplace', label: t('common.store'), items: [...new Set(rows.value.map(item => item.marketplace))].map(name => ({ title: name, value: name })) },
-  { key: 'status', label: t('common.status'), items: [...new Set(rows.value.map(item => item.status))].map(name => ({ title: name, value: name })) },
+  { key: 'platform', label: t('orders.platform'), items: [...new Set(rows.value.map(item => item.platform))].filter(Boolean).map(name => ({ title: name, value: name })) },
+  { key: 'storeName', label: t('common.store'), items: [...new Set(rows.value.map(item => item.storeName))].filter(Boolean).map(name => ({ title: name, value: name })) },
+  { key: 'status', label: t('common.status'), items: [{ title: t('catalog.enable'), value: 'active' }, { title: t('catalog.pause'), value: 'paused' }] },
 ])
 
 const batchActions = computed(() => can(session.role, 'update')

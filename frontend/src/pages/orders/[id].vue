@@ -208,7 +208,11 @@ async function register(disposition: 'restock' | 'scrap') {
         </VCol>
       </VRow>
 
-      <VCard class="mb-6" variant="tonal" title="业务链关联">
+      <VCard
+        class="mb-6"
+        variant="tonal"
+        title="业务链关联"
+      >
         <VCardText class="d-flex flex-wrap ga-3">
           <VBtn
             v-if="order.customer"
@@ -226,7 +230,7 @@ async function register(disposition: 'restock' | 'scrap') {
             :to="order.opportunity.to"
             data-test="order-opportunity-link"
           >
-            商机：{{ order.opportunity.name }}（{{ order.opportunity.stage }}）
+            商机：{{ order.opportunity.name }}{{ order.opportunity.stage ? `（${order.opportunity.stage}）` : '' }}
           </VBtn>
           <VBtn
             v-if="order.shipment.trackingNo !== '待生成'"

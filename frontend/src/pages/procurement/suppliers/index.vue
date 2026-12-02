@@ -89,11 +89,24 @@ const columns = computed(() => [
   { key: 'actions', title: t('common.actions') },
 ])
 
+const countryNames: Record<string, string> = {
+  CN: '中国大陆 (CN)',
+  US: '美国 (US)',
+  DE: '德国 (DE)',
+  GB: '英国 (GB)',
+  UK: '英国 (UK)',
+  JP: '日本 (JP)',
+  VN: '越南 (VN)',
+}
+
 const filters = computed(() => [
   {
     key: 'country',
     label: t('inventory.country'),
-    items: [...new Set(rows.value.map(item => item.country))].map(name => ({ title: name, value: name })),
+    items: [...new Set(rows.value.map(item => item.country))].map(name => ({
+      title: countryNames[name] ?? name,
+      value: name,
+    })),
   },
   {
     key: 'status',

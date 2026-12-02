@@ -1,5 +1,6 @@
 <script lang="ts" setup>
 import Footer from '@/layouts/components/Footer.vue'
+import NavBarNotifications from '@/layouts/components/NavBarNotifications.vue'
 import NavbarThemeSwitcher from '@/layouts/components/NavbarThemeSwitcher.vue'
 import RoleSwitcher from '@/layouts/components/RoleSwitcher.vue'
 import UserProfile from '@/layouts/components/UserProfile.vue'
@@ -12,6 +13,7 @@ import { themeConfig } from '@themeConfig'
 const session = useSessionStore()
 const { t } = useI18n({ useScope: 'global' })
 const navItems = computed(() => buildNav(session.role))
+const isRealApi = import.meta.env.VITE_API_MODE === 'real'
 </script>
 
 <template>
@@ -36,11 +38,12 @@ const navItems = computed(() => buildNav(session.role))
           variant="tonal"
           class="ms-2 d-none d-sm-flex"
         >
-          {{ t('common.prototype') }}
+          {{ isRealApi ? '企业经营账套' : t('common.prototype') }}
         </VChip>
 
         <VSpacer />
 
+        <NavBarNotifications class="me-1" />
         <RoleSwitcher />
         <NavBarI18n
           v-if="themeConfig.app.i18n.enable && themeConfig.app.i18n.langConfig?.length"
@@ -50,7 +53,9 @@ const navItems = computed(() => buildNav(session.role))
       </div>
     </template>
 
-    <slot />
+    <div style="padding-block-end: 72px;">
+      <slot />
+    </div>
 
     <template #footer>
       <Footer />

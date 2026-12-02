@@ -1,3 +1,9 @@
+import {
+  UuidLookupMap,
+  resolveLabelOrFallback,
+  resolveLookupBundle,
+  toStandardUuid,
+} from '@/api/_lookup-resolver'
 import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, database, delay, getRealPermissionSnapshot } from '@/api/mock-client'
 import {
@@ -28,6 +34,7 @@ import type {
   SkuDetailView,
   SkuListRow,
 } from '@/types/domain'
+import { formatStoreDisplayName } from '@/utils/friendly-labels'
 import { minorFromDecimal, toDisplay } from '@/utils/money'
 
 const VALID_CURRENCIES: readonly CurrencyCode[] = ['USD', 'CNY', 'EUR', 'GBP', 'JPY']
@@ -370,33 +377,24 @@ export async function fetchSkus(): Promise<SkuListRow[]> {
     return projectSkuRows(database().db)
   }
 
-  const [skus, lookups] = await Promise.all([
+  const [skus, bundle] = await Promise.all([
     fetchAllPages<BackendSku>('/api/v1/catalog/skus'),
-    fetchAllPages<BackendLookupItem>('/api/v1/catalog/lookups'),
+    resolveLookupBundle(['catalog']),
   ])
-
-  const brandNames = new Map<string, string>()
-  const categoryNames = new Map<string, string>()
-
-  for (const item of lookups) {
-    if (item.kind === 'brand')
-      brandNames.set(item.id, item.label)
-    else if (item.kind === 'category')
-      categoryNames.set(item.id, item.label)
-  }
 
   return skus.map(sku => {
     rememberVersion(skuVersions, sku.id, sku.version)
 
-    const brandId = sku.brandId ?? ''
-    const categoryId = sku.categoryId ?? ''
+    const brandId = toStandardUuid(sku.brandId ?? '')
+    const categoryId = toStandardUuid(sku.categoryId ?? '')
 
     return {
-      id: sku.id,
+      id: toStandardUuid(sku.id) || sku.id,
       internalSku: sku.internalSku,
       title: sku.title,
-      brandName: brandNames.get(brandId) ?? brandId,
-      categoryName: categoryNames.get(categoryId) ?? categoryId,
+      titleEn: sku.titleEn ?? '',
+      brandName: resolveLabelOrFallback(bundle.brands, brandId, undefined, '未设置品牌'),
+      categoryName: resolveLabelOrFallback(bundle.categories, categoryId, undefined, '未分类'),
       status: sku.active ? 'active' : 'disabled',
       listingCount: typeof sku.listingCount === 'number' ? sku.listingCount : 0,
     }
@@ -426,29 +424,16 @@ export async function fetchSku(id: string): Promise<SkuDetailView | null> {
 
   rememberVersion(skuVersions, sku.id, sku.version)
 
-  const [lookups, costRows, mappingRows] = await Promise.all([
-    fetchAllPages<BackendLookupItem>('/api/v1/catalog/lookups'),
+  const [bundle, costRows, mappingRows] = await Promise.all([
+    resolveLookupBundle(['stores', 'catalog']),
     fetchAllPages<BackendCost>('/api/v1/catalog/costs', { q: sku.internalSku }),
     canAttemptAuxRead('listing:read')
       ? fetchAllPages<BackendMapping>('/api/v1/catalog/mappings', { q: sku.internalSku })
       : Promise.resolve<BackendMapping[]>([]),
   ])
 
-  const brandNames = new Map<string, string>()
-  const categoryNames = new Map<string, string>()
-  const storeNames = new Map<string, string>()
-
-  for (const item of lookups) {
-    if (item.kind === 'brand')
-      brandNames.set(item.id, item.label)
-    else if (item.kind === 'category')
-      categoryNames.set(item.id, item.label)
-    else if (item.kind === 'store')
-      storeNames.set(item.id, item.label)
-  }
-
-  const brandId = sku.brandId ?? ''
-  const categoryId = sku.categoryId ?? ''
+  const brandId = toStandardUuid(sku.brandId ?? '')
+  const categoryId = toStandardUuid(sku.categoryId ?? '')
 
   const costs: SkuCostPoint[] = costRows
     .filter(row => row.internalSku === sku.internalSku)
@@ -470,19 +455,19 @@ export async function fetchSku(id: string): Promise<SkuDetailView | null> {
     .filter(row => row.internalSku === sku.internalSku)
     .map(row => ({
       id: row.id,
-      storeName: storeNames.get(row.storeId) ?? row.storeId,
+      storeName: bundle.stores.get(row.storeId)?.displayName ?? '默认店铺',
       platformSku: row.platformSku,
       status: row.state === 'confirmed' ? 'confirmed' : 'suggested',
     }))
 
   return {
-    id: sku.id,
+    id: toStandardUuid(sku.id) || sku.id,
     internalSku: sku.internalSku,
     title: sku.title,
     titleEn: sku.titleEn ?? '',
-    brandName: brandNames.get(brandId) ?? brandId,
+    brandName: resolveLabelOrFallback(bundle.brands, brandId, undefined, '未设置品牌'),
     brandId,
-    categoryName: categoryNames.get(categoryId) ?? categoryId,
+    categoryName: resolveLabelOrFallback(bundle.categories, categoryId, undefined, '未分类'),
     categoryId,
     status: sku.active ? 'active' : 'disabled',
     costs,
@@ -670,21 +655,29 @@ export async function createCost(input: RealCostInput) {
 
 function mapListingRow(
   raw: BackendListing,
-  storeNames: Map<string, string>,
-  skuByPlatform: Map<string, { skuId: string; internalSku: string }>,
+  storeMap: UuidLookupMap<{ displayName: string; platformLabel: string; marketplaceLabel: string }>,
+  skuByPlatform: Map<string, { skuId: string; internalSku: string; title: string }>,
 ): ListingListRow {
   rememberVersion(listingVersions, raw.id, raw.version)
 
   const priceMoney = parseMoneyDisplay(raw.price)
-  const mappedSku = skuByPlatform.get(`${raw.storeId}:${raw.platformSku}`) ?? skuByPlatform.get(raw.platformSku)
+  const stdStoreId = toStandardUuid(raw.storeId)
+  const storeMeta = storeMap.get(stdStoreId)
+
+  const mappedSku
+    = skuByPlatform.get(`${stdStoreId}:${raw.platformSku}`)
+    ?? skuByPlatform.get(`${raw.storeId}:${raw.platformSku}`)
+    ?? skuByPlatform.get(raw.platformSku)
+
+  const displayTitle = mappedSku?.title?.trim() || (raw.asin && raw.asin.length > 0 ? raw.asin : raw.platformSku)
 
   return {
-    id: raw.id,
-    storeId: raw.storeId,
-    storeName: storeNames.get(raw.storeId) ?? raw.storeId,
-    platform: '',
-    marketplace: '',
-    title: raw.asin && raw.asin.length > 0 ? raw.asin : raw.platformSku,
+    id: toStandardUuid(raw.id) || raw.id,
+    storeId: stdStoreId || raw.storeId,
+    storeName: storeMeta?.displayName ?? '默认店铺',
+    platform: storeMeta?.platformLabel ?? '亚马逊',
+    marketplace: storeMeta?.marketplaceLabel ?? '',
+    title: displayTitle,
     platformListingId: raw.platformSku,
     skuId: mappedSku?.skuId ?? '',
     internalSku: mappedSku?.internalSku ?? raw.platformSku,
@@ -695,48 +688,53 @@ function mapListingRow(
 }
 
 async function loadListingAuxMaps(): Promise<{
-  storeNames: Map<string, string>
-  skuByPlatform: Map<string, { skuId: string; internalSku: string }>
+  storeMap: UuidLookupMap<{ displayName: string; platformLabel: string; marketplaceLabel: string }>
+  skuByPlatform: Map<string, { skuId: string; internalSku: string; title: string }>
 }> {
-  const storeNames = new Map<string, string>()
-  const skuByPlatform = new Map<string, { skuId: string; internalSku: string }>()
+  const storeMap = new UuidLookupMap<{ displayName: string; platformLabel: string; marketplaceLabel: string }>()
+  const skuByPlatform = new Map<string, { skuId: string; internalSku: string; title: string }>()
 
-  if (!canAttemptAuxRead('item:read'))
-    return { storeNames, skuByPlatform }
-
-  const [lookups, skus, mappings] = await Promise.all([
-    fetchAllPages<BackendLookupItem>('/api/v1/catalog/lookups'),
-    fetchAllPages<BackendSku>('/api/v1/catalog/skus'),
-    canAttemptAuxRead('listing:read')
-      ? fetchAllPages<BackendMapping>('/api/v1/catalog/mappings')
-      : Promise.resolve<BackendMapping[]>([]),
+  const [bundle, skus, mappings] = await Promise.all([
+    resolveLookupBundle(['stores', 'catalog']),
+    canAttemptAuxRead('item:read') ? fetchAllPages<BackendSku>('/api/v1/catalog/skus') : Promise.resolve<BackendSku[]>([]),
+    canAttemptAuxRead('listing:read') ? fetchAllPages<BackendMapping>('/api/v1/catalog/mappings') : Promise.resolve<BackendMapping[]>([]),
   ])
 
-  for (const item of lookups) {
-    if (item.kind === 'store')
-      storeNames.set(item.id, item.label)
+  for (const st of bundle.stores.entriesList()) {
+    storeMap.set(st.id, {
+      displayName: st.displayName,
+      platformLabel: st.platformRaw.toLowerCase() === 'shopify' ? '独立站 (Shopify)' : '亚马逊 (Amazon)',
+      marketplaceLabel: st.marketplaceLabel,
+    })
   }
 
   const skuByInternal = new Map<string, BackendSku>()
 
   for (const sku of skus) {
-    skuByInternal.set(sku.internalSku, sku)
-    if (sku.storeId)
-      skuByPlatform.set(`${sku.storeId}:${sku.platformSku}`, { skuId: sku.id, internalSku: sku.internalSku })
+    const skuUuid = toStandardUuid(sku.id) || sku.id
 
-    skuByPlatform.set(sku.platformSku, { skuId: sku.id, internalSku: sku.internalSku })
+    skuByInternal.set(sku.internalSku, sku)
+    if (sku.storeId) {
+      const storeUuid = toStandardUuid(sku.storeId) || sku.storeId
+
+      skuByPlatform.set(`${storeUuid}:${sku.platformSku}`, { skuId: skuUuid, internalSku: sku.internalSku, title: sku.title })
+    }
+
+    skuByPlatform.set(sku.platformSku, { skuId: skuUuid, internalSku: sku.internalSku, title: sku.title })
   }
 
   for (const mapping of mappings) {
     const matchedSku = skuByInternal.get(mapping.internalSku)
+    const storeUuid = toStandardUuid(mapping.storeId) || mapping.storeId
 
-    skuByPlatform.set(`${mapping.storeId}:${mapping.platformSku}`, {
-      skuId: matchedSku?.id ?? '',
+    skuByPlatform.set(`${storeUuid}:${mapping.platformSku}`, {
+      skuId: matchedSku ? (toStandardUuid(matchedSku.id) || matchedSku.id) : '',
       internalSku: mapping.internalSku,
+      title: matchedSku?.title ?? mapping.internalSku,
     })
   }
 
-  return { storeNames, skuByPlatform }
+  return { storeMap, skuByPlatform }
 }
 
 // 真实接口: GET /api/v1/catalog/listings
@@ -753,7 +751,7 @@ export async function fetchListings(): Promise<ListingListRow[]> {
     loadListingAuxMaps(),
   ])
 
-  return rows.map(row => mapListingRow(row, aux.storeNames, aux.skuByPlatform))
+  return rows.map(row => mapListingRow(row, aux.storeMap, aux.skuByPlatform))
 }
 
 // 真实接口: GET /api/v1/catalog/listings/{id}
@@ -779,7 +777,7 @@ export async function fetchListing(id: string): Promise<ListingListRow | null> {
 
   const aux = await loadListingAuxMaps()
 
-  return mapListingRow(row, aux.storeNames, aux.skuByPlatform)
+  return mapListingRow(row, aux.storeMap, aux.skuByPlatform)
 }
 
 // 真实接口: POST /api/v1/catalog/listings
@@ -891,21 +889,25 @@ export async function fetchCategories(): Promise<CategoryRow[]> {
   }
 
   const rows = await fetchAllPages<BackendCategory>('/api/v1/catalog/categories')
-  const namesById = new Map<string, string>()
+  const namesById = new UuidLookupMap<string>()
 
   for (const row of rows) {
     namesById.set(row.id, row.name)
     rememberVersion(categoryVersions, row.id, row.version)
   }
 
-  return rows.map((row, index) => ({
-    id: row.id,
-    name: row.name,
-    parentId: row.parentId ?? '',
-    parentName: row.parentId ? (namesById.get(row.parentId) ?? '') : '',
-    sortNo: typeof row.sortNo === 'number' ? row.sortNo : index + 1,
-    status: row.active ? 'active' : 'disabled',
-  }))
+  return rows.map((row, index) => {
+    const stdParentId = row.parentId ? toStandardUuid(row.parentId) : ''
+
+    return {
+      id: toStandardUuid(row.id) || row.id,
+      name: row.name,
+      parentId: stdParentId,
+      parentName: stdParentId ? (namesById.get(stdParentId) ?? '顶级类目') : '',
+      sortNo: typeof row.sortNo === 'number' ? row.sortNo : index + 1,
+      status: row.active ? 'active' : 'disabled',
+    }
+  })
 }
 
 // 真实接口: POST /api/v1/catalog/categories
@@ -991,15 +993,28 @@ export async function fetchBrands(): Promise<BrandRow[]> {
     return projectBrands(database().db)
   }
 
-  const rows = await fetchAllPages<BackendBrand>('/api/v1/catalog/brands')
+  const [rows, skus] = await Promise.all([
+    fetchAllPages<BackendBrand>('/api/v1/catalog/brands'),
+    fetchAllPages<BackendSku>('/api/v1/catalog/skus'),
+  ])
+
+  const countByBrand = new UuidLookupMap<number>()
+  for (const sku of skus) {
+    const bid = toStandardUuid(sku.brandId ?? '')
+    if (bid)
+      countByBrand.set(bid, (countByBrand.get(bid) ?? 0) + 1)
+  }
 
   return rows.map(row => {
     rememberVersion(brandVersions, row.id, row.version)
 
+    const computedCount = countByBrand.get(row.id) ?? 0
+    const skuCount = typeof row.skuCount === 'number' && row.skuCount > 0 ? row.skuCount : computedCount
+
     return {
-      id: row.id,
+      id: toStandardUuid(row.id) || row.id,
       name: row.name,
-      skuCount: typeof row.skuCount === 'number' ? row.skuCount : 0,
+      skuCount,
       status: row.active ? 'active' : 'disabled',
     }
   })
@@ -1082,28 +1097,21 @@ export async function fetchMappings(): Promise<MappingRow[]> {
     return projectMappings(database().db)
   }
 
-  const [rows, lookups] = await Promise.all([
+  const [rows, bundle] = await Promise.all([
     fetchAllPages<BackendMapping>('/api/v1/catalog/mappings'),
-    canAttemptAuxRead('item:read')
-      ? fetchAllPages<BackendLookupItem>('/api/v1/catalog/lookups')
-      : Promise.resolve<BackendLookupItem[]>([]),
+    resolveLookupBundle(['stores']),
   ])
-
-  const storeNames = new Map<string, string>()
-
-  for (const item of lookups) {
-    if (item.kind === 'store')
-      storeNames.set(item.id, item.label)
-  }
 
   return rows.map(row => {
     rememberVersion(mappingVersions, row.id, row.version)
 
+    const storeMeta = bundle.stores.get(row.storeId)
+
     return {
-      id: row.id,
-      storeId: row.storeId,
-      storeName: storeNames.get(row.storeId) ?? row.storeId,
-      platform: row.source ?? '',
+      id: toStandardUuid(row.id) || row.id,
+      storeId: toStandardUuid(row.storeId) || row.storeId,
+      storeName: storeMeta?.displayName ?? '默认店铺',
+      platform: storeMeta ? (storeMeta.platformRaw.toLowerCase() === 'shopify' ? '独立站' : '亚马逊') : (row.source === 'human' ? '人工映射' : (row.source ?? '规则匹配')),
       platformSku: row.platformSku,
       internalSku: row.internalSku,
       status: row.state === 'confirmed' ? 'confirmed' : 'suggested',
@@ -1184,11 +1192,17 @@ export async function fetchBundles(): Promise<BundleRow[]> {
       continue
 
     const components = Array.isArray(bundle.components) ? bundle.components : []
+
+    const bundleFriendlyTitle = skuTitles.get(bundle.bundleSku)
+      ?? (components.length > 0
+        ? `${skuTitles.get(components[0]!.internalSku) ?? components[0]!.internalSku} 组合装`
+        : bundle.bundleSku)
+
     if (components.length === 0) {
       rows.push({
         id: bundle.id,
         parentInternalSku: bundle.bundleSku,
-        parentTitle: skuTitles.get(bundle.bundleSku) ?? bundle.bundleSku,
+        parentTitle: bundleFriendlyTitle,
         childInternalSku: '',
         childTitle: '',
         qty: 0,
@@ -1200,7 +1214,7 @@ export async function fetchBundles(): Promise<BundleRow[]> {
       rows.push({
         id: bundle.id,
         parentInternalSku: bundle.bundleSku,
-        parentTitle: skuTitles.get(bundle.bundleSku) ?? bundle.bundleSku,
+        parentTitle: bundleFriendlyTitle,
         childInternalSku: component.internalSku,
         childTitle: skuTitles.get(component.internalSku) ?? component.internalSku,
         qty: Number(component.qty),
@@ -1336,16 +1350,17 @@ export async function fetchCatalogLookups(): Promise<{
   const stores: LookupOption[] = []
 
   for (const item of lookups) {
+    const stdId = toStandardUuid(item.id || item.value) || item.id
     if (item.kind === 'brand')
-      brands.push({ id: item.id, label: item.label })
+      brands.push({ id: stdId, label: item.label })
     else if (item.kind === 'category')
-      categories.push({ id: item.id, label: item.label })
+      categories.push({ id: stdId, label: item.label })
     else if (item.kind === 'store')
-      stores.push({ id: item.id, label: item.label })
+      stores.push({ id: stdId, label: formatStoreDisplayName(item.label) })
   }
 
   return {
-    skus: skus.map(item => ({ id: item.id, label: `${item.internalSku} ${item.title}` })),
+    skus: skus.map(item => ({ id: toStandardUuid(item.id) || item.id, label: `${item.internalSku} · ${item.title}` })),
     brands,
     categories,
     stores,

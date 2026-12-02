@@ -1,7 +1,7 @@
 """DeerFlow SDK 原生框架核心执行引擎：集成规划、子智能体、上下文压缩、连续性回查与上传文档解析。"""
 
 # 统一业务提示词和框架错误说明沿用项目中文口径。
-# ruff: noqa: RUF001, RUF002, RUF003
+# ruff: noqa: RUF001, RUF002
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
 
+import httpx
 from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
 from deerflow.client import DeerFlowClient
 from deerflow.config.app_config import AppConfig, set_app_config
@@ -83,7 +84,9 @@ _CROSSERP_LEAD_PROMPT_APPEND = "\n".join(
         "   - 如用户说“顺手帮我下采购单”但未提数量或供应商时，"
         "先查询该商品关联的供应商与安全库存再决定或温和追问。",
         "3. 长任务规划（write_todos）与子智能体协作（task）：",
-        "   - 遇到包含 3 个及以上步骤或批量逐条处理任务时，先调 write_todos 列计划并实时更新。",
+        "   - 遇到多步复杂批量任务时可按需调用一次 write_todos("
+        "todos=[{'content': '...', 'status': 'in_progress'}]) "
+        "列出清单；若参数校验失败切勿重复重试，直接继续调用业务工具完成操作。",
         "   - 遇到多条目核对、独立分治录入或避免污染主上下文的场景，积极调用 task 工具派发"
         " erp-data-entry、erp-recon-auditor 或 general-purpose 子智能体处理并汇总成果。",
         "4. 附件读取与压缩续跑：",
@@ -95,10 +98,66 @@ _CROSSERP_LEAD_PROMPT_APPEND = "\n".join(
         "程序字段名、长串编号或计算机行话，"
         "包括但不限于：Sku.delete、Sku.create、PurchaseOrder.create、AgentSuggestion、"
         "active=true、status=inactive、内容哈希、SHA-256、UUID、JSON、DDL、本体实体、字段名或表名。",
+        "   - 禁止在最终回复里夹带内部参数试错独白（如参数格式有误等），"
+        "直接整理准确结论并温和回复即可。",
         "   - 一律用日常办公大白话清晰说明“已经替您做了什么”、“没删掉的老商品为什么转为停用下架”，"
         "以及末尾附上一两句可直接照着说给你的口语下一步建议。",
     ]
 )
+
+_AUTO_MODEL_ALIASES: frozenset[str] = frozenset({"", "auto", "default", "qwen3.8-flash"})
+_PREFERRED_CHAT_MODELS: tuple[str, ...] = (
+    "qwen3.6-flash",
+    "qwen3.5-flash",
+    "qwen-plus",
+    "qwen-turbo",
+)
+_MODEL_PROBE_CACHE: dict[str, tuple[float, list[str]]] = {}
+
+
+def _probe_remote_chat_models(base_url: str, api_key: str) -> list[str]:
+    endpoint = base_url.strip().rstrip("/")
+    now_ts = time.monotonic()
+    cached = _MODEL_PROBE_CACHE.get(endpoint)
+    if cached is not None and now_ts - cached[0] < 120.0:
+        return cached[1]
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if api_key.strip():
+        headers["Authorization"] = f"Bearer {api_key.strip()}"
+    found: list[str] = []
+    probe_error = ""
+    try:
+        with httpx.Client(timeout=3.0) as client:
+            resp = client.request("GET", f"{endpoint}/models", headers=headers)
+        if resp.status_code < 400:
+            parsed = _ProbeModelsResp.model_validate_json(resp.text)
+            for entry in parsed.data:
+                mid = entry.id.strip()
+                if mid and mid not in found:
+                    found.append(mid)
+    except (httpx.HTTPError, ValidationError, ValueError) as exc:
+        probe_error = type(exc).__name__
+    if probe_error:
+        return []
+    _MODEL_PROBE_CACHE[endpoint] = (now_ts, found)
+    return found
+
+
+def resolve_live_model_id(selected_model: str, base_url: str, api_key: str) -> str:
+    """将 auto / default 或已知兼容网关挂起模型解析为实际高速可用的对话模型."""
+    cleaned = selected_model.strip()
+    if cleaned.casefold() not in _AUTO_MODEL_ALIASES:
+        return cleaned
+    if _is_loopback_endpoint(base_url) or base_url.strip().startswith("offline://"):
+        return "qwen3.6-flash"
+    available = _probe_remote_chat_models(base_url, api_key)
+    for candidate in _PREFERRED_CHAT_MODELS:
+        if candidate in available:
+            return candidate
+    for mid in available:
+        if mid.casefold() not in _AUTO_MODEL_ALIASES:
+            return mid
+    return "qwen3.6-flash"
 
 
 @dataclass(frozen=True)
@@ -188,6 +247,18 @@ class _UploadRespModel(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     files: list[_UploadedEntryModel] = Field(default_factory=list)
+
+
+class _ProbeModelEntry(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: str = Field(default="")
+
+
+class _ProbeModelsResp(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    data: list[_ProbeModelEntry] = Field(default_factory=list)
 
 
 class CrossErpDeerFlowGuardMiddleware(AgentMiddleware[AgentState]):
@@ -451,8 +522,9 @@ def execute_with_deerflow(
 
     temp_val = float(Decimal(cfg.temperature_text)) if cfg.temperature_text is not None else None
     max_tok_val = cfg.max_tokens
+    effective_model = resolve_live_model_id(selected_model, cfg.base_url, plain_key)
 
-    # 在进入长耗时 LLM 推理前释放数据库事务锁，避免 SQLite 并发写入阻塞。
+    # 在进入长耗时 LLM 推理前释放数据库事务锁, 避免 SQLite 并发写入阻塞.
     if release_lock_before_http and session.in_transaction():
         session.commit()
 
@@ -469,14 +541,15 @@ def execute_with_deerflow(
     )
 
     model_entry: dict[str, Any] = {
-        "name": selected_model,
-        "display_name": selected_model,
+        "name": effective_model,
+        "display_name": effective_model,
         "use": "langchain_openai:ChatOpenAI",
-        "model": selected_model,
+        "model": effective_model,
         "base_url": cfg.base_url.rstrip("/"),
         "api_key": plain_key,
         "context_window": 64000,
         "stream_usage": True,
+        "timeout": 45.0,
         "max_retries": 1,
     }
     if temp_val is not None:
@@ -537,7 +610,7 @@ def execute_with_deerflow(
         },
         "summarization": {
             "enabled": True,
-            "model_name": selected_model,
+            "model_name": effective_model,
             "trigger": [
                 {"type": "fraction", "value": 0.75},
                 {"type": "tokens", "value": 24000},
@@ -571,7 +644,7 @@ def execute_with_deerflow(
         AppConfig._apply_singleton_configs(app_cfg, {})
         set_app_config(app_cfg)
         client = DeerFlowClient(
-            model_name=selected_model,
+            model_name=effective_model,
             thinking_enabled=False,
             subagent_enabled=True,
             plan_mode=True,
@@ -706,9 +779,22 @@ def execute_with_deerflow(
                     ):
                         framework_tools_seen.add(call_key)
                         full_tool_text = _extract_plain_text(parsed_tool.content)
-                        preview = full_tool_text[:600]
                         if t_name == "ask_clarification" and full_tool_text.strip():
-                            clarification_chunks.append(full_tool_text.strip())
+                            localized_clarify = full_tool_text.strip().replace(
+                                "Please reply with a value for each field.",
+                                "请直接回复补充以上信息，我马上继续为您办理。",
+                            )
+                            clarification_chunks.append(localized_clarify)
+                        if t_name == "write_todos":
+                            preview = "已梳理分步办理清单"
+                        elif t_name == "ask_clarification":
+                            preview = (
+                                clarification_chunks[-1][:600]
+                                if clarification_chunks
+                                else "向您确认操作细节"
+                            )
+                        else:
+                            preview = full_tool_text[:600]
                         bridge.append_framework_step(
                             tool_name=t_name,
                             status="succeeded",

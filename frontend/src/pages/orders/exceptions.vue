@@ -3,6 +3,7 @@ import { fetchExceptions } from '@/api/orders'
 import ListPage from '@/components/biz/ListPage.vue'
 import MoneyText from '@/components/biz/MoneyText.vue'
 import StatusChip from '@/components/biz/StatusChip.vue'
+import { statusLabel } from '@/config/status'
 import { usePageContext } from '@/composables/usePageContext'
 import type { ExceptionRow } from '@/types/domain'
 
@@ -43,7 +44,7 @@ const columns = computed(() => [
 const filters = computed(() => [
   { key: 'code', label: t('orders.reason'), items: [...new Set(rows.value.map(item => item.code))].map(name => ({ title: name, value: name })) },
   { key: 'severity', label: t('orders.severity'), items: [...new Set(rows.value.map(item => item.severity))].map(name => ({ title: name, value: name })) },
-  { key: 'status', label: t('common.status'), items: [...new Set(rows.value.map(item => item.status))].map(name => ({ title: name, value: name })) },
+  { key: 'status', label: t('common.status'), items: [...new Set(rows.value.map(item => item.status))].map(name => ({ title: statusLabel('issue', name, 'zh-CN'), value: name })) },
 ])
 
 function openRow(row: ExceptionRow) {

@@ -1,3 +1,4 @@
+import { isUuidLike, resolveLabelOrFallback, resolveLookupBundle } from '@/api/_lookup-resolver'
 import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, database, delay, readMock } from '@/api/mock-client'
 import { auditEvents } from '@/mocks/services/agent-module'
@@ -39,28 +40,53 @@ function resolveActorRole(raw: Record<string, unknown>): Role {
   return 'admin'
 }
 
-function mapAuditEvent(raw: unknown): AuditEvent {
+function formatAuditDiffSummary(diff: unknown): string {
+  if (!isRecord(diff))
+    return ''
+
+  const pairs = Object.entries(diff)
+    .slice(0, 4)
+    .map(([key, val]) => {
+      if (isRecord(val) && 'from' in val && 'to' in val)
+        return `${key}: ${String(val.from)} → ${String(val.to)}`
+
+      return `${key}: ${typeof val === 'object' && val !== null ? '已更新' : String(val)}`
+    })
+
+  return pairs.length > 0 ? pairs.join('；') : ''
+}
+
+function mapAuditEvent(raw: unknown, userMap?: ReadonlyMap<string, string>): AuditEvent {
   const item = isRecord(raw) ? raw : {}
   const actorType = String(item.actorType ?? 'human')
   const rawActorId = item.actorId ? String(item.actorId) : ''
   const agentId = item.agentId ? String(item.agentId) : ''
-  const actorId = rawActorId || agentId || `role:${actorType}`
-  const actor = agentId || rawActorId || actorType
+
+  const resolvedActor = resolveLabelOrFallback(
+    userMap ?? new Map(),
+    rawActorId || agentId,
+    item.actorName,
+    actorType === 'agent' ? '智能助手' : '系统操作人',
+  )
+
+  const actorId = isUuidLike(rawActorId) ? resolvedActor : (rawActorId || (isUuidLike(agentId) ? resolvedActor : agentId) || '系统执行')
   const action = String(item.action ?? '')
-  const diffText = item.diff !== undefined && item.diff !== null ? JSON.stringify(item.diff) : ''
+  const diffText = formatAuditDiffSummary(item.diff)
   const summary = String(item.reason ?? (diffText || action))
+  const rawRefId = String(item.refId ?? '')
+  const refId = isUuidLike(rawRefId) ? `DOC-${rawRefId.replace(/-/g, '').slice(0, 8).toUpperCase()}` : rawRefId
 
   return {
     id: String(item.id ?? ''),
     at: String(item.at ?? ''),
     actorId,
-    actor,
+    actor: resolvedActor,
     actorIdInferred: !rawActorId,
     actorRole: resolveActorRole(item),
     confirmerId: item.confirmerId ? String(item.confirmerId) : undefined,
     action,
     refType: String(item.refType ?? ''),
-    refId: String(item.refId ?? ''),
+    refId,
     summary,
   }
 }
@@ -104,11 +130,15 @@ export async function fetchAuditEvents(filters?: AuditEventFilters): Promise<Aud
       refId: filters?.refId,
     }
 
-    const payload = await httpRequest<unknown>('GET', '/api/v1/audit/logs', { query })
+    const [payload, lookups] = await Promise.all([
+      httpRequest<unknown>('GET', '/api/v1/audit/logs', { query }),
+      resolveLookupBundle(['users']),
+    ])
+
     const rawItems = extractItems(payload)
 
     return rawItems
-      .map(raw => ({ raw, mapped: mapAuditEvent(raw) }))
+      .map(raw => ({ raw, mapped: mapAuditEvent(raw, lookups.users) }))
       .filter(({ raw, mapped }) => matchesFilters(raw, mapped, filters))
       .map(({ mapped }) => mapped)
   }

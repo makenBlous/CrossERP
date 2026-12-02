@@ -75,6 +75,29 @@ function defaultTemplatePermissions(role: Role): Record<string, string> {
   return result
 }
 
+function inferUserRole(roles: string[], rawRole: unknown, username: string, displayName: string): string {
+  if (roles[0])
+    return roles[0]
+
+  const explicit = typeof rawRole === 'string' ? rawRole.trim() : ''
+  if (explicit && explicit !== 'user')
+    return explicit
+
+  const hint = `${username} ${displayName}`.toLowerCase()
+  if (hint.includes('admin') || hint.includes('管理'))
+    return 'admin'
+  if (hint.includes('auditor') || hint.includes('审计'))
+    return 'auditor'
+  if (hint.includes('finance') || hint.includes('财务') || hint.includes('会计') || hint.includes('出纳'))
+    return 'finance'
+  if (hint.includes('viewer') || hint.includes('访客') || hint.includes('只读'))
+    return 'viewer'
+  if (hint.includes('operator') || hint.includes('ops') || hint.includes('purchas') || hint.includes('warehouse') || hint.includes('运营') || hint.includes('采购') || hint.includes('仓'))
+    return 'operator'
+
+  return explicit || 'user'
+}
+
 function mapAdminUser(raw: unknown) {
   const item = isRecord(raw) ? raw : {}
   const roles = Array.isArray(item.roles) ? item.roles.map(String) : []
@@ -86,7 +109,7 @@ function mapAdminUser(raw: unknown) {
     id: String(item.id ?? ''),
     name: displayName,
     email: String(item.email ?? username),
-    role: roles[0] ?? String(item.role ?? 'user'),
+    role: inferUserRole(roles, item.role, username, displayName),
     status: isActive ? 'active' : 'paused',
     stores: String(item.stores ?? '按数据范围策略'),
     username,

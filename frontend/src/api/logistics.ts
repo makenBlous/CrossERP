@@ -1,3 +1,4 @@
+import { UuidLookupMap, resolveLabelOrFallback } from '@/api/_lookup-resolver'
 import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, database, delay, getRealPermissionSnapshot } from '@/api/mock-client'
 import {
@@ -385,13 +386,13 @@ function formatShipmentNo(id: string, explicitNo?: unknown): string {
 
 function unitToChargeBasis(unit: string): ChargeBasis {
   const normalized = unit.trim().toLowerCase()
-  if (normalized === 'actual_weight' || normalized === '实重')
+  if (normalized === 'actual_weight' || normalized.includes('实重'))
     return 'actual_weight'
 
-  if (normalized === 'volume' || normalized === 'cbm' || normalized === 'm3' || normalized === '体积')
+  if (normalized === 'volume' || normalized === 'cbm' || normalized === 'm3' || normalized.includes('体积'))
     return 'volume'
 
-  if (normalized === 'qty' || normalized === 'pcs' || normalized === 'piece' || normalized === 'unit' || normalized === '件')
+  if (normalized === 'qty' || normalized === 'pcs' || normalized === 'piece' || normalized === 'unit' || normalized.includes('件'))
     return 'qty'
 
   return 'chargeable_weight'
@@ -399,15 +400,15 @@ function unitToChargeBasis(unit: string): ChargeBasis {
 
 function chargeBasisToUnit(basis: ChargeBasis): string {
   if (basis === 'actual_weight')
-    return 'actual_weight'
+    return '按实重 (kg)'
 
   if (basis === 'volume')
-    return 'cbm'
+    return '按体积 (CBM)'
 
   if (basis === 'qty')
-    return 'qty'
+    return '按件数'
 
-  return 'kg'
+  return '按计费重 (kg)'
 }
 
 function formatRateText(value: number): string {
@@ -452,8 +453,8 @@ async function resolveRateToCny(currency: CurrencyCode, explicitRate?: string): 
   return formatRateText(FX_TO_USD[currency] / FX_TO_USD.CNY)
 }
 
-async function loadCarrierNameMap(): Promise<Map<string, string>> {
-  const map = new Map<string, string>()
+async function loadCarrierNameMap(): Promise<UuidLookupMap<string>> {
+  const map = new UuidLookupMap<string>()
 
   try {
     const carriers = await fetchAllPages<BackendCarrier>(CARRIERS_ENDPOINT)
@@ -464,14 +465,14 @@ async function loadCarrierNameMap(): Promise<Map<string, string>> {
     }
   }
   catch {
-    // 辅助名称查询失败时保留 ID 兜底展示
+    // 辅助名称查询失败时采用默认中文承运商兜底展示
   }
 
   return map
 }
 
-async function loadWarehouseNameMap(): Promise<Map<string, string>> {
-  const map = new Map<string, string>()
+async function loadWarehouseNameMap(): Promise<UuidLookupMap<string>> {
+  const map = new UuidLookupMap<string>()
 
   if (canAttemptAuxRead(PERM_WAREHOUSE_READ)) {
     try {
@@ -480,7 +481,7 @@ async function loadWarehouseNameMap(): Promise<Map<string, string>> {
       for (const item of warehouses)
         map.set(item.id, item.name)
 
-      if (map.size > 0)
+      if (map.entriesList().length > 0)
         return map
     }
     catch {
@@ -535,19 +536,32 @@ async function loadShipmentAuditTimeline(shipmentId: string): Promise<TimelineIt
   }
 }
 
+const TRACKING_STATUS_ZH: Record<string, string> = {
+  planned: '已排期待发运',
+  picked_up: '已揽收',
+  departed: '已发运启程',
+  in_transit: '干线运输中',
+  customs_cleared: '已完成清关',
+  arrived: '已到港签收',
+  delivered: '已派送入仓',
+  exception: '物流轨迹异常',
+}
+
 function formatTrackingDescription(item: BackendTrackingEvent): string {
   if (typeof item.description === 'string' && item.description.trim().length > 0)
     return item.description.trim()
 
-  const tags = Array.isArray(item.tags) && item.tags.length > 0 ? item.tags.join(', ') : ''
+  const tags = Array.isArray(item.tags) && item.tags.length > 0 ? item.tags.join('、') : ''
+  const statusKey = (item.status ?? '').trim().toLowerCase()
+  const statusText = TRACKING_STATUS_ZH[statusKey] ?? item.status
 
-  return [item.status, item.location, tags].filter(part => part && part.trim().length > 0).join(' · ')
+  return [statusText, item.location, tags].filter(part => part && part.trim().length > 0).join(' · ')
 }
 
 function mapShipmentRow(
   item: BackendShipmentDetail,
-  carrierNames: Map<string, string>,
-  warehouseNames: Map<string, string>,
+  carrierNames: UuidLookupMap<string>,
+  warehouseNames: UuidLookupMap<string>,
 ): ShipmentRow {
   rememberVersion(shipmentVersions, item.id, item.version)
 
@@ -557,9 +571,9 @@ function mapShipmentRow(
     id: item.id,
     no: formatShipmentNo(item.id, item.no),
     carrierId: item.carrierId,
-    carrierName: carrierNames.get(item.carrierId) ?? item.carrierId,
-    fromName: warehouseNames.get(item.originWarehouseId) ?? item.originWarehouseId,
-    toName: warehouseNames.get(item.destinationWarehouseId) ?? item.destinationWarehouseId,
+    carrierName: resolveLabelOrFallback(carrierNames, item.carrierId, undefined, '物流承运商'),
+    fromName: resolveLabelOrFallback(warehouseNames, item.originWarehouseId, undefined, '始发仓库'),
+    toName: resolveLabelOrFallback(warehouseNames, item.destinationWarehouseId, undefined, '目的仓库'),
     status: item.status,
     departedAt: formatDateOnly(item.departedAt),
     arrivedAt: formatDateOnly(item.arrivedAt),
@@ -620,18 +634,29 @@ function mapFreightCheckRow(
   }
 }
 
-function mapRateCardPrice(bands: BackendRateBand[]): number {
-  const firstUnitPrice = bands[0]?.unitPrice
-  if (typeof firstUnitPrice !== 'string')
-    return 0
+function extractBandUnitPriceText(band: unknown): string {
+  if (!isRecord(band))
+    return '0'
 
+  const candidate = band.unitPrice ?? band.unitRate ?? band.unit_price
+  if (typeof candidate === 'number' && Number.isFinite(candidate))
+    return String(candidate)
+
+  if (typeof candidate === 'string' && candidate.trim().length > 0)
+    return candidate.trim()
+
+  return '0'
+}
+
+function mapRateCardPrice(bands: BackendRateBand[]): number {
+  const firstUnitPrice = extractBandUnitPriceText(bands[0])
   const parsed = Number.parseFloat(firstUnitPrice)
 
   return Number.isFinite(parsed) ? parsed : 0
 }
 
 function mapShippingRateEntity(row: BackendRateCard, validFrom?: string): ShippingRate {
-  const firstUnitPrice = row.bands[0]?.unitPrice ?? '0'
+  const firstUnitPrice = extractBandUnitPriceText(row.bands[0])
   let priceMinor = 0
 
   try {
@@ -1052,7 +1077,7 @@ export async function fetchRateCards(): Promise<RateCardRow[]> {
     return {
       id: item.id,
       carrierId: item.carrierId,
-      carrierName: carrierNames.get(item.carrierId) ?? item.carrierId,
+      carrierName: resolveLabelOrFallback(carrierNames, item.carrierId, undefined, '物流承运商'),
       dest: item.zone,
       unit: chargeBasisToUnit(item.chargeBasis),
       price: mapRateCardPrice(Array.isArray(item.bands) ? item.bands : []),

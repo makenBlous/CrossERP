@@ -45,7 +45,7 @@ const columns = computed(() => [
   { key: 'kindLabel', title: t('todos.kind') },
   { key: 'title', title: t('catalog.name') },
   { key: 'detail', title: t('orders.summary') },
-  { key: 'at', title: t('orders.date') },
+  { key: 'at', title: '更新时间' },
   { key: 'actions', title: t('common.actions') },
 ])
 

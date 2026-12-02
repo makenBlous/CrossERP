@@ -9,9 +9,13 @@ const payload = ref<Awaited<ReturnType<typeof fetchProfitSku>>>()
 const row = computed(() => payload.value?.row)
 const storeId = computed(() => typeof route.query.storeId === 'string' ? route.query.storeId : undefined)
 const storeOptions = computed(() => payload.value?.rows ?? [])
+let loadSeq = 0
 
 async function load() {
-  payload.value = await fetchProfitSku(String((route.params as Record<string, string>).internalSku), storeId.value)
+  const seq = ++loadSeq
+  const res = await fetchProfitSku(String((route.params as Record<string, string>).internalSku), storeId.value)
+  if (seq === loadSeq)
+    payload.value = res
 }
 
 async function selectStore(value: string) {

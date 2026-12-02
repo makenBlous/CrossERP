@@ -13,6 +13,7 @@ import { useAiModeStore } from '@/stores/ai-mode'
 import { useSessionStore } from '@/stores/session'
 import { expenseApprovalPermissionKeys } from '@/config/permissions'
 import { canPermission, roleSubject } from '@/utils/permission-engine'
+import { fetchStores } from '@/api/dashboard'
 import {
   closeGapAPeriod, confirmGapATripClaim, createGapAClaim, createGapACogsVoucher, createGapAFxVoucher, createGapAPolicy, createGapAProfitVoucher, createGapATrip,
   decideGapAClaim, fetchGapAAudits, fetchGapABudget, fetchGapABudgets, fetchGapAClaim, fetchGapAClaims, fetchGapACogs,
@@ -39,7 +40,8 @@ const rows = ref<TableRow[]>([])
 const detail = ref<unknown>(null)
 const auditEvents = ref<Array<{ id: string; at: string; actor: string; action: string; detail: string }>>([])
 const selectedPeriod = ref('2026-10')
-const selectedStore = ref('amz-us')
+const selectedStore = ref('')
+const storeOptions = ref<Array<{ title: string; value: string }>>([])
 const selectedGranularity = ref<'per_order' | 'per_settlement' | 'per_period_summary'>('per_settlement')
 const budgetInput = ref('10000')
 const claimDraft = reactive({ category: '交通', merchant: '', amount: '120', occurredOn: '2026-11-10', note: '', attachmentName: '' })
@@ -151,7 +153,16 @@ async function load() {
     else if (props.pageKey === 'EX04') { setRows(await fetchGapALoans()) }
     else if (props.pageKey === 'EX06') { setRows(await fetchGapATrips()) }
     else if (props.pageKey === 'EX07') { setRows(await fetchGapAPolicies()) }
-    else if (props.pageKey === 'F23') { setRows(await fetchGapALedger(selectedPeriod.value)) }
+    else if (props.pageKey === 'F23') {
+      const [ledgerRows, storesList] = await Promise.all([fetchGapALedger(selectedPeriod.value), fetchStores().catch(() => [])])
+
+      setRows(ledgerRows)
+      if (storesList.length > 0) {
+        storeOptions.value = storesList.map(s => ({ title: s.name, value: s.id }))
+        if (!selectedStore.value)
+          selectedStore.value = storesList[0].id
+      }
+    }
     else if (props.pageKey === 'F24') { setRows(await fetchGapATrialBalance(selectedPeriod.value)) }
     else if (['F25', 'F26', 'F27'].includes(props.pageKey)) { setRows(await fetchGapAStatement(props.pageKey === 'F25' ? 'income' : props.pageKey === 'F26' ? 'balance' : 'cashflow', selectedPeriod.value)) }
     else if (props.pageKey === 'F28') { setRows(await fetchGapAPeriods()) }
@@ -180,7 +191,7 @@ async function run(action: () => Promise<unknown>) {
 }
 async function identifyReceipt() {
   if (!aiMode.isEnabled)
-    return; aiPrefilled.value = true; claimDraft.merchant = 'Northwind 户外用品'; claimDraft.amount = '120'; claimDraft.category = '交通'; claimDraft.note = '智能助手按票面字段预填，金额仍由员工确认'; claimDraft.attachmentName = claimDraft.attachmentName || '演示发票-识别.pdf'
+    return; aiPrefilled.value = true; claimDraft.merchant = '差旅与办公用品合作商'; claimDraft.amount = '120'; claimDraft.category = '交通'; claimDraft.note = '智能助手按票面字段预填，金额仍由员工确认'; claimDraft.attachmentName = claimDraft.attachmentName || '费用票据识别样本.pdf'
 }
 async function saveClaim() {
   let amount: number; try { amount = minorFromDecimal(claimDraft.amount) }
@@ -294,7 +305,13 @@ async function saveBudgetDetail() {
 async function offsetLoan() {
   const loanId = routeId()
 
-  await run(async () => { await offsetGapALoan(loanId, 'exp-001') })
+  await run(async () => {
+    const claimsList = await fetchGapAClaims()
+    const targetClaimId = claimsList[0]?.id ?? ''
+    if (!targetClaimId)
+      throw new Error('暂无可用于冲抵的报销单，请先新建或提交一条报销记录')
+    await offsetGapALoan(loanId, targetClaimId)
+  })
 }
 function openRepayment(id: string) {
   selectedLoanId.value = id
@@ -340,8 +357,11 @@ const auditTimeline = computed(() => auditEvents.value.map(event => ({ id: event
 
 <template>
   <div>
-    <div class="d-flex flex-wrap justify-space-between align-center gap-4 mb-6">
-      <div>
+    <div
+      class="d-flex flex-wrap align-center gap-4 mb-6"
+      :class="(isDetail || isForm || isTripForm) ? 'justify-space-between' : 'justify-end'"
+    >
+      <div v-if="isDetail || isForm || isTripForm">
         <h4 class="text-h4">
           {{ title }}
         </h4><p class="text-body-1 text-medium-emphasis mb-0">
@@ -582,7 +602,7 @@ const auditTimeline = computed(() => auditEvents.value.map(event => ({ id: event
 
     <template v-else-if="pageKey === 'EX03' && detail">
       <DetailPage
-        :title="detailClaim.id"
+        :title="detailClaim.docNo || detailClaim.id"
         :subtitle="`${detailClaim.claimant} · ${detailClaim.department}`"
         :status="detailClaim.status"
         domain="approval"
@@ -664,7 +684,7 @@ const auditTimeline = computed(() => auditEvents.value.map(event => ({ id: event
     </template>
     <template v-else-if="pageKey === 'EX05' && detail">
       <DetailPage
-        :title="detailLoan.id"
+        :title="detailLoan.docNo || detailLoan.id"
         :subtitle="`${detailLoan.claimant} · ${detailLoan.purpose}`"
         :status="detailLoan.status"
         domain="approval"
@@ -805,7 +825,7 @@ const auditTimeline = computed(() => auditEvents.value.map(event => ({ id: event
               <AppSelect
                 v-model="selectedStore"
                 label="店铺"
-                :items="[{ title: 'Northwind Outdoor US', value: 'amz-us' }, { title: 'Northwind Outdoor UK', value: 'amz-uk' }, { title: 'northwind-outdoor.com', value: 'shopify' }]"
+                :items="storeOptions"
               />
             </VCol><VCol
               cols="12"
@@ -919,8 +939,11 @@ const auditTimeline = computed(() => auditEvents.value.map(event => ({ id: event
             v-if="column.key === 'id' && ['EX01', 'EX04', 'F30'].includes(pageKey)"
             :to="pageKey === 'EX01' ? `/expense/claims/${item.id}` : pageKey === 'EX04' ? `/expense/loans/${item.id}` : `/finance/budgets/${item.id}`"
           >
-            {{ item[column.key] }}
+            {{ item.docNo || item[column.key] }}
           </RouterLink>
+          <span v-else-if="column.key === 'id' && pageKey === 'EX06'">
+            {{ item.docNo || item[column.key] }}
+          </span>
           <RouterLink
             v-else-if="column.key === 'sourceId' && pageKey === 'F23'"
             :to="`/finance/vouchers/${item.voucherId}`"
@@ -1080,8 +1103,16 @@ const auditTimeline = computed(() => auditEvents.value.map(event => ({ id: event
             <div v-if="tripMatch">
               <div>候选报销单：<strong>{{ tripMatch.claim.id }}</strong></div>
               <div>提交人：{{ tripMatch.claim.claimant }}</div>
-              <div>金额：<MoneyText :amount="tripMatch.claim.total" minor currency="CNY" /></div>
-              <div class="text-caption text-medium-emphasis mt-2">匹配分数 {{ tripMatch.score }}；{{ tripMatch.rule }}</div>
+              <div>
+                金额：<MoneyText
+                  :amount="tripMatch.claim.total"
+                  minor
+                  currency="CNY"
+                />
+              </div>
+              <div class="text-caption text-medium-emphasis mt-2">
+                匹配分数 {{ tripMatch.score }}；{{ tripMatch.rule }}
+              </div>
             </div>
           </VCardText>
           <VCardActions class="justify-end">

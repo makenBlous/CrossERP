@@ -1370,11 +1370,14 @@ class DeerFlowSdkAdapter:
                 on_delta=on_delta,
             )
 
-        selected_model = req.model_override if req.model_override else cfg.model
+        raw_selected_model = req.model_override if req.model_override else cfg.model
         keyring = SecretKeyRing.from_env()
         plain_key = keyring.decrypt(cfg.api_key_ciphertext, aad=DEFAULT_MODEL_CONFIG_AAD)
 
         engine_mod = importlib.import_module("crosserp.agent.deerflow_engine")
+        selected_model = engine_mod.resolve_live_model_id(
+            raw_selected_model, cfg.base_url, plain_key
+        )
         df_output = engine_mod.execute_with_deerflow(
             session,
             cfg=cfg,

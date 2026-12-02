@@ -4,15 +4,19 @@ import ListPage from '@/components/biz/ListPage.vue'
 export interface FinanceRow { id: string; [key: string]: unknown }
 export interface FinanceColumn { key: string; title: string; align?: 'start' | 'end' | 'center' }
 
+export interface FinanceFilterOption { key: string; label: string; items: Array<{ title: string; value: string }>; store?: boolean }
+
 const props = withDefaults(defineProps<{
   storageKey: string
   title: string
   subtitle?: string
   rows: FinanceRow[]
   columns: FinanceColumn[]
+  filters?: FinanceFilterOption[]
+  dateKey?: string
   detailBase?: string
   notice?: string
-}>(), { subtitle: '', detailBase: '', notice: '' })
+}>(), { subtitle: '', detailBase: '', notice: '', filters: () => [], dateKey: undefined })
 
 const router = useRouter()
 
@@ -67,6 +71,8 @@ function open(row: FinanceRow) {
       :subtitle="subtitle"
       :items="rows"
       :columns="columns"
+      :filters="filters"
+      :date-key="dateKey"
       @open="open"
     >
       <template
@@ -76,42 +82,43 @@ function open(row: FinanceRow) {
         <slot name="actions" />
       </template>
       <template #widgets>
-        <VRow class="mb-6">
-          <VCol
-            cols="12"
-            sm="4"
-          >
-            <KpiCard
-              title="记录数"
-              :value="String(summary.count)"
-              icon="tabler-list-details"
-              color="primary"
-            />
-          </VCol>
-          <VCol
-            cols="12"
-            sm="4"
-          >
-            <KpiCard
-              title="含金额字段"
-              :value="String(summary.amount)"
-              icon="tabler-columns"
-              color="success"
-              hint="服务层已存储结果"
-            />
-          </VCol>
-          <VCol
-            cols="12"
-            sm="4"
-          >
-            <KpiCard
-              title="异常/待处理"
-              :value="String(rows.filter(row => ['failed', 'open', 'unmapped', 'pending'].includes(String(row.status))).length)"
-              icon="tabler-alert-triangle"
-              color="warning"
-            />
-          </VCol>
-        </VRow>
+        <slot name="widgets">
+          <VRow class="mb-6">
+            <VCol
+              cols="12"
+              sm="4"
+            >
+              <KpiCard
+                title="记录数"
+                :value="String(summary.count)"
+                icon="tabler-list-details"
+                color="primary"
+              />
+            </VCol>
+            <VCol
+              cols="12"
+              sm="4"
+            >
+              <KpiCard
+                title="含金额字段"
+                :value="String(summary.amount)"
+                icon="tabler-columns"
+                color="success"
+              />
+            </VCol>
+            <VCol
+              cols="12"
+              sm="4"
+            >
+              <KpiCard
+                title="异常/待处理"
+                :value="String(rows.filter(row => ['failed', 'open', 'unmapped', 'pending'].includes(String(row.status))).length)"
+                icon="tabler-alert-triangle"
+                color="warning"
+              />
+            </VCol>
+          </VRow>
+        </slot>
       </template>
       <template
         v-for="column in columns"

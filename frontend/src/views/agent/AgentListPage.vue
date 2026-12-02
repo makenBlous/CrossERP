@@ -73,7 +73,7 @@ const runColumns = computed(() => [
 ])
 
 const taskColumns = computed(() => [{ key: 'name', title: t('agentModule.tasks.title') }, { key: 'schedule', title: t('agentModule.tasks.schedule') }, { key: 'status', title: t('common.status') }, { key: 'nextRun', title: t('agentModule.nextRun') }])
-const docColumns = computed(() => [{ key: 'name', title: t('agentModule.document') }, { key: 'format', title: t('agentModule.format') }, { key: 'chunks', title: 'Chunks' }, { key: 'status', title: t('common.status') }])
+const docColumns = computed(() => [{ key: 'name', title: t('agentModule.document') }, { key: 'format', title: t('agentModule.format') }, { key: 'chunks', title: '知识分段数' }, { key: 'status', title: t('common.status') }])
 const evalColumns = computed(() => [{ key: 'name', title: t('agentModule.evals.title') }, { key: 'model', title: t('agentModule.model') }, { key: 'createdAt', title: t('agentModule.createdAt') }, { key: 'passRate', title: t('agentModule.evals.passRate') }, { key: 'status', title: t('common.status') }])
 const usageColumns = computed(() => [{ key: 'createdAt', title: t('agentModule.createdAt') }, { key: 'model', title: t('agentModule.model') }, { key: 'totalTokens', title: t('agentModule.tokens') }, { key: 'costUsd', title: t('agentModule.cost') }, { key: 'injectionCheck', title: t('common.status') }])
 const threadColumns = computed(() => [{ key: 'title', title: t('agentModule.threads.title') }, { key: 'updatedAt', title: t('agentModule.createdAt') }])
@@ -131,17 +131,17 @@ const promptColumns = computed(() => [{ key: 'version', title: t('agentModule.ve
                 >
                   <VIcon icon="tabler-robot" />
                 </VAvatar>
-              </template><VCardTitle>{{ agent.name }}</VCardTitle><VCardSubtitle>{{ agent.id }}</VCardSubtitle><template #append>
+              </template><VCardTitle>{{ agent.name }}</VCardTitle><VCardSubtitle>企业经营智能助理</VCardSubtitle><template #append>
                 <VChip
                   size="small"
                   :color="agent.status === 'active' ? 'success' : 'warning'"
                 >
-                  {{ agent.status }}
+                  {{ agent.status === 'active' ? '运行中' : (agent.status === 'paused' ? '已暂停' : '已停用') }}
                 </VChip>
               </template>
             </VCardItem><VCardText>
               <p>{{ agent.duty }}</p><div class="text-body-2">
-                {{ t('agentModule.model') }}：{{ agent.model }}
+                {{ t('agentModule.model') }}：{{ agent.model === 'auto' ? '自动优选模型' : agent.model }}
               </div><div class="text-body-2 mb-3">
                 {{ t('agentModule.scope') }}：{{ agent.storeScope }}
               </div><div class="d-flex flex-wrap gap-2">

@@ -21,12 +21,13 @@ const editingId = ref('')
 const form = reactive({
   carrierId: '',
   dest: 'US',
-  unit: 'kg',
+  unit: '按计费重 (kg)',
   price: '6.8000',
   currency: 'CNY' as CurrencyCode,
   validFrom: '2026-01-01',
 })
 
+const unitOptions = ['按计费重 (kg)', '按实重 (kg)', '按体积 (CBM)', '按件数']
 const currencies = ['USD', 'CNY', 'EUR', 'GBP', 'JPY'].map(item => ({ title: item, value: item }))
 
 async function load() {
@@ -65,7 +66,7 @@ function startCreate() {
   editingId.value = ''
   form.carrierId = lookups.value?.carriers[0]?.id ?? ''
   form.dest = 'US'
-  form.unit = 'kg'
+  form.unit = '按计费重 (kg)'
   form.price = '6.8000'
   form.currency = 'CNY'
   form.validFrom = '2026-01-01'
@@ -76,8 +77,8 @@ function startEdit(row: RateCardRow) {
   editingId.value = row.id
   form.carrierId = row.carrierId
   form.dest = row.dest
-  form.unit = row.unit
-  form.price = String(row.price)
+  form.unit = row.unit || '按计费重 (kg)'
+  form.price = Number(row.price || 0).toFixed(2)
   form.currency = row.currency
   form.validFrom = row.validFrom
   open.value = true
@@ -173,8 +174,9 @@ async function save() {
         :rules="[requiredText(t('logistics.dest'))]"
         class="mb-4"
       />
-      <AppTextField
+      <AppSelect
         v-model="form.unit"
+        :items="unitOptions"
         :label="t('logistics.unit')"
         class="mb-4"
       />

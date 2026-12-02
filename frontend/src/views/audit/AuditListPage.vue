@@ -23,7 +23,7 @@ async function load() {
 onMounted(load)
 watch(() => props.mode, load)
 
-const eventColumns = computed(() => [{ key: 'at', title: t('auditModule.time') }, { key: 'actor', title: t('auditModule.actor') }, { key: 'actorId', title: 'Actor ID' }, { key: 'action', title: t('auditModule.action') }, { key: 'refType', title: t('auditModule.entity') }, { key: 'refId', title: 'ID' }, { key: 'summary', title: t('auditModule.summary') }])
+const eventColumns = computed(() => [{ key: 'at', title: t('auditModule.time') }, { key: 'actor', title: t('auditModule.actor') }, { key: 'actorId', title: '操作账号' }, { key: 'action', title: t('auditModule.action') }, { key: 'refType', title: t('auditModule.entity') }, { key: 'refId', title: '关联单号' }, { key: 'summary', title: t('auditModule.summary') }])
 const securityColumns = computed(() => [{ key: 'at', title: t('auditModule.time') }, { key: 'actor', title: t('auditModule.actor') }, { key: 'event', title: t('auditModule.security.event') }, { key: 'ip', title: t('auditModule.security.ip') }, { key: 'summary', title: t('auditModule.summary') }])
 </script>
 

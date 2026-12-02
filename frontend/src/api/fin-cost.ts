@@ -1,3 +1,4 @@
+import { UuidLookupMap, isUuidLike, resolveLabelOrFallback, resolveLookupBundle } from '@/api/_lookup-resolver'
 import { decidePendingEntityApproval } from '@/api/_p3-approval'
 import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, database, delay, getRealPermissionSnapshot } from '@/api/mock-client'
@@ -157,8 +158,8 @@ async function fetchAllPages<T>(
   return items
 }
 
-async function loadWarehouseNameMap(): Promise<Map<string, string>> {
-  const map = new Map<string, string>()
+async function loadWarehouseNameMap(): Promise<UuidLookupMap<string>> {
+  const map = new UuidLookupMap<string>()
   if (!canAttemptAuxRead('warehouse:read'))
     return map
 
@@ -168,14 +169,14 @@ async function loadWarehouseNameMap(): Promise<Map<string, string>> {
       map.set(row.id, row.name)
   }
   catch {
-    // 无仓库读取权限时回退为仓库 ID 展示
+    // 忽略辅助查询失败，采用友好默认名称
   }
 
   return map
 }
 
-async function loadBatchNoMap(): Promise<Map<string, string>> {
-  const map = new Map<string, string>()
+async function loadBatchNoMap(): Promise<UuidLookupMap<string>> {
+  const map = new UuidLookupMap<string>()
   if (!canAttemptAuxRead('batch:read'))
     return map
 
@@ -185,7 +186,7 @@ async function loadBatchNoMap(): Promise<Map<string, string>> {
       map.set(row.id, row.batchNo)
   }
   catch {
-    // 无批次读取权限时回退为批次 ID 展示
+    // 忽略辅助查询失败
   }
 
   return map
@@ -286,8 +287,8 @@ function mapLandedCostVoucher(
     return {
       id: safeText(line.id),
       internalSku: safeText(line.internalSku),
-      batch: batchId ? (batchNos.get(batchId) ?? batchId) : 'unbatched',
-      warehouseName: warehouseNames.get(warehouseId) ?? (warehouseId || safeText(line.warehouseName)),
+      batch: batchId ? resolveLabelOrFallback(batchNos, batchId, undefined, '常规批次') : '常规批次',
+      warehouseName: resolveLabelOrFallback(warehouseNames, warehouseId, line.warehouseName, '默认仓库'),
       chargeableWeight: typeof line.weight === 'number' && Number.isFinite(line.weight)
         ? line.weight
         : typeof line.chargeableWeight === 'number' && Number.isFinite(line.chargeableWeight)
@@ -340,30 +341,37 @@ export async function fetchStockLedger(): Promise<LedgerRow[]> {
     return listLedger(actor)
   }
 
-  const [rows, warehouseNames, batchNos] = await Promise.all([
+  const [rows, warehouseNames, batchNos, lookups] = await Promise.all([
     fetchAllPages<BackendStockLedgerItem>('/api/v1/inventory/stock-ledger'),
     loadWarehouseNameMap(),
     loadBatchNoMap(),
+    resolveLookupBundle(['users']),
   ])
 
-  return rows.map((item): LedgerRow => ({
-    id: item.id,
-    occurredAt: item.postedAt,
-    warehouseName: warehouseNames.get(item.warehouseId) ?? item.warehouseId,
-    internalSku: item.internalSku,
-    batch: item.batchId ? (batchNos.get(item.batchId) ?? item.batchId) : 'unbatched',
-    qtyDelta: item.qtyDelta,
-    amountDelta: item.valueDelta && typeof item.valueDelta.amountMinor === 'number'
-      ? Math.trunc(item.valueDelta.amountMinor)
-      : undefined,
-    balanceQty: item.balanceQty,
-    balanceAmount: item.balanceValue && typeof item.balanceValue.amountMinor === 'number'
-      ? Math.trunc(item.balanceValue.amountMinor)
-      : undefined,
-    valuationMethod: 'moving_average',
-    refId: item.refId,
-    actorId: '',
-  }))
+  return rows.map((item): LedgerRow => {
+    const rawRef = (item.refId ?? '').trim()
+    const formattedRef = !rawRef ? '—' : isUuidLike(rawRef) ? `REF-${rawRef.replace(/-/g, '').slice(0, 8).toUpperCase()}` : rawRef
+    const rawActor = (item as unknown as Record<string, unknown>).createdBy ?? (item as unknown as Record<string, unknown>).actorId
+
+    return {
+      id: item.id,
+      occurredAt: item.postedAt,
+      warehouseName: resolveLabelOrFallback(warehouseNames, item.warehouseId, undefined, '默认仓库'),
+      internalSku: item.internalSku,
+      batch: item.batchId ? resolveLabelOrFallback(batchNos, item.batchId, undefined, '常规批次') : '常规批次',
+      qtyDelta: item.qtyDelta,
+      amountDelta: item.valueDelta && typeof item.valueDelta.amountMinor === 'number'
+        ? Math.trunc(item.valueDelta.amountMinor)
+        : undefined,
+      balanceQty: item.balanceQty,
+      balanceAmount: item.balanceValue && typeof item.balanceValue.amountMinor === 'number'
+        ? Math.trunc(item.balanceValue.amountMinor)
+        : undefined,
+      valuationMethod: 'moving_average',
+      refId: formattedRef,
+      actorId: resolveLabelOrFallback(lookups.users, rawActor, undefined, '系统成本引擎'),
+    }
+  })
 }
 
 export async function fetchLandedCosts(): Promise<LandedCostVoucher[]> {
@@ -539,7 +547,10 @@ export async function approveLandedCostVoucher(id: string): Promise<LandedCostVo
 
 export async function fetchGrniBalances(): Promise<GrniRow[]> {
   if (isRealModule('gl')) {
-    const items = await fetchAllPages<Record<string, unknown>>('/api/v1/accounting/grni')
+    const [items, bundle] = await Promise.all([
+      fetchAllPages<Record<string, unknown>>('/api/v1/accounting/grni'),
+      resolveLookupBundle(['suppliers']),
+    ])
 
     return items.map((item): GrniRow => {
       const statusRaw = safeText(item.status).toLowerCase()
@@ -553,7 +564,7 @@ export async function fetchGrniBalances(): Promise<GrniRow[]> {
       return {
         id: safeText(item.id ?? item.receiptId),
         receiptNo: safeText(item.receiptNo ?? item.receiptId ?? item.id),
-        supplier: safeText(item.supplierName ?? item.supplierId),
+        supplier: resolveLabelOrFallback(bundle.suppliers, item.supplierId, item.supplierName, '合作供应商'),
         receivedAt: safeText(item.occurredAt ?? item.receivedAt).slice(0, 10),
         estimatedAmount: moneyMinor(item.estimatedAmount),
         invoicedAmount: moneyMinor(item.invoicedAmount),

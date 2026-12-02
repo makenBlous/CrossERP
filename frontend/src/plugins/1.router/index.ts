@@ -74,9 +74,25 @@ const router = createRouter({
       meta: { pageId: 'F39' },
     })
 
+    const legacyAliases: RouteRecordRaw[] = [
+      { path: '/knowledge', redirect: '/kb' },
+      { path: '/hr/departments', redirect: '/hr/org' },
+      { path: '/hr/leaves', redirect: '/hr/leave' },
+      { path: '/inventory/balances', redirect: '/inventory/on-hand' },
+      { path: '/logistics/shipments', redirect: '/logistics/first-mile' },
+      { path: '/logistics/rates', redirect: '/logistics/rate-cards' },
+      { path: '/logistics/freight-check', redirect: '/logistics/fee-check' },
+      { path: '/crm/customers', redirect: '/crm/accounts' },
+      { path: '/finance/closing', redirect: '/finance/period-close' },
+      { path: '/finance/vat', redirect: '/finance/tax/vat' },
+      { path: '/finance/rebates', redirect: '/finance/tax/export-rebate' },
+      { path: '/audit/logs', redirect: '/audit' },
+      { path: '/audit/hash-chain', redirect: '/audit/verify' },
+    ]
+
     // /kb/index must precede generated /kb/:id routes; otherwise the dynamic
     // route renders the 404 placeholder before the K08 page can match.
-    return [rootRedirect, knowledgeIndex, replenishmentPlans, replenishmentPlanDetail, settlementSplit, ...mappedWithoutRoot, ...placeholderRoutes]
+    return [rootRedirect, ...legacyAliases, knowledgeIndex, replenishmentPlans, replenishmentPlanDetail, settlementSplit, ...mappedWithoutRoot, ...placeholderRoutes]
   },
 })
 

@@ -83,6 +83,8 @@ const displayColumns = computed<GapBColumn[]>(() => {
   return base
 })
 
+const statusDomain = computed(() => (props.pageKey === 'W08' ? 'approval' : props.pageKey === 'I12' ? 'stock_alert' : 'generic'))
+
 function stringValue(row: GapBRow, key: string) {
   const value = row[key]
 
@@ -213,7 +215,7 @@ function rowStatus(row: GapBRow) {
     </VAlert>
     <VAlert
       v-if="message"
-      type="success"
+      :type="message.includes('拦截') || message.includes('变更') || message.includes('失败') ? 'warning' : 'success'"
       variant="tonal"
       class="mb-4"
       data-test="gap-b-message"
@@ -646,7 +648,7 @@ function rowStatus(row: GapBRow) {
           >
             <template #item.status="{ item }">
               <StatusChip
-                domain="generic"
+                :domain="statusDomain"
                 :value="rowStatus(item)"
               />
             </template>
@@ -793,7 +795,7 @@ function rowStatus(row: GapBRow) {
         >
           <template #item.status="{ item }">
             <StatusChip
-              domain="generic"
+              :domain="statusDomain"
               :value="rowStatus(item)"
             />
           </template>
@@ -847,7 +849,7 @@ function rowStatus(row: GapBRow) {
         </template>
         <template #item.status="{ item }">
           <StatusChip
-            :domain="props.pageKey === 'W08' ? 'approval' : props.pageKey === 'SYS25' ? 'generic' : 'generic'"
+            :domain="statusDomain"
             :value="rowStatus(item)"
           />
         </template>
@@ -1003,11 +1005,11 @@ function rowStatus(row: GapBRow) {
       >
         <template v-if="selectedImRow">
           <VChip
-            :color="rowStatus(selectedImRow) === 'tampered' ? 'error' : 'success'"
+            :color="rowStatus(selectedImRow) === 'tampered' ? 'warning' : 'success'"
             size="small"
             class="mb-4"
           >
-            {{ rowStatus(selectedImRow) === 'tampered' ? '内容已变化' : '内容哈希已校验' }}
+            {{ rowStatus(selectedImRow) === 'tampered' ? '内容变更已拦截' : '单据内容校验通过' }}
           </VChip>
           <MoneyText
             :amount="Number(selectedImRow.amount)"
@@ -1015,8 +1017,8 @@ function rowStatus(row: GapBRow) {
             minor
             class="d-block text-h5 mb-4"
           />
-          <div class="text-body-2 mb-4">
-            {{ selectedImRow.contentHash }}
+          <div class="text-body-2 text-medium-emphasis mb-4">
+            {{ rowStatus(selectedImRow) === 'tampered' ? '检测到审批单据在推送后有字段变更，已自动拦截快捷批准，请返回审批台核实完整原文。' : '审批内容与网页端实时一致，安全校验已通过。' }}
           </div>
           <PermissionGate action="approve">
             <VBtn

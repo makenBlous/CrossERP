@@ -123,7 +123,7 @@ const columns = [
     <template #item.status="{ item }">
       <StatusChip
         domain="generic"
-        :value="item.status === 'matched' ? '通过' : 'difference'"
+        :value="item.status === 'matched' ? 'normal' : 'difference'"
       />
     </template>
   </ListPage>

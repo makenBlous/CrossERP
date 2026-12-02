@@ -2,6 +2,7 @@
 import type { AgentCard, AgentCitation, AgentPart, AgentStepSummary, AgentUiAction } from '@/agent/adapter'
 import { createAgentAdapter } from '@/agent/index'
 import { submitAgentSuggestion } from '@/api/agent-module'
+import { isUuidLike } from '@/api/_lookup-resolver'
 import { fetchAgentModelConfig } from '@/api/foundation'
 import ChatThread from '@/components/chat/ChatThread.vue'
 import type { ChatState, ChatSuggestion } from '@/components/chat/types'
@@ -409,6 +410,14 @@ const selectedId = computed(() => {
   return Array.isArray(value) ? value[0] ?? null : value ?? null
 })
 
+const selectedContextLabel = computed(() => {
+  const val = selectedId.value
+  if (!val)
+    return ''
+
+  return isUuidLike(val) ? '已选中当前业务记录' : val
+})
+
 watch(() => uiBridge.handoffPayload.value?.nonce, () => {
   const payload = uiBridge.consumeHandoff()
   if (!payload)
@@ -524,6 +533,8 @@ async function sendMessage(text: string, attachedFiles: File[] = []) {
       const lastAction = pendingUiActions[pendingUiActions.length - 1]
       if (lastAction)
         uiBridge.triggerUiAction(router, route.path, lastAction)
+      else if (bubbles.value[bubbles.value.length - 1]?.steps?.length)
+        uiBridge.bumpRefresh()
     }
   }
   catch (error) {
@@ -706,7 +717,7 @@ async function submit(message: { id: string }) {
       </VCardTitle>
       <div class="assistant-window__context px-6 pb-3 text-caption text-medium-emphasis">
         {{ pageName }}
-        <span v-if="selectedId"> · {{ selectedId }}</span>
+        <span v-if="selectedContextLabel"> · {{ selectedContextLabel }}</span>
         <span v-else> · {{ t('assistant.noSelection') }}</span>
         <VAlert
           v-if="!aiMode.isEnabled"

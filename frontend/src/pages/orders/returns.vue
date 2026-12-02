@@ -6,6 +6,7 @@ import ListPage from '@/components/biz/ListPage.vue'
 import MoneyText from '@/components/biz/MoneyText.vue'
 import PermissionGate from '@/components/biz/PermissionGate.vue'
 import StatusChip from '@/components/biz/StatusChip.vue'
+import { statusLabel } from '@/config/status'
 import { useConfirm } from '@/composables/useConfirm'
 import { usePageContext } from '@/composables/usePageContext'
 import { useSessionStore } from '@/stores/session'
@@ -58,7 +59,7 @@ const columns = computed(() => [
 
 const filters = computed(() => [
   { key: 'storeName', label: t('common.store'), items: [...new Set(rows.value.map(item => item.storeName))].map(name => ({ title: name, value: name })) },
-  { key: 'status', label: t('common.status'), items: [...new Set(rows.value.map(item => item.status))].map(name => ({ title: name, value: name })) },
+  { key: 'status', label: t('common.status'), items: [...new Set(rows.value.map(item => item.status))].map(name => ({ title: statusLabel('return', name, 'zh-CN'), value: name })) },
 ])
 
 const batchActions = computed(() => {

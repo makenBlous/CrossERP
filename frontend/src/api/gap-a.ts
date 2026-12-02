@@ -1,5 +1,7 @@
+import { type LookupBundle, isUuidLike, resolveLabelOrFallback, resolveLookupBundle } from '@/api/_lookup-resolver'
 import { decidePendingEntityApproval } from '@/api/_p3-approval'
 import { httpRequest, isRealModule } from '@/api/http'
+import { formatDeptLabel } from '@/utils/friendly-labels'
 import { assertCan, assertPermission, delay } from '@/api/mock-client'
 import { expenseApprovalPermissionKeys } from '@/config/permissions'
 import { FlowError } from '@/mocks/services/errors'
@@ -239,7 +241,47 @@ function mapApprovalSteps(status: ExpenseClaimStatus): ExpenseClaim['approvalSte
   ]
 }
 
-function mapClaim(raw: Record<string, unknown>): ExpenseClaim {
+type ExpenseLookups = Pick<LookupBundle, 'employees' | 'users' | 'departments'>
+
+function resolveExpenseActorName(
+  employeeId: unknown,
+  explicitName: unknown,
+  lookups?: ExpenseLookups,
+): string {
+  if (lookups) {
+    const empHit = resolveLabelOrFallback(lookups.employees, employeeId, explicitName, '')
+    if (empHit)
+      return empHit
+    const userHit = resolveLabelOrFallback(lookups.users, employeeId, explicitName, '')
+    if (userHit)
+      return userHit
+  }
+  const explicit = safeText(explicitName)
+  if (explicit && !isUuidLike(explicit))
+    return explicit
+  const rawEmp = safeText(employeeId)
+
+  return rawEmp && !isUuidLike(rawEmp) ? rawEmp : '企业员工'
+}
+
+function resolveExpenseDeptName(rawDept: unknown, lookups?: ExpenseLookups): string {
+  const dept = safeText(rawDept)
+  if (!dept)
+    return '运营部'
+  const mapped = lookups ? resolveLabelOrFallback(lookups.departments, dept, undefined, '') : ''
+
+  return formatDeptLabel(mapped || dept)
+}
+
+function formatExpenseDocNo(prefix: string, rawNo: unknown, id: string): string {
+  const explicit = safeText(rawNo)
+  if (explicit && !isUuidLike(explicit))
+    return explicit
+
+  return isUuid(id) ? `${prefix}-${id.replace(/-/g, '').slice(0, 6).toUpperCase()}` : id
+}
+
+function mapClaim(raw: Record<string, unknown>, lookups?: ExpenseLookups): ExpenseClaim {
   const id = safeText(raw.id)
   const currency = moneyCurrency(raw.total, asCurrencyCode(raw.currency))
   const total = moneyMinor(raw.total)
@@ -265,10 +307,11 @@ function mapClaim(raw: Record<string, unknown>): ExpenseClaim {
 
   return {
     id,
+    docNo: formatExpenseDocNo('EXP', raw.claimNo, id),
     claimantId: safeText(raw.employeeId) || undefined,
     identityStatus: 'resolved',
-    claimant: safeText(raw.claimNo) || safeText(raw.employeeId, id),
-    department: safeText(raw.department),
+    claimant: resolveExpenseActorName(raw.employeeId, raw.employeeName ?? raw.claimantName, lookups),
+    department: resolveExpenseDeptName(raw.department, lookups),
     status,
     total,
     currency,
@@ -297,7 +340,7 @@ function mapLoanStatus(rawStatus: unknown): EmployeeLoan['status'] {
   return 'draft'
 }
 
-function mapLoan(raw: Record<string, unknown>): EmployeeLoan {
+function mapLoan(raw: Record<string, unknown>, lookups?: ExpenseLookups): EmployeeLoan {
   const id = safeText(raw.id || raw.loanId)
   const currency = moneyCurrency(raw.amount, asCurrencyCode(raw.currency))
   const amount = moneyMinor(raw.amount)
@@ -311,9 +354,10 @@ function mapLoan(raw: Record<string, unknown>): EmployeeLoan {
 
   return {
     id,
+    docNo: formatExpenseDocNo('LOAN', raw.loanNo, id),
     claimantId: safeText(raw.employeeId) || undefined,
     identityStatus: 'resolved',
-    claimant: safeText(raw.loanNo) || safeText(raw.employeeId, id),
+    claimant: resolveExpenseActorName(raw.employeeId, raw.employeeName ?? raw.claimantName, lookups),
     purpose: safeText(raw.reason),
     status: mapLoanStatus(raw.status),
     amount,
@@ -340,15 +384,16 @@ function mapTripStatus(rawStatus: unknown): TravelRequest['status'] {
   return 'draft'
 }
 
-function mapTrip(raw: Record<string, unknown>): TravelRequest {
+function mapTrip(raw: Record<string, unknown>, lookups?: ExpenseLookups): TravelRequest {
   const id = safeText(raw.id || raw.tripId)
   const currency = moneyCurrency(raw.budget, asCurrencyCode(raw.currency))
 
   return {
     id,
+    docNo: formatExpenseDocNo('TRV', raw.tripNo, id),
     claimantId: safeText(raw.employeeId) || undefined,
     identityStatus: 'resolved',
-    claimant: safeText(raw.tripNo) || safeText(raw.employeeId, id),
+    claimant: resolveExpenseActorName(raw.employeeId, raw.employeeName ?? raw.claimantName, lookups),
     destination: safeText(raw.destination),
     startOn: safeText(raw.startDate ?? raw.startOn).slice(0, 10),
     endOn: safeText(raw.endDate ?? raw.endOn).slice(0, 10),
@@ -736,9 +781,12 @@ async function resolveDefaultStoreId(preferredId?: string): Promise<string | nul
 // 真实接口: GET /api/v1/expense/claims
 export async function fetchGapAClaims() {
   if (isRealModule('exp')) {
-    const items = await fetchAllPages('/api/v1/expense/claims')
+    const [items, lookups] = await Promise.all([
+      fetchAllPages('/api/v1/expense/claims'),
+      resolveLookupBundle(['employees', 'users', 'departments']),
+    ])
 
-    return items.map(mapClaim)
+    return items.map(item => mapClaim(item, lookups))
   }
 
   await delay()
@@ -749,9 +797,12 @@ export async function fetchGapAClaims() {
 // 真实接口: GET /api/v1/expense/claims/{id}
 export async function fetchGapAClaim(id: string) {
   if (isRealModule('exp')) {
-    const payload = await getDetailOrNull(`/api/v1/expense/claims/${encodeURIComponent(id)}`)
+    const [payload, lookups] = await Promise.all([
+      getDetailOrNull(`/api/v1/expense/claims/${encodeURIComponent(id)}`),
+      resolveLookupBundle(['employees', 'users', 'departments']),
+    ])
 
-    return payload ? mapClaim(payload) : null
+    return payload ? mapClaim(payload, lookups) : null
   }
 
   await delay()
@@ -948,9 +999,12 @@ export async function decideGapAClaim(id: string, step: 'manager' | 'finance', s
 // 真实接口: GET /api/v1/expense/loans
 export async function fetchGapALoans() {
   if (isRealModule('exp')) {
-    const items = await fetchAllPages('/api/v1/expense/loans')
+    const [items, lookups] = await Promise.all([
+      fetchAllPages('/api/v1/expense/loans'),
+      resolveLookupBundle(['employees', 'users', 'departments']),
+    ])
 
-    return items.map(mapLoan)
+    return items.map(item => mapLoan(item, lookups))
   }
 
   await delay()
@@ -961,9 +1015,12 @@ export async function fetchGapALoans() {
 // 真实接口: GET /api/v1/expense/loans/{id}
 export async function fetchGapALoan(id: string) {
   if (isRealModule('exp')) {
-    const payload = await getDetailOrNull(`/api/v1/expense/loans/${encodeURIComponent(id)}`)
+    const [payload, lookups] = await Promise.all([
+      getDetailOrNull(`/api/v1/expense/loans/${encodeURIComponent(id)}`),
+      resolveLookupBundle(['employees', 'users', 'departments']),
+    ])
 
-    return payload ? mapLoan(payload) : null
+    return payload ? mapLoan(payload, lookups) : null
   }
 
   await delay()
@@ -1124,9 +1181,12 @@ export async function offsetGapALoan(id: string, claimId: string) {
 // 真实接口: GET /api/v1/expense/trips
 export async function fetchGapATrips() {
   if (isRealModule('exp')) {
-    const items = await fetchAllPages('/api/v1/expense/trips')
+    const [items, lookups] = await Promise.all([
+      fetchAllPages('/api/v1/expense/trips'),
+      resolveLookupBundle(['employees', 'users', 'departments']),
+    ])
 
-    return items.map(mapTrip)
+    return items.map(item => mapTrip(item, lookups))
   }
 
   await delay()

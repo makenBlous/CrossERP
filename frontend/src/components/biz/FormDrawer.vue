@@ -14,9 +14,10 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useI18n({ useScope: 'global' })
-const form = ref<{ validate: () => Promise<{ valid: boolean }> }>()
+const form = ref<{ validate: () => Promise<{ valid: boolean }>; resetValidation?: () => void }>()
 
 function close() {
+  form.value?.resetValidation?.()
   emit('update:modelValue', false)
 }
 
@@ -41,6 +42,7 @@ function onModel(value: boolean) {
     temporary
     :width="400"
     location="end"
+    style="z-index: 2600;"
     class="scrollable-content"
     :model-value="props.modelValue"
     @update:model-value="onModel"
@@ -73,6 +75,7 @@ function onModel(value: boolean) {
                   {{ t('foundation.save') }}
                 </VBtn>
                 <VBtn
+                  type="button"
                   variant="tonal"
                   color="error"
                   @click="close"

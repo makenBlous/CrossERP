@@ -313,7 +313,7 @@ export interface AgentDefinition {
   duty: string
   model: string
   status: 'active' | 'paused'
-  source: 'DeerFlow'
+  source: string
   tools: string[]
   storeScope: string
 }
@@ -366,6 +366,7 @@ export interface SkuListRow {
   id: string
   internalSku: string
   title: string
+  titleEn?: string
   brandName: string
   categoryName: string
   status: string

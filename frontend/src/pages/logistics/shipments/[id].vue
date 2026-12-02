@@ -33,6 +33,15 @@ const fee = reactive({
 
 const shipmentId = computed(() => readParam(route.params, 'id'))
 const currencies = ['USD', 'CNY', 'EUR', 'GBP', 'JPY'].map(item => ({ title: item, value: item }))
+const chargeTypeLabels: Record<string, string> = {
+  freight: '头程运费',
+  duty: '关税',
+  customs: '报关费',
+  port: '港杂费',
+  storage: '仓储费',
+  accessory: '附加费',
+}
+const chargeTypeOptions = Object.entries(chargeTypeLabels).map(([value, title]) => ({ title, value }))
 
 async function load() {
   loaded.value = false
@@ -264,7 +273,7 @@ async function saveFee() {
                   v-for="item in shipment.charges"
                   :key="item.id"
                 >
-                  <td>{{ item.chargeType }}</td>
+                  <td>{{ chargeTypeLabels[item.chargeType] ?? item.chargeType }}</td>
                   <td class="text-end">
                     <MoneyText
                       :amount="item.amount"
@@ -321,8 +330,9 @@ async function saveFee() {
         :label="t('logistics.volumetric')"
         class="mb-4"
       />
-      <AppTextField
+      <AppSelect
         v-model="fee.chargeType"
+        :items="chargeTypeOptions"
         :label="t('logistics.feeType')"
         :rules="[requiredText(t('logistics.feeType'))]"
         class="mb-4"

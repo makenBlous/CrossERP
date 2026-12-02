@@ -81,7 +81,7 @@ def test_force_reset_demo_dataset_wipes_dirty_and_preserves_ai_and_admin(
     try:
         stats1 = force_reset_demo_dataset(engine, db_url)
         assert stats1["stores"] == 5
-        assert stats1["skusTotal"] == 12
+        assert stats1["skusTotal"] == 60
 
         now = datetime.now(UTC)
         with Session(engine) as session, session.begin():
@@ -159,20 +159,25 @@ def test_force_reset_demo_dataset_wipes_dirty_and_preserves_ai_and_admin(
                 is None
             )
 
-            assert _count(session, Sku) == 12
-            assert _count(session, Warehouse) == 6
-            assert _count(session, StockBalance) == 18
-            assert _count(session, InventoryAlert) == 3
-            assert _count(session, OrderException) == 4
-            assert _count(session, PurchaseOrder) == 4
-            assert _count(session, Shipment) == 2
-            assert _count(session, Voucher) == 3
-            assert _count(session, Approval) == 2
-            assert _count(session, AdCampaign) == 4
-            assert _count(session, CrmCustomer) == 3
-            assert _count(session, KbPage) == 4
-            assert _count(session, ProfitSnapshot) >= 12
+            assert _count(session, Sku) == 60
+            assert _count(session, Warehouse) == 9
+            assert _count(session, StockBalance) == 96
+            assert _count(session, InventoryAlert) == 10
+            assert _count(session, OrderException) == 12
+            assert _count(session, PurchaseOrder) == 18
+            assert _count(session, Shipment) == 12
+            assert _count(session, Voucher) == 20
+            assert _count(session, Approval) == 8
+            assert _count(session, AdCampaign) == 12
+            assert _count(session, CrmCustomer) == 15
+            assert _count(session, KbPage) == 8
+            assert _count(session, ProfitSnapshot) == 78
             assert verify_chain(session).ok is True
+
+            # 严禁演示商品名称残留生硬玩具 emoji
+            toy_emojis = ("👜", "💧", "📦", "☕", "🎧", "🔌", "💡", "🍵", "📒", "💻", "👕")
+            for sku_title in session.scalars(select(Sku.title)):
+                assert all(em not in sku_title for em in toy_emojis)
 
             cfg = session.scalar(
                 select(ModelConfigRecord).where(ModelConfigRecord.config_key == "default")
@@ -230,9 +235,24 @@ def test_copilot_rich_citations_ui_commands_and_full_actions(
             assert dash_home.status_code == 200
             home_data = dash_home.json()
             assert home_data["todoCount"] > 0
-            assert home_data["alertCount"] == 3
-            assert home_data["shipmentInTransitCount"] == 2
+            assert home_data["alertCount"] == 8
+            assert home_data["shipmentInTransitCount"] == 4
             assert home_data["inventoryValue"]["amountMinor"] > 0
+
+            # 对首批种子 SKU 执行直改保存, 验证 EntityVersion 基线同步后无 409 冲突
+            csrf = login_resp.json()["csrfToken"]
+            first_sku_resp = client.get("/api/v1/catalog/skus", params={"pageSize": 1})
+            assert first_sku_resp.status_code == 200
+            first_sku = first_sku_resp.json()["items"][0]
+            patch_resp = client.patch(
+                f"/api/v1/catalog/skus/{first_sku['id']}",
+                json={
+                    "title": f"{first_sku['title']}-复核",
+                    "expectedVersion": first_sku["version"],
+                },
+                headers={"X-CSRF-Token": csrf, "Idempotency-Key": "seed-sku-patch-1"},
+            )
+            assert patch_resp.status_code == 200
 
         with Session(engine) as session, session.begin():
             admin_user = get_by_username(session, "admin")
@@ -727,18 +747,23 @@ def test_multi_turn_history_window_and_page_context_sync(
                 assert resp.status_code == 200
 
         assert len(captured_requests) == 4
-        # 第 2 轮应携带 system + 第1轮 user/assistant + 第2轮 user (共 4 条)
+        # 第 2 轮携带 system + <durable_context_data> + 第1轮 user/assistant + 第2轮 user (共 5 条)
         turn2_msgs = captured_requests[1]
-        assert len(turn2_msgs) == 4
-        assert "第一轮: 请查 INT-CUP-500" in str(turn2_msgs[1]["content"])
-        assert "第1轮答复完成" in str(turn2_msgs[2]["content"])
-        assert "第二轮: 继续看它的利润" in str(turn2_msgs[3]["content"])
+        assert len(turn2_msgs) == 5
+        u1_text, a1_text, u2_text = (
+            str(turn2_msgs[2]["content"]),
+            str(turn2_msgs[3]["content"]),
+            str(turn2_msgs[4]["content"]),
+        )
+        assert "第一轮: 请查 INT-CUP-500" in u1_text
+        assert "第1轮答复完成" in a1_text
+        assert "第二轮: 继续看它的利润" in u2_text
 
-        # CROSSERP_AGENT_MAX_HISTORY_TURNS=2 -> 最近 2 轮(4 条) + system + 当前第4轮 = 6 条
+        # 原生框架上下文连续衔接: 4 轮注入(1 system + 1 durable_context + 6 历史 + 1 当前 = 9 条)
         turn4_msgs = captured_requests[3]
-        assert len(turn4_msgs) == 6
+        assert len(turn4_msgs) == 9
         joined_turn4 = "\n".join(str(m["content"]) for m in turn4_msgs)
-        assert "第一轮: 请查 INT-CUP-500" not in joined_turn4
+        assert "第一轮: 请查 INT-CUP-500" in joined_turn4
         assert "第二轮: 继续看它的利润" in joined_turn4
         assert "第三轮: 查看它的异常单" in joined_turn4
         assert "第四轮: 总结以上信息" in str(turn4_msgs[-1]["content"])

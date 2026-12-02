@@ -1,8 +1,18 @@
 <script setup lang="ts">
 import { fetchAdminUsers } from '@/api/admin'
 import ListPage from '@/components/biz/ListPage.vue'
+import StatusChip from '@/components/biz/StatusChip.vue'
 
 const router = useRouter()
+
+const roleLabels: Record<string, string> = {
+  admin: '系统管理员',
+  operator: '运营专员',
+  finance: '财务专员',
+  viewer: '只读访客',
+  auditor: '审计员',
+  user: '普通员工',
+}
 
 const rows = ref<Array<{ id: string
   [key: string]: unknown }>>([])
@@ -29,8 +39,14 @@ const columns = [{ key: 'name', title: '用户' }, { key: 'email', title: '邮�
         color="primary"
         variant="tonal"
       >
-        {{ item.role }}
+        {{ roleLabels[String(item.role)] ?? item.role }}
       </VChip>
+    </template>
+    <template #item.status="{ item }">
+      <StatusChip
+        domain="generic"
+        :value="String(item.status)"
+      />
     </template>
   </ListPage>
 </template>

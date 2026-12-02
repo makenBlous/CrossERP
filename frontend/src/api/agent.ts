@@ -53,16 +53,16 @@ function mapAgentDefinition(raw: unknown): AgentDefinition {
   const kbSpaceIds = Array.isArray(item.kbSpaceIds) ? item.kbSpaceIds.map(String) : []
 
   const storeScope = kbSpaceIds.length > 0
-    ? kbSpaceIds.join(', ')
-    : String(item.storeScope ?? item.maxAutonomy ?? 'all')
+    ? `已授权 ${kbSpaceIds.length} 个知识空间`
+    : (item.maxAutonomy ? `自主授权 ${String(item.maxAutonomy)}` : '全部店铺')
 
   return {
     id: String(item.id ?? ''),
     name: String(item.name ?? item.code ?? ''),
     duty: String(item.description ?? item.duty ?? item.roleKind ?? ''),
-    model: String(item.modelOverride ?? item.model ?? 'default'),
+    model: String(item.modelOverride ?? item.model ?? '系统默认模型'),
     status: item.enabled === false || item.status === 'paused' ? 'paused' : 'active',
-    source: 'DeerFlow',
+    source: '智能引擎',
     tools: toolIds,
     storeScope,
   }

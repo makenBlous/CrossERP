@@ -106,11 +106,11 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 
 ## 6. 当前状态
 
-核实时间：2026-11-29（Asia/Shanghai）。命令：`git log -n 12 --oneline`、`pytest`、`verify_fe_real_p5.py`、`check_doc_links.py`、`check_api_contract.py`、`check_grants_cover_all_tables.py`、`check_merge_guard.py`。
+核实时间：2026-12-02（Asia/Shanghai）。命令：`git log -n 12 --oneline`、`pytest`、`verify_fe_real_p5.py`、`check_doc_links.py`、`check_api_contract.py`、`check_grants_cover_all_tables.py`、`check_merge_guard.py`、`mypy`、`ruff`、`eslint`、`vue-tsc`、`vite build`（`mock` / `real`）及 15173 全站真机浏览器复验。
 
-- **全周期收官状态（`Stage 1`–`Stage 11` 全部完成）：**
-  - **后端全量（535 / 535 接口 · 201 张业务表 · 迁移链头 `0065_p5_hr_office_crm_ads_im`）**：完成 P0–P5 全部领域服务、`21 角色×AI` 矩阵、三路径一致性、AI 防护与字段/密文表隔离；完成 `iam.py` 类型清债（0 忽略标记）与 `web/app.py` 历史 Jinja 受控收口 + `lifespan` 消警，以及 `ads/service.py` `AdCampaign EntityVersion` 乐观锁同步修复。
-  - **前端全量（237 个有效页面 · 27 个 `STAGE11_REAL_MODULES` · 27 处契约收齐）**：完成 `Stage 2`/`4`/`6`/`9`/`11` 全站点真实 API 双轨适配与 `gap-d` `*Cents → *AmountMinor` 迁移；经 `verify_fe_real_p0p1`～`verify_fe_real_p5` 隔离端口 `mock / real` 双跑全绿，同时保持默认 `VITE_API_MODE=mock` 零回归。
+- **全周期收官状态（`Stage 1`–`Stage 11` + 企业级全规模演示与全站白话化体验收口）：**
+  - **后端全量（535 / 535 接口 · 201 张业务表 · 迁移链头 `0065_p5_hr_office_crm_ads_im`）**：完成 P0–P5 全部领域服务、`21 角色×AI` 矩阵、三路径一致性、AI 防护与字段/密文表隔离；完成 `iam.py` 类型清债、`web/app.py` 历史 Jinja 受控收口与 SPA 托管、`ActionDispatcher` 锁后版本当前读加固、企业级全规模演示种子补齐（60 SKU / 15 客户 / 8 库存预警等完整业务链）以及 AI 助手 `auto` 模型自动优选（`resolve_live_model_id`）与去技术黑话提示词收敛。
+  - **前端全量（237 个有效页面 · 27 个 `STAGE11_REAL_MODULES` · 27 处契约收齐）**：完成全站零裸 UUID 渲染（品牌/类目/店铺/仓库/人员/部门/审批/异常原因等全部解析为业务可读名称或编号）、去计算机黑话与中文状态/单位/筛选项/分页汉化、`FormDrawer` 确认与 `type="button"` 修复、AI 助手底部模型选择弹出层与上下文零 UUID 展示修复，并通过 `mock / real` 双构建及 15173 单端口真机全战区（首页审批、商品库存、采销物流 CRM、财务费控、P5 扩展域、审计管理与 AI 助手）复验全绿。
 - **MySQL 8.4 挂账项**：按 2026-11-27 拍板（D4 路径 B），本机未配置 `CROSSERP_MYSQL_TEST_URL` 或 `%TEMP%\cx-pw\backend\mysql84\test-url.txt`，全周期以隔离 SQLite 全套门禁验收放行，`Stage 1`–`Stage 11` MySQL 8.4 库级迁移往返与 `-m db` 实测继续记为「未验证（待专用服务器部署就绪后补验）」。
 - **工作树状态**：各阶段临时开发工作树已全部随审拆除，零遗留工作树；严禁触碰 `~/.crosserp/`。
 
@@ -195,6 +195,7 @@ CrossERP 是面向中国境内主体、做出口跨境电商的智能体 ERP：�
 75. Stage 11（2026-11-29，`FE-P5-FINAL` 全项目收官）：完成 `STAGE11_REAL_MODULES` 全站 **27 模块**与剩余 **39 页**（HR `HR01–HR12`、Office `AM01–AM05`、CRM `R01–R14`、Ads `AD01–AD04`、IM `W08`/`SYS19`/`SYS20` 与 `D05` `'win-opportunity'`）切换，收齐 08 第 6 节最后 3 处契约调整（`#7`、`#8`、`#20`）与 `gap-d` 全部 12 个 `*Cents → *AmountMinor: Minor` 迁移，累计达成前端 **237 个有效页面 / 535 个 `/api/v1` 接口**真实双轨适配并保持默认 `VITE_API_MODE=mock` 零回归；双跑联调中定位并根治 `src/crosserp/ads/service.py` 导入建活动与 `EntityVersion` 版本错位缺陷；完成技术债清零（移除 `src/crosserp/api/routers/iam.py` 顶部 `# mypy: ignore-errors` / `# ruff: noqa`、`src/crosserp/web/app.py` 升级 `lifespan` 消警并增设 `CROSSERP_LEGACY_JINJA_ENABLED` 受控收口开关与 `CROSSERP_FRONTEND_DIST_DIR` SPA 托管、更新过时文档），并在全仓终极回归中定位并收口 [test_p1_three_paths.py](../tests/api/test_p1_three_paths.py) 与 P3 `/api/v1/finance/` 路由模块的前缀盘点边界重叠；经 [verify_fe_real_p5.py](../scripts/verify_fe_real_p5.py)（端口 `18135/18136`）、`ruff`/`mypy`/`check_api_contract`/`check_grants_cover_all_tables`/`check_merge_guard` 与四路全仓 `pytest` 终极回归全绿收官（MySQL 8.4 继续按 D4 路径 B 挂账待专用服务器部署就绪后补验）。
 76. 2026-12-01（模型接入表单与真实 LLM 工具传参）：开放 `/agent/deerflow`（[AgentSetupPage.vue](../frontend/src/views/agent/AgentSetupPage.vue)）可视化模型配置与连通性测试表单（含阿里云百炼 Token Plan 北京专属地址快捷预设、密钥只写不回显），并在 [worker_adapter.py](../src/crosserp/agent/worker_adapter.py) OpenAI `/chat/completions` 请求体中补齐内置查库/预演工具 `tools` Schema 与系统提示词，使页面填入真实 API Key 后即可流式对话并自动触发工具查库。
 77. 2026-12-01（登录首页提速、去技术词与远端模型下拉）：重构 [IAMService.current_permissions](../src/crosserp/iam/service.py) 为单次查库内存判定并优化 [_platform_common.py](../src/crosserp/api/routers/_platform_common.py)，消除登录与首页 ~250 次 N+1 查询瓶颈；扩展 `POST /api/v1/agent/model-config/test` 支持拉取远端 `/models` 列表，重排 [AgentSetupPage.vue](../frontend/src/views/agent/AgentSetupPage.vue) 将模型下拉选框置於 API Key 下方，清理界面及导航中的 `DeerFlow` 等内部技术词，并以单端口 FastAPI 静态产物托管提速页面响应，同步在 [app.py](../src/crosserp/web/app.py) 为 SPA 挂载模式适配放行 Vuetify 动态主题样式与 SVG `data:` 图标遮罩的 CSP 响应头（保留历史 Jinja 模式下严格的 `default-src 'self'`）。
+78. 2026-12-02（企业级全规模演示数据、全站去裸 UUID 白话化、AI 模型自动优选与并发版本当前读加固）：修复并扩展 [realistic_seed.py](../src/crosserp/demo/realistic_seed.py) 契约与全规模跨模块关联样本数据；在 [deerflow_engine.py](../src/crosserp/agent/deerflow_engine.py) 与 [worker_adapter.py](../src/crosserp/agent/worker_adapter.py) 增加 `resolve_live_model_id` 处理 `auto` 模型优选并清理面向文员的技术黑话提示词；在 [dispatcher.py](../src/crosserp/platform/dispatcher.py) 增加 `_locked_current_version` 在审计写锁后执行最新版本号当前读，消除同一会话并发流式写 `EntityVersion` 唯一键冲突；全站前端按 6 大战区真机验收清零裸 UUID、英文枚举与技术黑话，完成 [ChatMessageForm.vue](../frontend/src/views/apps/chat/ChatMessageForm.vue) 模型下拉弹出层（`zIndex: 3200`）与 [AssistantDrawer.vue](../frontend/src/components/biz/AssistantDrawer.vue) 上下文纯中文展示及列表联动刷新，并经 `mock`/`real` 双构建与 15173 真机复验全绿。
 
 ## 8. 更新规则
 

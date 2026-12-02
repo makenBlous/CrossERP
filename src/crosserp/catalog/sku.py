@@ -184,6 +184,15 @@ def change_status(
     }
 
 
+def _normalize_catalog_lookup_row(item: dict[str, Any]) -> dict[str, Any]:
+    """将 SQLite 下 32 位 hex CAST UUID 统一规范为标准 36 位带连字符 UUID."""
+    if item["kind"] in {"category", "brand", "store"}:
+        canonical_id = str(UUID(str(item["id"])))
+        item["id"] = canonical_id
+        item["value"] = canonical_id
+    return item
+
+
 def list_lookups(
     session: Session,
     principal: Principal,
@@ -245,7 +254,7 @@ def list_lookups(
         session.execute(statement.offset((page - 1) * page_size).limit(page_size)).mappings().all()
     )
     return {
-        "items": [dict(row) for row in rows],
+        "items": [_normalize_catalog_lookup_row(dict(row)) for row in rows],
         "page": page,
         "pageSize": page_size,
         "total": int(total),

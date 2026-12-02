@@ -4,6 +4,7 @@ import { submitAgentSuggestion } from '@/api/workflows'
 import ListPage from '@/components/biz/ListPage.vue'
 import PermissionGate from '@/components/biz/PermissionGate.vue'
 import StatusChip from '@/components/biz/StatusChip.vue'
+import { statusLabel } from '@/config/status'
 import type { AlertRow } from '@/types/domain'
 
 const { t } = useI18n({ useScope: 'global' })
@@ -42,7 +43,10 @@ const columns = computed(() => [
 const filters = computed(() => [{
   key: 'kind',
   label: t('inventory.alert'),
-  items: [...new Set(rows.value.map(item => item.kind))].map(name => ({ title: name, value: name })),
+  items: [...new Set(rows.value.map(item => item.kind))].map(name => ({
+    title: statusLabel('stock_alert', name, 'zh-CN'),
+    value: name,
+  })),
 }])
 
 async function suggest(row: AlertRow) {
@@ -90,7 +94,13 @@ async function suggest(row: AlertRow) {
       <template #item.kind="{ item }">
         <StatusChip
           domain="stock_alert"
-          :value="item.kind === 'stockout' ? 'stockout' : 'low'"
+          :value="item.kind"
+        />
+      </template>
+      <template #item.status="{ item }">
+        <StatusChip
+          domain="stock_alert"
+          :value="item.status"
         />
       </template>
       <template #item.actions="{ item }">

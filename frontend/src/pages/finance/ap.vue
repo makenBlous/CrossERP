@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { fetchAp, fetchApAging } from '@/api/finance'
+import { isUuidLike } from '@/api/_lookup-resolver'
 import KpiCard from '@/components/KpiCard.vue'
 import MoneyText from '@/components/biz/MoneyText.vue'
+import { statusLabel } from '@/config/status'
 import FinanceTablePage, { type FinanceRow } from '@/views/finance/FinanceTablePage.vue'
 
 const rows = ref<Awaited<ReturnType<typeof fetchAp>>>([])
@@ -26,7 +28,10 @@ const columns = [{ key: 'id', title: '应付编号' }, { key: 'supplier', title:
     subtitle="供应商、货代未付款金额与账龄。"
     :rows="rows as unknown as FinanceRow[]"
     :columns="columns"
-    :filters="[{ key: 'supplier', label: '供应商', items: [...new Set(rows.map(row => ({ title: row.supplier, value: row.supplier })))] }, { key: 'status', label: '状态', items: [...new Set(rows.map(row => ({ title: row.status, value: row.status })))] }]"
+    :filters="[
+      { key: 'supplier', label: '供应商', items: [...new Set(rows.map(row => row.supplier))].map(name => ({ title: name, value: name })) },
+      { key: 'status', label: '状态', items: [...new Set(rows.map(row => row.status))].map(s => ({ title: statusLabel('ap_item', s, 'zh-CN'), value: s })) },
+    ]"
     date-key="dueAt"
   >
     <template #widgets>
@@ -57,7 +62,10 @@ const columns = [{ key: 'id', title: '应付编号' }, { key: 'supplier', title:
         </VCol>
       </VRow>
     </template>
-    ><template #item.amountDisplay="{ item }">
+    <template #item.id="{ item }">
+      {{ isUuidLike(item.id) ? `AP-${String(item.id).replace(/-/g, '').slice(0, 8).toUpperCase()}` : item.id }}
+    </template>
+    <template #item.amountDisplay="{ item }">
       <MoneyText
         :amount="Number(item.amount)"
         :currency="item.currency as any"

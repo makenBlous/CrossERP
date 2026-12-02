@@ -97,7 +97,7 @@ async function saveEdit() {
                         variant="text"
                         @click="edit(type, index)"
                       >
-                        {{ t('common.edit') }}
+                        {{ t('common.edit') === 'common.edit' ? '编辑' : t('common.edit') }}
                       </VBtn>
                     </template>
                   </VListItem>

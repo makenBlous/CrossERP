@@ -83,8 +83,8 @@ def test_realistic_seed_five_stores_profit_recon_and_friendly_approvals(
     with Session(engine) as session, session.begin():
         stores = list(session.scalars(select(Store)))
         assert len(stores) == 5
-        assert session.scalar(select(func.count()).select_from(Sku)) == 12
-        assert session.scalar(select(func.count()).select_from(Approval)) == 2
+        assert session.scalar(select(func.count()).select_from(Sku)) == 60
+        assert session.scalar(select(func.count()).select_from(Approval)) == 8
         assert verify_chain(session).ok is True
 
         profit_store_ids = set(session.scalars(select(ProfitSnapshot.store_id)))
@@ -105,7 +105,7 @@ def test_realistic_seed_five_stores_profit_recon_and_friendly_approvals(
         resp = client.get("/api/v1/approvals")
         assert resp.status_code == 200
         items = resp.json()["items"]
-        assert len(items) == 2
+        assert len(items) == 8
         for item in items:
             assert item["title"] not in {"PurchaseOrder", "AgentSuggestion"}
             assert "审批" in item["title"] or "申请" in item["title"]
@@ -383,7 +383,7 @@ def test_fuzzy_crud_across_all_business_domains_and_permissions(
 
         # 8. CRM 查询与新建/更新/停用
         crm_data, _ = query_crm(session, q=None, limit=10)
-        assert len(crm_data["customers"]) == 3
+        assert len(crm_data["customers"]) == 10
         cust_add, _ = execute_controlled_action(
             session,
             catalog=catalog,

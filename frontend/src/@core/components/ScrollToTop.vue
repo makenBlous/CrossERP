@@ -32,9 +32,9 @@ const scrollToTop = () => {
 .scroll-to-top {
   position: fixed !important;
 
-  // To keep button on top of v-layout. E.g. Email app
+  // 位于右下角 AI 助手悬浮球上方，避免按钮重叠遮挡
   z-index: 999;
-  inset-block-end: 5%;
-  inset-inline-end: 25px;
+  inset-block-end: 92px;
+  inset-inline-end: 26px;
 }
 </style>

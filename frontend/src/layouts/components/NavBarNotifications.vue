@@ -1,83 +1,118 @@
 <script lang="ts" setup>
 import type { Notification } from '@layouts/types'
+import { fetchInboxNotifications, markInboxNotificationRead } from '@/api/gap-e'
+import { formatNotificationKind, formatShortTime } from '@/utils/friendly-labels'
 
-import avatar3 from '@images/avatars/avatar-3.png'
-import avatar4 from '@images/avatars/avatar-4.png'
-import avatar5 from '@images/avatars/avatar-5.png'
-import paypal from '@images/cards/paypal-rounded.png'
+const router = useRouter()
+const isRealApi = import.meta.env.VITE_API_MODE === 'real'
 
-const notifications = ref<Notification[]>([
-  {
-    id: 1,
-    img: avatar4,
-    title: 'Congratulation Flora! 🎉',
-    subtitle: 'Won the monthly best seller badge',
-    time: 'Today',
-    isSeen: true,
-  },
-  {
-    id: 2,
-    text: 'Tom Holland',
-    title: 'New user registered.',
-    subtitle: '5 hours ago',
-    time: 'Yesterday',
-    isSeen: false,
-  },
-  {
-    id: 3,
-    img: avatar5,
-    title: 'New message received 👋🏻',
-    subtitle: 'You have 10 unread messages',
-    time: '11 Aug',
-    isSeen: true,
-  },
-  {
-    id: 4,
-    img: paypal,
-    title: 'PayPal',
-    subtitle: 'Received Payment',
-    time: '25 May',
-    isSeen: false,
-    color: 'error',
-  },
-  {
-    id: 5,
-    img: avatar3,
-    title: 'Received Order 📦',
-    subtitle: 'New order received from john',
-    time: '19 Mar',
-    isSeen: true,
-  },
-])
+const notifications = ref<Notification[]>([])
+const realIdMap = new Map<number, string>()
+const hrefMap = new Map<number, string>()
+
+async function loadRealNotifications() {
+  try {
+    const items = await fetchInboxNotifications()
+
+    realIdMap.clear()
+    hrefMap.clear()
+    notifications.value = items.slice(0, 15).map((item, idx) => {
+      const numericId = idx + 1
+
+      realIdMap.set(numericId, item.id)
+      if (item.href)
+        hrefMap.set(numericId, item.href)
+
+      const kindStr = String(item.type)
+
+      return {
+        id: numericId,
+        icon: kindStr === 'approval' ? 'tabler-checkbox' : (kindStr === 'alert' ? 'tabler-alert-triangle' : 'tabler-bell'),
+        color: kindStr === 'alert' ? 'warning' : 'primary',
+        title: item.title,
+        subtitle: item.detail || formatNotificationKind(item.type),
+        time: formatShortTime(item.at),
+        isSeen: item.isRead,
+      }
+    })
+  }
+  catch {
+    notifications.value = []
+  }
+}
+
+onMounted(() => {
+  if (isRealApi) {
+    loadRealNotifications()
+
+    return
+  }
+
+  notifications.value = [
+    {
+      id: 1,
+      icon: 'tabler-checkbox',
+      color: 'primary',
+      title: '待审批采购订单提醒',
+      subtitle: '有 2 笔采购单等待审批确认',
+      time: '今天',
+      isSeen: false,
+    },
+    {
+      id: 2,
+      icon: 'tabler-alert-triangle',
+      color: 'warning',
+      title: '安全库存预警',
+      subtitle: '美西仓 3 款重点商品库存低于安全线',
+      time: '1 小时前',
+      isSeen: true,
+    },
+  ]
+})
 
 const removeNotification = (notificationId: number) => {
-  notifications.value.forEach((item, index) => {
-    if (notificationId === item.id)
-      notifications.value.splice(index, 1)
-  })
+  notifications.value = notifications.value.filter(item => item.id !== notificationId)
 }
 
-const markRead = (notificationId: number[]) => {
+const markRead = async (notificationIds: number[]) => {
+  for (const id of notificationIds) {
+    const target = notifications.value.find(item => item.id === id)
+    if (target && !target.isSeen) {
+      target.isSeen = true
+
+      const realId = realIdMap.get(id)
+      if (isRealApi && realId) {
+        try {
+          await markInboxNotificationRead(realId)
+        }
+        catch {
+          // 忽略单条失败
+        }
+      }
+    }
+  }
+}
+
+const markUnRead = (notificationIds: number[]) => {
   notifications.value.forEach(item => {
-    notificationId.forEach(id => {
-      if (id === item.id)
-        item.isSeen = true
-    })
+    if (notificationIds.includes(item.id))
+      item.isSeen = false
   })
 }
 
-const markUnRead = (notificationId: number[]) => {
-  notifications.value.forEach(item => {
-    notificationId.forEach(id => {
-      if (id === item.id)
-        item.isSeen = false
-    })
-  })
-}
-
-const handleNotificationClick = (notification: Notification) => {
+const handleNotificationClick = async (notification: Notification) => {
   if (!notification.isSeen)
-    markRead([notification.id])
+    await markRead([notification.id])
+
+  const href = hrefMap.get(notification.id)
+  if (href)
+    await router.push(href)
+  else
+    await router.push('/notifications')
+}
+
+const viewAll = () => {
+  router.push('/notifications')
 }
 </script>
 
@@ -88,5 +123,6 @@ const handleNotificationClick = (notification: Notification) => {
     @read="markRead"
     @unread="markUnRead"
     @click:notification="handleNotificationClick"
+    @view-all="viewAll"
   />
 </template>

@@ -2,18 +2,11 @@
 import { fetchIssues } from '@/api/finance'
 import ListPage from '@/components/biz/ListPage.vue'
 import MoneyText from '@/components/biz/MoneyText.vue'
-import type { IssueCode, IssueRow } from '@/types/domain'
+import type { IssueRow } from '@/types/domain'
 
 const { t } = useI18n({ useScope: 'global' })
 const router = useRouter()
 const rows = ref<IssueRow[]>([])
-
-const codes: IssueCode[] = [
-  'DUPLICATE_ROW',
-  'UNKNOWN_FEE_TYPE',
-  'SETTLEMENT_UNBALANCED',
-  'AMOUNT_MISMATCH',
-]
 
 onMounted(async () => {
   rows.value = await fetchIssues()
@@ -47,11 +40,49 @@ function severityColor(value: IssueRow['severity']) {
   return 'info'
 }
 
+const issueCodeZh: Record<string, string> = {
+  NOT_IN_ERP: '结算有而订单表缺失',
+  NOT_IN_SETTLEMENT: '订单超期未结算',
+  QTY_MISMATCH: '数量不一致',
+  AMOUNT_MISMATCH: '订单与结算金额不一致',
+  SKU_UNMAPPED: '平台商品未映射',
+  COST_MISSING: '缺少商品采购成本',
+  FX_MISSING: '缺少当期折算汇率',
+  CURRENCY_MISMATCH: '单据币种不一致',
+  DUPLICATE_ROW: '文件内重复记录',
+  REFUND_WITHOUT_ORDER: '有退款无原订单',
+  UNKNOWN_FEE_TYPE: '未识别费用或交易类型',
+  SETTLEMENT_UNBALANCED: '结算单自身收支不平',
+  PARSE_ERROR: '行内容解析异常',
+  FEE_OVERCHARGE: '物流或平台费偏高',
+  SETTLEMENT_DELAYED: '延后至下期结算',
+  CHARGEBACK: '买家拒付争议',
+  PARTIAL_REFUND: '订单部分退款提示',
+  DUPLICATE_SETTLEMENT: '跨结算单重复收款',
+  MISSING_COLUMN: '缺失必填表头列',
+  UNKNOWN_COLUMN: '未映射扩展列',
+  UNKNOWN_STORE: '未匹配店铺',
+  UNKNOWN_SKU: '未匹配内部货号',
+  UNKNOWN_CURRENCY: '未知币种',
+  INVALID_AMOUNT: '金额格式异常',
+  INVALID_DATE: '日期格式异常',
+  UNMATCHED_ORDER: '未找到对应订单',
+  UNMATCHED_SHIPMENT: '未找到对应物流单',
+  ORDER_NOT_FOUND: '未找到对应订单',
+  REFUND_EXCEEDS_SALE: '退款超过原订单金额',
+  FX_RATE_MISSING: '缺少当期折算汇率',
+  MISSING_SKU_COST: '缺少商品成本价',
+  NEGATIVE_INVENTORY: '库存扣减为负',
+}
+
 const filters = computed(() => [
   {
     key: 'code',
     label: t('issues.code'),
-    items: codes.map(code => ({ title: code, value: code })),
+    items: [...new Set(rows.value.map(item => String(item.code)))].map(code => ({
+      title: issueCodeZh[code] ?? code,
+      value: code,
+    })),
   },
   {
     key: 'severity',
@@ -110,6 +141,9 @@ const filters = computed(() => [
           />
         </VCol>
       </VRow>
+    </template>
+    <template #item.code="{ item }">
+      {{ issueCodeZh[String(item.code)] ?? item.code }}
     </template>
     <template #item.severity="{ item }">
       <VChip

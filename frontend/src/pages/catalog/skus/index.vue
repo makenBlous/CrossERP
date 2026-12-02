@@ -124,7 +124,7 @@ function startEdit(row: SkuListRow) {
   Object.assign(form, {
     internalSku: row.internalSku,
     title: row.title,
-    titleEn: '',
+    titleEn: row.titleEn ?? '',
     brandId: brands.value.find(item => item.label === row.brandName)?.id ?? '',
     categoryId: categories.value.find(item => item.label === row.categoryName)?.id ?? '',
   })

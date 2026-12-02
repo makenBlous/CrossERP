@@ -25,6 +25,12 @@ const emit = defineEmits<{
 const model = defineModel<string>({ required: true })
 const selectedModel = defineModel<string>('selectedModel', { default: '' })
 const files = defineModel<File[]>('files', { default: () => [] })
+
+const modelSelectItems = computed(() => props.modelOptions.map(item => ({
+  title: item === 'auto' ? '自动优选模型' : item,
+  value: item,
+})))
+
 const inputMinHeight = ref(40)
 const inputResizing = ref(false)
 
@@ -269,10 +275,11 @@ function applyQuickPrompt(promptText: string) {
         >
           <VSelect
             v-model="selectedModel"
-            :items="modelOptions"
+            :items="modelSelectItems"
             :loading="modelLoading"
             :disabled="disabled || loading"
             :data-testid="modelTestId"
+            :menu-props="{ zIndex: 3200, location: 'top start', maxHeight: 280 }"
             density="compact"
             variant="solo-filled"
             flat

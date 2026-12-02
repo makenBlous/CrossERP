@@ -12,6 +12,7 @@ interface Emit {
   (e: 'unread', value: number[]): void
   (e: 'remove', value: number): void
   (e: 'click:notification', value: Notification): void
+  (e: 'viewAll'): void
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -70,7 +71,7 @@ const toggleReadUnread = (isSeen: boolean, Id: number) => {
         <!-- 👉 Header -->
         <VCardItem class="notification-section">
           <VCardTitle class="text-h6">
-            Notifications
+            站内通知
           </VCardTitle>
 
           <template #append>
@@ -80,7 +81,7 @@ const toggleReadUnread = (isSeen: boolean, Id: number) => {
               color="primary"
               class="me-2"
             >
-              {{ totalUnseenNotifications }} New
+              {{ totalUnseenNotifications }} 条未读
             </VChip>
             <IconBtn
               v-show="props.notifications.length"
@@ -97,7 +98,7 @@ const toggleReadUnread = (isSeen: boolean, Id: number) => {
                 activator="parent"
                 location="start"
               >
-                {{ !isAllMarkRead ? 'Mark all as unread' : 'Mark all as read' }}
+                {{ !isAllMarkRead ? '全部标为未读' : '全部标为已读' }}
               </VTooltip>
             </IconBtn>
           </template>
@@ -186,7 +187,7 @@ const toggleReadUnread = (isSeen: boolean, Id: number) => {
               class="text-center text-medium-emphasis"
               style="block-size: 56px;"
             >
-              <VListItemTitle>No Notification Found!</VListItemTitle>
+              <VListItemTitle>暂无新通知</VListItemTitle>
             </VListItem>
           </VList>
         </PerfectScrollbar>
@@ -201,8 +202,9 @@ const toggleReadUnread = (isSeen: boolean, Id: number) => {
           <VBtn
             block
             size="small"
+            @click="emit('viewAll')"
           >
-            View All Notifications
+            查看全部通知
           </VBtn>
         </VCardText>
       </VCard>

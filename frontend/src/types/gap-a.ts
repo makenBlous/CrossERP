@@ -31,6 +31,7 @@ export interface ExpenseClaimLine {
 
 export interface ExpenseClaim {
   id: string
+  docNo?: string
   claimantId?: string
   identityStatus?: 'resolved' | 'needs_manual_repair'
   claimant: string
@@ -50,6 +51,7 @@ export interface ExpenseClaim {
 
 export interface EmployeeLoan {
   id: string
+  docNo?: string
   claimantId?: string
   identityStatus?: 'resolved' | 'needs_manual_repair'
   claimant: string
@@ -66,6 +68,7 @@ export interface EmployeeLoan {
 
 export interface TravelRequest {
   id: string
+  docNo?: string
   claimantId?: string
   identityStatus?: 'resolved' | 'needs_manual_repair'
   claimant: string

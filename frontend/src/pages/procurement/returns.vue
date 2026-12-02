@@ -6,6 +6,7 @@ import MoneyText from '@/components/biz/MoneyText.vue'
 import PermissionGate from '@/components/biz/PermissionGate.vue'
 import RecordDrawer from '@/components/biz/RecordDrawer.vue'
 import StatusChip from '@/components/biz/StatusChip.vue'
+import { statusLabel } from '@/config/status'
 import { useConfirm } from '@/composables/useConfirm'
 import type { PurchaseReturnRow, SupplyLookups } from '@/types/domain'
 import { moneyText, requiredText } from '@core/utils/validators'
@@ -52,7 +53,10 @@ const columns = computed(() => [
 const filters = computed(() => [{
   key: 'status',
   label: t('common.status'),
-  items: [...new Set(rows.value.map(item => item.status))].map(name => ({ title: name, value: name })),
+  items: [...new Set(rows.value.map(item => item.status))].map(name => ({
+    title: statusLabel('purchase_return', name, 'zh-CN'),
+    value: name,
+  })),
 }])
 
 function startCreate() {

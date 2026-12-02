@@ -1,3 +1,4 @@
+import { UuidLookupMap, isUuidLike, normalizeUuidKey, resolveLabelOrFallback, resolveLookupBundle } from '@/api/_lookup-resolver'
 import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, database, delay, getRealPermissionSnapshot } from '@/api/mock-client'
 import { projectOnHand } from '@/mocks/project'
@@ -200,10 +201,21 @@ function toBackendWarehouseKind(kind: WarehouseKind): string {
   return kind === 'fba' ? 'FBA' : kind
 }
 
+function formatWarehouseCode(row: BackendWarehouse): string {
+  const owner = row.owner?.trim() ?? ''
+  if (/^WH-[A-Z0-9-]+$/.test(owner))
+    return owner
+
+  const country = (row.country || 'CN').trim().toUpperCase().slice(0, 4) || 'CN'
+  const shortId = row.id.replace(/-/g, '').slice(0, 4).toUpperCase() || '0001'
+
+  return `WH-${country}-${shortId}`
+}
+
 function mapWarehouseRow(row: BackendWarehouse): WarehouseRow {
   return {
     id: row.id,
-    code: row.owner && row.owner.trim().length > 0 ? row.owner.trim() : row.name,
+    code: formatWarehouseCode(row),
     name: row.name,
     kind: normalizeDisplayKind(row.kind),
     country: row.country,
@@ -214,7 +226,7 @@ function mapWarehouseRow(row: BackendWarehouse): WarehouseRow {
 function mapWarehouseEntity(row: BackendWarehouse): Warehouse {
   return {
     id: row.id,
-    code: row.owner && row.owner.trim().length > 0 ? row.owner.trim() : row.name,
+    code: formatWarehouseCode(row),
     name: row.name,
     kind: normalizeWarehouseKind(row.kind),
     country: row.country,
@@ -223,8 +235,8 @@ function mapWarehouseEntity(row: BackendWarehouse): Warehouse {
   }
 }
 
-async function loadWarehouseMap(): Promise<Map<string, BackendWarehouse>> {
-  const map = new Map<string, BackendWarehouse>()
+async function loadWarehouseMap(): Promise<UuidLookupMap<BackendWarehouse>> {
+  const map = new UuidLookupMap<BackendWarehouse>()
   if (!canAttemptAuxRead('warehouse:read'))
     return map
 
@@ -234,7 +246,7 @@ async function loadWarehouseMap(): Promise<Map<string, BackendWarehouse>> {
       map.set(row.id, row)
   }
   catch {
-    // 无仓库读取权限或临时读取失败时回退为仓库 ID 展示
+    // 无仓库读取权限或临时读取失败时使用通用中文占位展示
   }
 
   return map
@@ -313,7 +325,7 @@ function mapInventoryDocDetail(
     toWarehouseName,
     status: doc.status,
     remark: '',
-    createdBy: '',
+    createdBy: '系统单据',
     createdAt: doc.updatedAt.slice(0, 10),
     lineSummary: (doc.lines ?? []).map(line => `${line.internalSku} × ${line.qty}`).join('；'),
     lines,
@@ -351,7 +363,7 @@ function mapStockCountDetail(
     toWarehouseName: '',
     status: count.status,
     remark: '',
-    createdBy: '',
+    createdBy: '系统单据',
     createdAt: count.updatedAt.slice(0, 10),
     lineSummary: (count.lines ?? []).map(line => `${line.internalSku} × ${line.bookQty}`).join('；'),
     lines,
@@ -456,9 +468,9 @@ export async function fetchOnHand(): Promise<{ rows: OnHandRow[]; totals: Invent
       grouped.set(item.internalSku, bucket)
     }
 
-    const wh = warehouseMap.get(item.warehouseId)
+    const wh = warehouseMap.get(normalizeUuidKey(item.warehouseId))
     const kind = normalizeWarehouseKind(wh?.kind ?? 'domestic')
-    const whLabel = wh?.name ?? item.warehouseId
+    const whLabel = wh?.name ?? '默认仓库'
     const qty = item.available
 
     if (kind === 'fba') {
@@ -627,7 +639,7 @@ export async function fetchBalances(kind?: 'fba' | 'overseas' | 'domestic'): Pro
 
   const mapped = balances.map((item): BalanceRow => {
     const normalizedKind = normalizeDisplayKind(item.warehouseKind)
-    const warehouseName = warehouseMap.get(item.warehouseId)?.name ?? item.warehouseId
+    const warehouseName = warehouseMap.get(normalizeUuidKey(item.warehouseId))?.name ?? '默认仓库'
     const title = skuMap.get(item.internalSku)?.title ?? item.internalSku
 
     return {
@@ -651,6 +663,34 @@ export async function fetchBalances(kind?: 'fba' | 'overseas' | 'domestic'): Pro
   return mapped.filter(item => item.kind === kind)
 }
 
+const MOVEMENT_REASON_ZH: Record<string, string> = {
+  purchase_receipt: '采购收货入库',
+  sales_order: '销售订单出库',
+  sales_return: '销售退货入库',
+  purchase_return: '采购退货出库',
+  stock_doc: '库存单据变动',
+  inbound: '采购入库',
+  outbound: '出库发货',
+  transfer: '仓库调拨',
+  stock_count: '盘点盈亏调整',
+  manual_adjust: '手工库存调整',
+  shipment: '头程物流出库',
+}
+
+function formatMovementReason(refType: string): string {
+  const key = refType.trim().toLowerCase()
+
+  return MOVEMENT_REASON_ZH[key] ?? (refType.trim() || '库存变动')
+}
+
+function formatMovementRefNo(refId: string): string {
+  const trimmed = refId.trim()
+  if (!trimmed)
+    return '—'
+
+  return isUuidLike(trimmed) ? `DOC-${trimmed.replace(/-/g, '').slice(0, 8).toUpperCase()}` : trimmed
+}
+
 // 真实接口: GET /api/v1/inventory/movements
 export async function fetchMovements(): Promise<MovementRow[]> {
   if (!isRealModule('inv')) {
@@ -660,23 +700,28 @@ export async function fetchMovements(): Promise<MovementRow[]> {
     return projectMovements(database().db)
   }
 
-  const [movements, warehouseMap] = await Promise.all([
+  const [movements, warehouseMap, lookups] = await Promise.all([
     fetchAllPages<BackendMovementItem>('/api/v1/inventory/movements'),
     loadWarehouseMap(),
+    resolveLookupBundle(['users']),
   ])
 
-  return movements.map(item => ({
-    id: item.id,
-    occurredAt: item.postedAt.slice(0, 10),
-    warehouseName: warehouseMap.get(item.warehouseId)?.name ?? item.warehouseId,
-    internalSku: item.internalSku,
-    qtyDelta: item.qtyDelta,
-    inTransitDelta: 0,
-    reason: item.refType,
-    refType: item.refType,
-    refId: item.refId,
-    createdBy: '',
-  }))
+  return movements.map(item => {
+    const rawActor = (item as unknown as Record<string, unknown>).createdBy
+
+    return {
+      id: item.id,
+      occurredAt: item.postedAt.slice(0, 10),
+      warehouseName: warehouseMap.get(normalizeUuidKey(item.warehouseId))?.name ?? '默认仓库',
+      internalSku: item.internalSku,
+      qtyDelta: item.qtyDelta,
+      inTransitDelta: 0,
+      reason: formatMovementReason(item.refType),
+      refType: item.refType,
+      refId: formatMovementRefNo(item.refId),
+      createdBy: resolveLabelOrFallback(lookups.users, rawActor, undefined, '系统自动记账'),
+    }
+  })
 }
 
 // 真实接口: GET /api/v1/inventory/docs?docType= 或 GET /api/v1/inventory/counts
@@ -974,7 +1019,7 @@ export async function fetchAlerts(): Promise<AlertRow[]> {
   return alerts.map(item => ({
     id: item.id,
     warehouseId: item.warehouseId,
-    warehouseName: warehouseMap.get(item.warehouseId)?.name ?? item.warehouseId,
+    warehouseName: warehouseMap.get(normalizeUuidKey(item.warehouseId))?.name ?? '默认仓库',
     internalSku: item.internalSku,
     kind: item.kind,
     threshold: item.thresholdQty ?? 0,

@@ -1,3 +1,10 @@
+import {
+  type LookupBundle,
+  isUuidLike,
+  normalizeUuidKey,
+  resolveLabelOrFallback,
+  resolveLookupBundle,
+} from '@/api/_lookup-resolver'
 import { httpRequest, isRealModule } from '@/api/http'
 import { assertPermission, canPermission, database, delay, readMock } from '@/api/mock-client'
 import { accountsPayablePermissionKey } from '@/config/permissions'
@@ -196,17 +203,30 @@ async function getDetailOrNull<T>(path: string, query?: Record<string, string | 
   }
 }
 
-function mapProfitRow(raw: unknown): ProfitRow {
+function resolveStoreDisplay(bundle: LookupBundle | undefined, storeId: string, rawStoreName?: unknown): string {
+  const meta = bundle?.stores.get(storeId)
+  if (meta)
+    return meta.displayName
+
+  const explicit = typeof rawStoreName === 'string' ? rawStoreName.trim() : ''
+  if (explicit)
+    return explicit
+
+  return storeId ? '默认店铺' : '—'
+}
+
+function mapProfitRow(raw: unknown, bundle?: LookupBundle): ProfitRow {
   const item = (isRecord(raw) ? raw : {}) as RawProfitItem
   const currency = asCurrencyCode(item.currency)
   const internalSku = String(item.internalSku ?? '')
   const storeId = String(item.storeId ?? '')
+  const skuTitle = bundle?.skuTitles.get(internalSku)
 
   return {
     sku: internalSku,
-    name: String(item.name ?? internalSku),
+    name: String(item.name ?? skuTitle ?? internalSku),
     storeId,
-    storeName: String(item.storeName ?? storeId),
+    storeName: resolveStoreDisplay(bundle, storeId, item.storeName),
     currency,
     revenue: toDisplay(moneyMinor(item.revenue), currency),
     platformFee: toDisplay(moneyMinor(item.fees), currency),
@@ -217,17 +237,18 @@ function mapProfitRow(raw: unknown): ProfitRow {
   }
 }
 
-function mapProfitSkuRow(raw: unknown): ProfitSkuRow {
+function mapProfitSkuRow(raw: unknown, bundle?: LookupBundle): ProfitSkuRow {
   const item = (isRecord(raw) ? raw : {}) as RawProfitItem
   const currency = asCurrencyCode(item.currency)
   const internalSku = String(item.internalSku ?? '')
   const storeId = String(item.storeId ?? '')
+  const skuTitle = bundle?.skuTitles.get(internalSku)
 
   return {
     sku: internalSku,
-    name: String(item.name ?? internalSku),
+    name: String(item.name ?? skuTitle ?? internalSku),
     storeId,
-    storeName: String(item.storeName ?? storeId),
+    storeName: resolveStoreDisplay(bundle, storeId, item.storeName),
     currency,
     revenue: moneyMinor(item.revenue),
     platformFee: moneyMinor(item.fees),
@@ -238,7 +259,7 @@ function mapProfitSkuRow(raw: unknown): ProfitSkuRow {
   }
 }
 
-function aggregateStoreProfits(items: RawProfitItem[]): StoreProfit[] {
+function aggregateStoreProfits(items: RawProfitItem[], bundle?: LookupBundle): StoreProfit[] {
   const grouped = new Map<string, {
     storeId: string
     storeName: string
@@ -253,11 +274,12 @@ function aggregateStoreProfits(items: RawProfitItem[]): StoreProfit[] {
 
   for (const item of items) {
     const storeId = String(item.storeId ?? '')
+    const normSid = normalizeUuidKey(storeId) || storeId
     const currency = asCurrencyCode(item.currency)
 
-    const current = grouped.get(storeId) ?? {
+    const current = grouped.get(normSid) ?? {
       storeId,
-      storeName: String(item.storeName ?? storeId),
+      storeName: resolveStoreDisplay(bundle, storeId, item.storeName),
       currency,
       revenue: 0,
       platformFee: 0,
@@ -273,7 +295,7 @@ function aggregateStoreProfits(items: RawProfitItem[]): StoreProfit[] {
     current.firstMile = addMinor(current.firstMile, moneyMinor(item.freight))
     current.cost = addMinor(current.cost, moneyMinor(item.cogs))
     current.profit = addMinor(current.profit, moneyMinor(item.profit))
-    grouped.set(storeId, current)
+    grouped.set(normSid, current)
   }
 
   return [...grouped.values()].map(entry => ({
@@ -289,7 +311,7 @@ function aggregateStoreProfits(items: RawProfitItem[]): StoreProfit[] {
   }))
 }
 
-function mapReconRun(raw: unknown): ReconRun {
+function mapReconRun(raw: unknown, bundle?: LookupBundle): ReconRun {
   const item = isRecord(raw) ? raw : {}
 
   const matched = typeof item.matched === 'number'
@@ -300,12 +322,16 @@ function mapReconRun(raw: unknown): ReconRun {
     ? item.unmatched
     : Math.max(0, (typeof item.groupsTotal === 'number' ? item.groupsTotal : 0) - matched)
 
+  const totalGroups = matched + unmatched
   const rateNumber = item.matchRate !== null && item.matchRate !== undefined ? Number(item.matchRate) : Number.NaN
-  const matchRate = Number.isFinite(rateNumber) ? Math.round(rateNumber * 10000) / 100 : 0
+
+  const matchRate = Number.isFinite(rateNumber)
+    ? Math.round(rateNumber * 10000) / 100
+    : (totalGroups > 0 ? Math.round((matched / totalGroups) * 10000) / 100 : 0)
 
   return {
     id: String(item.id ?? ''),
-    storeName: String(item.storeName ?? item.storeId ?? ''),
+    storeName: resolveStoreDisplay(bundle, String(item.storeId ?? ''), item.storeName),
     period: String(item.period ?? ''),
     matched,
     unmatched,
@@ -315,9 +341,9 @@ function mapReconRun(raw: unknown): ReconRun {
   }
 }
 
-function mapReconDetail(raw: unknown) {
+function mapReconDetail(raw: unknown, bundle?: LookupBundle) {
   const item = isRecord(raw) ? raw : {}
-  const base = mapReconRun(item)
+  const base = mapReconRun(item, bundle)
   const matches = Array.isArray(item.matches) ? item.matches : []
   const issueItems = Array.isArray(item.issueItems) ? item.issueItems : []
 
@@ -357,7 +383,7 @@ function mapReconDetail(raw: unknown) {
   }
 }
 
-function mapIssueRow(raw: unknown): IssueRow & {
+function mapIssueRow(raw: unknown, bundle?: LookupBundle): IssueRow & {
   storeId: string
   version: number
   resolutionNote: string | null
@@ -372,38 +398,47 @@ function mapIssueRow(raw: unknown): IssueRow & {
     : 'medium'
 
   const storeId = item.storeId ? String(item.storeId) : ''
-  const sourceFile = provenance.sourceFile ? String(provenance.sourceFile) : ''
+  const rawSourceFile = provenance.sourceFile ? String(provenance.sourceFile) : ''
+  const sourceFile = rawSourceFile.split(/[/\\]/).pop() ?? rawSourceFile
   const rowNo = provenance.rowNo !== undefined && provenance.rowNo !== null ? String(provenance.rowNo) : ''
-  const refNo = sourceFile ? (rowNo ? `${sourceFile}#${rowNo}` : sourceFile) : String(item.reconRunId ?? item.id ?? '')
+  const rawRefId = String(item.reconRunId ?? item.id ?? '')
+  const refNo = sourceFile ? (rowNo ? `${sourceFile}#${rowNo}` : sourceFile) : formatShortFinanceRef('ISS', rawRefId)
+  const rawSummary = String(item.summary ?? item.resolutionNote ?? '')
+
+  const cleanedSummary = rawSummary
+    .replace(/\{缺:[^}]+\}/g, '待核实明细')
+    .replace(/[a-z]:\\(?:[^\s"'，。；]+\\)+([^\s"'，。；]+)/gi, '$1')
+    .replace(/\/(?:Users|home|var|tmp|mnt|make)\/(?:[^\s"'，。；]+\/)+([^\s"'，。；]+)/g, '$1')
 
   return {
     id: String(item.id ?? ''),
     code: String(item.kind ?? item.code ?? '') as IssueCode,
     severity,
     storeId,
-    storeName: String(item.storeName ?? (storeId || '—')),
+    storeName: resolveStoreDisplay(bundle, storeId, item.storeName),
     refNo,
     amount: moneyMinor(item.amount),
     currency: moneyCurrency(item.amount, 'USD'),
     status: String(item.status ?? 'open'),
-    summary: String(item.summary ?? item.resolutionNote ?? ''),
+    summary: cleanedSummary,
     version: typeof item.version === 'number' ? item.version : 0,
     resolutionNote: typeof item.resolutionNote === 'string' ? item.resolutionNote : null,
     timeline: [],
   }
 }
 
-function mapSettlementHeader(raw: unknown) {
+function mapSettlementHeader(raw: unknown, bundle?: LookupBundle) {
   const item = isRecord(raw) ? raw : {}
   const currency = asCurrencyCode(item.currency)
   const total = moneyMinor(item.netPayout)
   const platform = asPlatform(item.platform)
   const source: 'sp_api' | 'file' | 'plugin' = platform === 'Amazon' ? 'sp_api' : 'file'
+  const storeId = String(item.storeId ?? '')
 
   return {
     id: String(item.id ?? ''),
-    storeId: String(item.storeId ?? ''),
-    storeName: String(item.storeName ?? item.storeId ?? ''),
+    storeId,
+    storeName: resolveStoreDisplay(bundle, storeId, item.storeName),
     platform,
     externalId: String(item.externalId ?? ''),
     periodStart: formatDateOnly(item.periodStart),
@@ -420,9 +455,9 @@ function mapSettlementHeader(raw: unknown) {
   }
 }
 
-function mapSettlementDetail(raw: unknown) {
+function mapSettlementDetail(raw: unknown, bundle?: LookupBundle) {
   const item = isRecord(raw) ? raw : {}
-  const header = mapSettlementHeader(item)
+  const header = mapSettlementHeader(item, bundle)
   const rawLines = Array.isArray(item.lines) ? item.lines : []
   const provenance = isRecord(item.provenance) ? item.provenance : {}
   const rawIds = Array.isArray(provenance.rawRecordIds) ? provenance.rawRecordIds : []
@@ -768,7 +803,7 @@ function mapVoucherDetailRecord(raw: unknown, approvalIds: string[] = []): Vouch
   }
 }
 
-function mapArRow(raw: unknown): ArItemRow {
+function mapArRow(raw: unknown, bundle?: LookupBundle): ArItemRow {
   const item = isRecord(raw) ? raw : {}
   const currency = asCurrencyCode(item.currency ?? moneyCurrency(item.amount))
   const amount = moneyMinor(item.amount)
@@ -781,13 +816,13 @@ function mapArRow(raw: unknown): ArItemRow {
     currency,
     status: String(item.status ?? 'open'),
     dueAt: formatDateOnly(item.dueAt ?? item.periodEnd),
-    storeName: String(item.storeName ?? storeId),
+    storeName: resolveStoreDisplay(bundle, storeId, item.storeName),
     amountDisplay: toDisplay(amount, currency),
     bucket: String(item.bucket ?? '0-30'),
   }
 }
 
-function mapApRow(raw: unknown): ApItemRow {
+function mapApRow(raw: unknown, bundle?: LookupBundle): ApItemRow {
   const item = isRecord(raw) ? raw : {}
   const currency = asCurrencyCode(item.currency ?? moneyCurrency(item.amount), 'CNY')
   const amount = moneyMinor(item.amount)
@@ -801,7 +836,7 @@ function mapApRow(raw: unknown): ApItemRow {
     currency,
     status: String(item.status ?? 'confirmed'),
     dueAt: formatDateOnly(item.dueAt ?? item.docDate),
-    supplier: String(item.supplierName ?? item.supplier ?? supplierId),
+    supplier: bundle ? resolveLabelOrFallback(bundle.suppliers, supplierId, item.supplierName ?? item.supplier, '合作供应商') : String(item.supplierName ?? item.supplier ?? '合作供应商'),
     amountDisplay: toDisplay(amount, currency),
     bucket: String(item.bucket ?? '0-30'),
   }
@@ -834,7 +869,15 @@ function mapAgingBuckets(items: unknown[]): AgingSummary[] {
   return AGING_BUCKET_KEYS.map(key => byKey.get(key) ?? { key, count: 0, amounts: [] })
 }
 
-function mapClearingRow(raw: unknown): ClearingItemRow {
+function formatShortFinanceRef(prefix: string, raw: unknown): string {
+  const text = typeof raw === 'string' ? raw.trim() : ''
+  if (!text)
+    return '—'
+
+  return isUuidLike(text) ? `${prefix}-${text.replace(/-/g, '').slice(0, 8).toUpperCase()}` : text
+}
+
+function mapClearingRow(raw: unknown, settlementExternalMap?: ReadonlyMap<string, string>): ClearingItemRow {
   const item = isRecord(raw) ? raw : {}
   const currency = asCurrencyCode(item.currency ?? moneyCurrency(item.amount))
 
@@ -842,11 +885,13 @@ function mapClearingRow(raw: unknown): ClearingItemRow {
     ? item.cashTxnIds.map(entry => String(entry)).filter(entry => entry.length > 0)
     : []
 
-  const externalId = typeof item.externalId === 'string' ? item.externalId : ''
-  const settlementId = typeof item.settlementId === 'string' ? item.settlementId : null
-  const clearingId = typeof item.clearingId === 'string' ? item.clearingId : null
-  const payoutLabel = externalId || (cashTxnIds.length > 0 ? cashTxnIds.join(', ') : String(item.ruleId ?? item.id ?? ''))
-  const arLabel = externalId || settlementId || String(item.id ?? '')
+  const externalId = typeof item.externalId === 'string' ? item.externalId.trim() : ''
+  const settlementId = typeof item.settlementId === 'string' ? item.settlementId.trim() : null
+  const clearingId = typeof item.clearingId === 'string' ? item.clearingId.trim() : null
+  const mappedSettlementNo = settlementId ? settlementExternalMap?.get(normalizeUuidKey(settlementId)) : undefined
+  const formattedTxnList = cashTxnIds.map(txnId => formatShortFinanceRef('TXN', txnId))
+  const payoutLabel = externalId || (formattedTxnList.length > 0 ? formattedTxnList.join(', ') : formatShortFinanceRef('CLR', item.ruleId ?? item.id))
+  const arLabel = externalId || mappedSettlementNo || (settlementId ? formatShortFinanceRef('SET', settlementId) : formatShortFinanceRef('CLR', item.id))
 
   return {
     id: String(item.id ?? ''),
@@ -904,7 +949,11 @@ function mapIssueVoucherDraft(raw: unknown): VoucherEntity {
 /** 利润列表（P1 真实接口：`GET /api/v1/finance/profit`）。 */
 export async function fetchProfit() {
   if (isRealModule('finance')) {
-    const rawItems = await fetchAllPages('/api/v1/finance/profit')
+    const [rawItems, bundle] = await Promise.all([
+      fetchAllPages('/api/v1/finance/profit'),
+      resolveLookupBundle(['stores', 'catalog']),
+    ])
+
     const typedItems = rawItems.filter(isRecord) as RawProfitItem[]
 
     const periods = typedItems
@@ -916,8 +965,8 @@ export async function fetchProfit() {
     const activeItems = latestPeriod ? typedItems.filter(item => item.period === latestPeriod) : typedItems
 
     return {
-      rows: activeItems.map(mapProfitRow),
-      stores: aggregateStoreProfits(activeItems),
+      rows: activeItems.map(item => mapProfitRow(item, bundle)),
+      stores: aggregateStoreProfits(activeItems, bundle),
     }
   }
 
@@ -930,19 +979,22 @@ export async function fetchProfit() {
 /** 单 SKU 利润详情（P1 真实接口：`GET /api/v1/finance/profit/sku/{internalSku}`）。 */
 export async function fetchProfitSku(internalSku: string, storeId?: string): Promise<ProfitSkuDetail | null> {
   if (isRealModule('finance')) {
-    const payload = await getDetailOrNull<{
-      internalSku?: unknown
-      period?: unknown
-      row?: unknown
-      rows?: unknown[]
-    }>(`/api/v1/finance/profit/sku/${encodeURIComponent(internalSku)}`, storeId ? { storeId } : undefined)
+    const [payload, bundle] = await Promise.all([
+      getDetailOrNull<{
+        internalSku?: unknown
+        period?: unknown
+        row?: unknown
+        rows?: unknown[]
+      }>(`/api/v1/finance/profit/sku/${encodeURIComponent(internalSku)}`, storeId ? { storeId } : undefined),
+      resolveLookupBundle(['stores', 'catalog']),
+    ])
 
     if (!payload)
       return null
 
     const rawRows = Array.isArray(payload.rows) ? payload.rows : []
-    const rows = rawRows.map(mapProfitSkuRow)
-    const row = payload.row ? mapProfitSkuRow(payload.row) : rows[0]
+    const rows = rawRows.map(item => mapProfitSkuRow(item, bundle))
+    const row = payload.row ? mapProfitSkuRow(payload.row, bundle) : rows[0]
     if (!row)
       return null
 
@@ -965,9 +1017,12 @@ export async function fetchProfitSku(internalSku: string, storeId?: string): Pro
 /** 对账运行列表（P1 真实接口：`GET /api/v1/finance/recon-runs`）。 */
 export async function fetchReconRuns() {
   if (isRealModule('finance')) {
-    const items = await fetchAllPages('/api/v1/finance/recon-runs')
+    const [items, bundle] = await Promise.all([
+      fetchAllPages('/api/v1/finance/recon-runs'),
+      resolveLookupBundle(['stores']),
+    ])
 
-    return items.map(mapReconRun)
+    return items.map(item => mapReconRun(item, bundle))
   }
 
   await delay()
@@ -979,9 +1034,12 @@ export async function fetchReconRuns() {
 /** 触发对账运行（P1 真实接口：`POST /api/v1/finance/recon-runs`）。 */
 export async function createReconRun(input: { storeId: string; period: string; asOf?: string }) {
   if (isRealModule('finance')) {
-    const result = await httpRequest<unknown>('POST', '/api/v1/finance/recon-runs', { body: input })
+    const [result, bundle] = await Promise.all([
+      httpRequest<unknown>('POST', '/api/v1/finance/recon-runs', { body: input }),
+      resolveLookupBundle(['stores']),
+    ])
 
-    return mapReconDetail(result)
+    return mapReconDetail(result, bundle)
   }
 
   const actor = assertPermission('integration:write')
@@ -1013,9 +1071,12 @@ export async function createReconRun(input: { storeId: string; period: string; a
 /** 对账异常列表（P1 真实接口：`GET /api/v1/finance/issues`）。 */
 export async function fetchIssues() {
   if (isRealModule('finance')) {
-    const items = await fetchAllPages('/api/v1/finance/issues')
+    const [items, bundle] = await Promise.all([
+      fetchAllPages('/api/v1/finance/issues'),
+      resolveLookupBundle(['stores']),
+    ])
 
-    return items.map(mapIssueRow)
+    return items.map(item => mapIssueRow(item, bundle))
   }
 
   await delay()
@@ -1143,9 +1204,12 @@ export async function fetchSourceRow(table: string, id: string) {
 /** 结算列表（P1 真实接口：`GET /api/v1/finance/settlements`）。 */
 export async function fetchSettlements() {
   if (isRealModule('finance')) {
-    const items = await fetchAllPages('/api/v1/finance/settlements')
+    const [items, bundle] = await Promise.all([
+      fetchAllPages('/api/v1/finance/settlements'),
+      resolveLookupBundle(['stores']),
+    ])
 
-    return items.map(mapSettlementHeader)
+    return items.map(item => mapSettlementHeader(item, bundle))
   }
 
   await delay()
@@ -1157,9 +1221,12 @@ export async function fetchSettlements() {
 /** 结算详情（P1 真实接口：`GET /api/v1/finance/settlements/{id}`）。 */
 export async function fetchSettlement(id: string) {
   if (isRealModule('finance')) {
-    const payload = await getDetailOrNull<unknown>(`/api/v1/finance/settlements/${encodeURIComponent(id)}`)
+    const [payload, bundle] = await Promise.all([
+      getDetailOrNull<unknown>(`/api/v1/finance/settlements/${encodeURIComponent(id)}`),
+      resolveLookupBundle(['stores']),
+    ])
 
-    return payload ? mapSettlementDetail(payload) : null
+    return payload ? mapSettlementDetail(payload, bundle) : null
   }
 
   await delay()
@@ -1171,9 +1238,12 @@ export async function fetchSettlement(id: string) {
 /** 对账运行详情（P1 真实接口：`GET /api/v1/finance/recon-runs/{id}`）。 */
 export async function fetchReconDetail(id: string) {
   if (isRealModule('finance')) {
-    const payload = await getDetailOrNull<unknown>(`/api/v1/finance/recon-runs/${encodeURIComponent(id)}`)
+    const [payload, bundle] = await Promise.all([
+      getDetailOrNull<unknown>(`/api/v1/finance/recon-runs/${encodeURIComponent(id)}`),
+      resolveLookupBundle(['stores']),
+    ])
 
-    return payload ? mapReconDetail(payload) : null
+    return payload ? mapReconDetail(payload, bundle) : null
   }
 
   await delay()
@@ -1185,9 +1255,12 @@ export async function fetchReconDetail(id: string) {
 /** 异常详情（P1 真实接口：`GET /api/v1/finance/issues/{id}`）。 */
 export async function fetchIssueDetail(id: string) {
   if (isRealModule('finance')) {
-    const payload = await getDetailOrNull<unknown>(`/api/v1/finance/issues/${encodeURIComponent(id)}`)
+    const [payload, bundle] = await Promise.all([
+      getDetailOrNull<unknown>(`/api/v1/finance/issues/${encodeURIComponent(id)}`),
+      resolveLookupBundle(['stores']),
+    ])
 
-    return payload ? mapIssueRow(payload) : null
+    return payload ? mapIssueRow(payload, bundle) : null
   }
 
   await delay()
@@ -1370,9 +1443,12 @@ export async function saveColumnMapEntry(id: string, mappings: Array<{ source: s
 /** 应收列表（P3 真实接口：`GET /api/v1/finance/ar`）。 */
 export async function fetchAr(): Promise<ArItemRow[]> {
   if (isRealModule('gl')) {
-    const items = await fetchAllPages('/api/v1/finance/ar')
+    const [items, bundle] = await Promise.all([
+      fetchAllPages('/api/v1/finance/ar'),
+      resolveLookupBundle(['stores']),
+    ])
 
-    return items.map(mapArRow)
+    return items.map(item => mapArRow(item, bundle))
   }
 
   await delay()
@@ -1384,9 +1460,12 @@ export async function fetchAr(): Promise<ArItemRow[]> {
 /** 应付列表（P3 真实接口：`GET /api/v1/finance/ap`）。 */
 export async function fetchAp(): Promise<ApItemRow[]> {
   if (isRealModule('gl')) {
-    const items = await fetchAllPages('/api/v1/finance/ap')
+    const [items, bundle] = await Promise.all([
+      fetchAllPages('/api/v1/finance/ap'),
+      resolveLookupBundle(['suppliers']),
+    ])
 
-    return items.map(mapApRow)
+    return items.map(item => mapApRow(item, bundle))
   }
 
   await delay()
@@ -1426,9 +1505,22 @@ export async function fetchApAging(): Promise<AgingSummary[]> {
 /** 核销候选列表（P3 真实接口：`GET /api/v1/finance/clearing`）。 */
 export async function fetchClearing(): Promise<ClearingItemRow[]> {
   if (isRealModule('gl')) {
-    const items = await fetchAllPages('/api/v1/finance/clearing')
+    const [items, settlementItems] = await Promise.all([
+      fetchAllPages('/api/v1/finance/clearing'),
+      fetchAllPages('/api/v1/finance/settlements').catch(() => []),
+    ])
 
-    return items.map(mapClearingRow)
+    const settlementExternalMap = new Map<string, string>()
+    for (const rawSettlement of settlementItems) {
+      if (!isRecord(rawSettlement))
+        continue
+      const sid = typeof rawSettlement.id === 'string' ? normalizeUuidKey(rawSettlement.id) : ''
+      const ext = typeof rawSettlement.externalId === 'string' ? rawSettlement.externalId.trim() : ''
+      if (sid && ext)
+        settlementExternalMap.set(sid, ext)
+    }
+
+    return items.map(item => mapClearingRow(item, settlementExternalMap))
   }
 
   await delay()
@@ -1589,7 +1681,7 @@ export async function draftVoucherFromProfit(): Promise<VoucherEntity> {
 /** 提交核销审批（P3 真实接口：`POST /api/v1/finance/clearing/submit`）。 */
 export async function submitClearingApproval(ids: string[] = []): Promise<ApprovalEntity | null> {
   if (isRealModule('gl')) {
-    const clearingList = (await fetchAllPages('/api/v1/finance/clearing')).map(mapClearingRow)
+    const clearingList = (await fetchAllPages('/api/v1/finance/clearing')).map(item => mapClearingRow(item))
     let matched: ClearingItemRow | undefined
 
     if (ids.length > 0) {

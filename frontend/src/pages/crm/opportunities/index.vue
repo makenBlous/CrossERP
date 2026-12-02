@@ -4,7 +4,7 @@ import CrmKanbanBoard from '@/views/crm/kanban/CrmKanbanBoard.vue'
 
 const router = useRouter()
 const cards = ref<any[]>([])
-const columns = [{ key: '初步沟通', label: '初步沟通', color: 'secondary' }, { key: '报价', label: '报价', color: 'info' }, { key: '谈判', label: '谈判', color: 'warning' }, { key: '赢单', label: '赢单', color: 'success' }]
+const columns = [{ key: '初步沟通', label: '初步沟通', color: 'secondary' }, { key: '报价', label: '报价', color: 'info' }, { key: '谈判', label: '谈判', color: 'warning' }, { key: '赢单', label: '赢单', color: 'success' }, { key: '已输单', label: '已输单', color: 'error' }]
 
 onMounted(async () => {
   cards.value = await fetchCrmOpportunities()
