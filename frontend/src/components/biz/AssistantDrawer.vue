@@ -375,14 +375,14 @@ const suggestions = computed<ChatSuggestion[]>(() => {
   const items: ChatSuggestion[] = [
     {
       id: 'page-summary',
-      label: `概览${pageLabel}`,
-      prompt: `请概览${pageLabel}当前已存储的数据，并标出需要人工关注的地方。`,
+      label: `帮我看看${pageLabel}重点`,
+      prompt: `请用通俗的白话帮我梳理一下${pageLabel}现在有哪些重点数据和需要我优先关注的事项。`,
       icon: 'tabler-sparkles',
     },
     {
       id: 'page-exceptions',
-      label: '找出异常与原因',
-      prompt: `请从${pageLabel}相关的已存储记录中找出异常，并说明原因码或来源。`,
+      label: '排查异常和待处理事项',
+      prompt: `请帮我检查${pageLabel}里有没有异常记录或卡住的单据，用大白话告诉我原因和处理建议。`,
       icon: 'tabler-alert-circle',
     },
   ]
@@ -390,8 +390,8 @@ const suggestions = computed<ChatSuggestion[]>(() => {
   if (canSuggest.value) {
     items.push({
       id: 'draft-suggestion',
-      label: '起草待审批建议',
-      prompt: `请基于${pageLabel}的已存储数据起草一条待审批建议，不要直接修改业务数据。`,
+      label: '整理一条待审批工作建议',
+      prompt: `请结合${pageLabel}的现状帮我起草一条提交给主管审核的处理建议，先不要直接改动正式数据。`,
       icon: 'tabler-bulb',
     })
   }
@@ -734,11 +734,11 @@ async function submit(message: { id: string }) {
         :ai-enabled="aiMode.isEnabled"
         :disabled-reason="t('assistant.aiClosed')"
         :empty-title="`欢迎使用${t('assistant.title')}`"
-        empty-text="我能随时帮你查询全站数据、点击角标跳转详情，或直接帮你控制页面、预填并创建业务单据。"
+        empty-text="直接用日常口语告诉我您想查什么或想办什么事：查数据、跳页面、填表格、传 Excel 批量建档都能直接帮您办妥。"
         :suggestions="suggestions"
         :model-options="drawerModelOptions"
         model-test-id="drawer-model-select"
-        source-label="已核验数据源 · 继承当前账户权限"
+        source-label="数据直接来自系统账目 · 安全可控"
         @send="send"
         @suggestion="sendMessage"
         @retry="retry"

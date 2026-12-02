@@ -6,6 +6,7 @@ import { FlowError } from '@/mocks/services/errors'
 import { projectMyApprovals } from '@/mocks/services/home'
 import { useSessionStore } from '@/stores/session'
 import type { ApprovalItem, ApprovalLine, ApprovalStatus, CurrencyCode } from '@/types/domain'
+import { formatApprovalSummary, formatApprovalTitle } from '@/utils/friendly-labels'
 import { roleSubject } from '@/utils/permission-engine'
 
 interface MappedApproval extends ApprovalItem {
@@ -56,20 +57,22 @@ function mapApprovalItem(raw: unknown): MappedApproval {
   const effect = resolution && isRecord(resolution.effect) ? resolution.effect : {}
   const rawStatus = String(item.status ?? 'pending')
   const targetType = String(item.targetType ?? '')
-  const targetId = String(item.targetId ?? '')
   const amountRaw = effect.amountMinor ?? effect.amount ?? item.amount ?? 0
   const currencyRaw = effect.currency ?? item.currency ?? 'CNY'
 
+  const rawTitle = typeof item.title === 'string' ? item.title : undefined
+  const rawSummary = String(resolution?.note ?? item.summary ?? '')
+
   return {
     id: String(item.id ?? ''),
-    title: String(item.title ?? (targetType || item.id || '')),
+    title: formatApprovalTitle(targetType, rawTitle),
     type: String(item.type ?? 'default'),
     submitter: String(item.submitter ?? ''),
     submittedAt: String(item.submittedAt ?? item.initiatorConfirmedAt ?? ''),
     amount: Number(amountRaw) || 0,
     currency: String(currencyRaw) as CurrencyCode,
     status: mapUiStatus(rawStatus),
-    summary: String(resolution?.note ?? item.summary ?? `${targetType} ${targetId}`.trim()),
+    summary: formatApprovalSummary(rawSummary, targetType),
     lines: mapLines(effect.lines ?? item.lines),
     comment: typeof item.comment === 'string' ? item.comment : undefined,
     payloadHash: typeof item.payloadHash === 'string' ? item.payloadHash : undefined,

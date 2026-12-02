@@ -41,7 +41,7 @@ const shortcuts = computed(() => [
   { title: '订单', detail: '查看权限范围内的订单', icon: 'tabler-receipt', to: '/orders', permission: 'sales_order:read' },
   { title: '经营日历', detail: '查看到货、打款和发货日期', icon: 'tabler-calendar-event', to: '/dashboard/calendar', permission: 'report:read' },
   { title: '审批中心', detail: '查看你有权限读取的审批', icon: 'tabler-checkbox', to: '/approvals', permission: 'approval:read' },
-  { title: '我的数据范围', detail: '查看当前主体可读取的数据范围', icon: 'tabler-shield-check', to: '/me/data-scope', permission: 'user:read' },
+  { title: '我的数据范围', detail: '查看当前登录账号可读取的数据范围', icon: 'tabler-shield-check', to: '/me/data-scope', permission: 'user:read' },
 ].filter(item => canPermission(item.permission)))
 
 const visibleTasks = computed(() => home.value?.tasks.slice(0, 6) ?? [])
@@ -105,8 +105,8 @@ const summaryCards = computed(() => {
   const cards = [
     { title: '待处理任务', value: formatInteger(data?.tasks.length ?? 0), hint: '来自当前角色可读的业务提醒', icon: 'tabler-bell-ringing', color: 'warning' },
     { title: '待审批事项', value: formatInteger(data?.approvals.length ?? 0), hint: '仅展示当前权限允许读取的审批', icon: 'tabler-checkbox', color: 'primary' },
-    { title: '可读订单', value: formatInteger(data?.orders.length ?? 0), hint: '按当前主体数据范围过滤', icon: 'tabler-receipt', color: 'info' },
-    { title: '可读费用', value: formatInteger(data?.expenses.length ?? 0), hint: '按当前主体数据范围过滤', icon: 'tabler-report-money', color: 'success' },
+    { title: '可读订单', value: formatInteger(data?.orders.length ?? 0), hint: '按当前账号数据范围过滤', icon: 'tabler-receipt', color: 'info' },
+    { title: '可读费用', value: formatInteger(data?.expenses.length ?? 0), hint: '按当前账号数据范围过滤', icon: 'tabler-report-money', color: 'success' },
   ]
 
   if (data?.dashboard) {
@@ -172,7 +172,7 @@ function retry() {
           {{ session.displayName }}，今天先处理重要的事
         </h1>
         <p class="text-body-1 text-medium-emphasis mb-0">
-          {{ roleName }}视图 · 数据会按当前主体的有效权限和数据范围过滤。
+          {{ roleName }}视图 · 数据会按当前登录账号的有效权限和数据范围过滤。
         </p>
       </div>
       <div class="d-flex flex-wrap align-center gap-3">
@@ -314,7 +314,7 @@ function retry() {
                 </VAvatar>
               </template>
               <VCardTitle>待审批事项</VCardTitle>
-              <VCardSubtitle>审批动作仍按原有职责分离执行</VCardSubtitle>
+              <VCardSubtitle>由对应负责人核对确认后生效</VCardSubtitle>
             </VCardItem>
             <VCardText>
               <VList
@@ -380,7 +380,7 @@ function retry() {
                   v-if="!scopeLabels.length"
                   class="text-body-2 text-medium-emphasis"
                 >
-                  当前主体没有额外的数据范围标签。
+                  当前登录账号没有额外的数据范围标签。
                 </span>
               </div>
               <VRow>
@@ -482,7 +482,7 @@ function retry() {
               经营总览
             </h2>
             <p class="text-body-2 text-medium-emphasis mb-0">
-              {{ reportData.periodLabel }} · 仅展示当前主体允许店铺的数据
+              {{ reportData.periodLabel }} · 仅展示当前登录账号有权限的店铺数据
             </p>
           </div>
           <div class="d-flex flex-wrap gap-3">
@@ -667,8 +667,17 @@ function retry() {
                       <div class="font-weight-medium">
                         {{ store.storeName }}
                       </div>
-                      <div class="text-caption text-medium-emphasis">
+                      <div
+                        v-if="store.marketplace"
+                        class="text-caption text-medium-emphasis"
+                      >
                         {{ store.platform }} · {{ store.marketplace }}
+                      </div>
+                      <div
+                        v-else
+                        class="text-caption text-medium-emphasis"
+                      >
+                        {{ store.platform }}
                       </div>
                     </td>
                     <td class="text-end">

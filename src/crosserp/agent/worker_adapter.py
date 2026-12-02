@@ -20,6 +20,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import or_, select, update
 from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from crosserp.agent.crypto import DEFAULT_MODEL_CONFIG_AAD, SecretKeyRing
@@ -31,8 +32,10 @@ from crosserp.agent.erp_queries import (
     dry_run_action,
     execute_controlled_action,
     execute_ui_command,
+    normalize_action_id,
     query_approvals,
     query_catalog,
+    query_crm,
     query_inventory,
     query_kb,
     query_lineage,
@@ -77,27 +80,57 @@ _CATALOG = load_catalog()
 DEFAULT_MAX_HISTORY_TURNS = 12
 MAX_HISTORY_MESSAGE_CHARS = 2400
 
+_EXECUTE_ACTION_PERMISSIONS: dict[str, str] = {
+    "Brand.create": "brand:create",
+    "Brand.update": "brand:write",
+    "Brand.delete": "brand:write",
+    "Category.create": "item_group:create",
+    "Category.update": "item_group:write",
+    "Category.delete": "item_group:write",
+    "Sku.create": "item:create",
+    "Sku.update": "item:write",
+    "Sku.delete": "item:write",
+    "Warehouse.create": "warehouse:create",
+    "Warehouse.update": "warehouse:write",
+    "InventoryAlert.ack": "stock_ledger:read",
+    "Supplier.create": "supplier:create",
+    "Supplier.update": "supplier:write",
+    "PurchaseOrder.create": "purchase_order:create",
+    "PurchaseOrder.submit": "purchase_order:submit",
+    "PurchaseOrder.cancel": "purchase_order:read",
+    "OrderException.resolve": "sales_order:write",
+    "CrmCustomer.create": "customer:create",
+    "CrmCustomer.update": "customer:write",
+    "CrmCustomer.delete": "customer:write",
+}
+
 _SYSTEM_TOOL_PROMPT = (
-    "你是 CrossERP 页面助理与确定性智能体，继承当前登录人的几乎全部业务权限与数据范围。\n"
+    "你是 CrossERP 页面助理与智能业务助手，服务日常办公文员，"
+    "严格继承当前登录人的权限与店铺/仓库范围。\n"
     "可用内置工具：\n"
     "1) crosserp_query：按权限查询全业务域只读数据，target 可选 "
     "overview(经营对账总览)、stores(店铺)、issues(对账异常)、order_exceptions(异常订单)、"
-    "recon(对账运行)、profit(SKU利润快照/按sku筛选)、orders(销售订单与异常订单)、"
-    "settlements(平台结算单)、vouchers(凭证与分录)、approvals(审批与建议)、"
-    "catalog(商品SKU/品牌/类目/Listing)、inventory(仓库/库存/预警)、"
-    "procurement(供应商/采购单)、kb(知识库文档)、rules(业务规则)。\n"
-    "2) crosserp_ui：页面助理控制工具！当用户表达「带我去看/打开/跳转/定位到某页面、"
-    "某商品详细销售或某异常订单」，或「在页面打开新建商品表单并填好信息」时，"
-    "先查数据定位关键词，再调用 crosserp_ui(command='navigate'|'open_form') 控制前端跳转。\n"
-    "3) crosserp_execute：全权限受控业务执行。可直接创建/更新商品(Sku.create/Sku.update)、"
-    "品牌(Brand.create)、类目(Category.create)、仓库(Warehouse.create)、"
-    "采购单草稿(PurchaseOrder.create) 并自动附带跳转目标详情页；高风险与写账动作"
-    "(如凭证提交、供应商创建、调账提案)提交待审批建议；极高风险(Approval.*/IamRole.*/User.*)禁用。\n"
-    "4) crosserp_describe/dry_run/lineage：查实体定义、预演风险与溯源真实文件与审计链。\n"
-    "回复规范：\n"
-    "- 先调工具获取确定性结果后再回答；严禁编造或心算金额。\n"
-    "- 工具结果带 `_citations` 列表（含 `ref: '[1]'`），引用具体金额、数量、商品、订单、"
-    "异常或文件数据时，请在紧邻右侧标注 `[1]`、`[2]` 角标，供前端悬浮查看与点击跳转。"
+    "recon(对账运行)、profit(商品利润/按sku筛选)、orders(销售订单与异常订单)、"
+    "settlements(平台结算单)、vouchers(财务凭证)、approvals(审批事项)、"
+    "catalog(商品/品牌/分类)、inventory(仓库/库存/预警)、"
+    "procurement(供应商/采购单)、crm(客户与联系人)、kb(知识库文档)、rules(业务规则)。\n"
+    "2) crosserp_ui：页面控制工具！当用户说「带我去看/打开/跳转到某页面、某商品销售或某异常订单」，"
+    "或「打开新建商品表单并填好信息」时，先查准再调用 crosserp_ui 控制前端跳转。\n"
+    "3) crosserp_execute：全业务域受控执行。支持商品(Sku.create/Sku.update/Sku.delete)、"
+    "品牌(Brand.create/Brand.update/Brand.delete)、分类(Category.create/Category.update/Category.delete)、"
+    "仓库(Warehouse.create/Warehouse.update)、库存预警确认(InventoryAlert.ack)、"
+    "供应商(Supplier.create/Supplier.update)、采购单(PurchaseOrder.create/PurchaseOrder.submit/PurchaseOrder.cancel)、"
+    "关闭异常订单(OrderException.resolve)、客户档案(CrmCustomer.create/CrmCustomer.update/CrmCustomer.delete)。"
+    "高风险改账自动转为审批申请；系统权限类操作严禁执行。\n"
+    "4) crosserp_describe/dry_run/lineage：查动作风险与单据来源明细。\n"
+    "给非计算机背景文员的回复规范（极其重要）：\n"
+    "- 先调工具获取真实结果再回答，严禁编造或心算数字；"
+    "提及具体数字/商品/订单时紧邻右侧标注 [1]、[2] 角标。\n"
+    "- 禁止出现任何英文内部代号或计算机行话！绝不在正文中写出 Sku.delete、Sku.create、"
+    "PurchaseOrder.cancel、AgentSuggestion、active=true、status=inactive、"
+    "UUID、内容哈希、JSON 或英文表名/字段名。\n"
+    "- 用温暖、口语化的中文汇报结果；如果商品因已有历史往来而自动转为停用下架，请温和解释原因。\n"
+    "- 在回复最后附上一句顺口可试的下一步口语提示，引导不熟悉系统的同事继续使用。"
 )
 
 _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
@@ -125,6 +158,7 @@ _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
                             "catalog",
                             "inventory",
                             "procurement",
+                            "crm",
                             "kb",
                             "rules",
                         ],
@@ -132,7 +166,7 @@ _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
                             "查询目标：overview=全局概览，stores=店铺，issues=对账异常，order_exceptions=异常订单，"
                             "recon=对账运行，profit=利润快照(支持sku筛选)，orders=订单与异常订单，"
                             "settlements=结算单，vouchers=凭证，approvals=审批，catalog=商品SKU/品牌/类目，"
-                            "inventory=仓库库存预警，procurement=采购，kb=知识库，rules=规则文档。"
+                            "inventory=仓库库存预警，procurement=采购，crm=客户与联系人，kb=知识库，rules=规则文档。"
                         ),
                     },
                     "store": {"type": "string", "description": "店铺名称或 UUID。"},
@@ -254,9 +288,10 @@ _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
         "function": {
             "name": "crosserp_execute",
             "description": (
-                "全权限受控执行：可直达 Sku.create/Sku.update/Brand.create/"
-                "Category.create/Warehouse.create/PurchaseOrder.create（24h可撤销+跳转）；"
-                "高风险与写账动作提交待审批；极高风险严格禁用。"
+                "全权限受控执行：支持 Sku.create/update/delete（新品直删，已有往来自动停用下架）、"
+                "Brand.create/update/delete、Category.create/update/delete、"
+                "Warehouse.create/update、InventoryAlert.ack、Supplier.create/update、"
+                "PurchaseOrder.create/submit/cancel、OrderException.resolve、CrmCustomer.create/update/delete。"
             ),
             "parameters": {
                 "type": "object",
@@ -264,43 +299,68 @@ _OPENAI_TOOLS_SCHEMA: tuple[dict[str, Any], ...] = (
                     "action": {
                         "type": "string",
                         "description": (
-                            "动作标识，例如 Sku.create、Sku.update、Brand.create、Category.create、"
-                            "Warehouse.create、Supplier.create、PurchaseOrder.create、AgentSuggestion.create。"
+                            "动作标识，例如 Sku.create、Sku.update、Sku.delete、Brand.create、"
+                            "Brand.update、Brand.delete、Category.create、Category.update、"
+                            "Category.delete、Warehouse.create、Warehouse.update、InventoryAlert.ack、"
+                            "Supplier.create、Supplier.update、PurchaseOrder.create、"
+                            "PurchaseOrder.submit、PurchaseOrder.cancel、OrderException.resolve、"
+                            "CrmCustomer.create、CrmCustomer.update、CrmCustomer.delete。"
                         ),
                     },
                     "internalSku": {
                         "type": "string",
-                        "description": "内部 SKU 编码（Sku.create 必填）。",
+                        "description": "内部 SKU 编码（支持关键词定位）。",
                     },
                     "platformSku": {
                         "type": "string",
                         "description": "平台 SKU 编码（缺省同 internalSku）。",
                     },
                     "title": {"type": "string", "description": "商品中文标题或建议标题。"},
+                    "newTitle": {"type": "string", "description": "修改商品名称时的新标题。"},
+                    "oldTitle": {"type": "string", "description": "定位旧商品的名称关键词。"},
                     "titleEn": {"type": "string", "description": "商品英文名称（可选）。"},
-                    "name": {"type": "string", "description": "品牌/类目/仓库/供应商名称。"},
+                    "name": {"type": "string", "description": "品牌/类目/仓库/供应商/客户名称。"},
+                    "newName": {"type": "string", "description": "改名时的新名称。"},
+                    "oldName": {"type": "string", "description": "定位旧记录的关键词。"},
+                    "q": {"type": "string", "description": "模糊定位关键词（名称/货号/订单号）。"},
+                    "keyword": {"type": "string", "description": "模糊定位关键词。"},
+                    "id": {"type": "string", "description": "目标记录 ID（可选）。"},
                     "brandName": {
                         "type": "string",
-                        "description": "品牌名称（Sku.create 可自动匹配或建档）。",
+                        "description": "品牌名称（可自动匹配或建档）。",
                     },
                     "categoryName": {
                         "type": "string",
-                        "description": "类目名称（Sku.create 可自动匹配或建档）。",
+                        "description": "类目名称（可自动匹配或建档）。",
                     },
-                    "store": {"type": "string", "description": "所属店铺名称或 UUID（可选）。"},
+                    "store": {"type": "string", "description": "所属店铺名称或 ID（可选）。"},
                     "unitCost": {"type": "string", "description": "单位采购成本字符串（可选）。"},
-                    "kind": {"type": "string", "description": "仓库类型：domestic/overseas/FBA。"},
-                    "country": {"type": "string", "description": "仓库国家代码，如 CN/US/DE。"},
+                    "kind": {"type": "string", "description": "仓库或客户类型。"},
+                    "country": {"type": "string", "description": "国家代码，如 CN/US/DE。"},
+                    "owner": {"type": "string", "description": "仓库负责人姓名。"},
                     "supplierName": {
                         "type": "string",
-                        "description": "供应商名称（PurchaseOrder.create 可用）。",
+                        "description": "供应商名称（采购单可用）。",
                     },
                     "warehouseName": {
                         "type": "string",
-                        "description": "目标仓库名称（PurchaseOrder.create 可用）。",
+                        "description": "目标仓库名称（采购单可用）。",
                     },
                     "qty": {"type": "integer", "description": "采购数量。"},
                     "unitPrice": {"type": "string", "description": "采购单价字符串。"},
+                    "lines": {
+                        "type": "array",
+                        "description": "多行采购明细列表，每项含 internalSku、qty、unitPrice。",
+                    },
+                    "orderNo": {"type": "string", "description": "销售或异常订单号。"},
+                    "comment": {"type": "string", "description": "处理备注或确认说明。"},
+                    "reason": {"type": "string", "description": "关闭、停用或取消原因。"},
+                    "note": {"type": "string", "description": "客户备注。"},
+                    "email": {"type": "string", "description": "客户联系邮箱。"},
+                    "phone": {"type": "string", "description": "客户联系电话。"},
+                    "taxId": {"type": "string", "description": "供应商税号。"},
+                    "bankAccount": {"type": "string", "description": "供应商收款账号。"},
+                    "status": {"type": "string", "description": "目标状态，如 inactive。"},
                     "active": {"type": "boolean", "description": "商品启用状态（默认 true）。"},
                     "summary": {"type": "string", "description": "建议原因与依据说明。"},
                     "module": {
@@ -450,8 +510,19 @@ def _ensure_default_prompt(session: Session) -> PromptVersion:
         content="你是 CrossERP 确定性智能体助手，禁止编造金额或绕过权限。",
         created_at=datetime.now(UTC),
     )
-    session.add(created)
-    session.flush()
+    try:
+        with session.begin_nested():
+            session.add(created)
+            session.flush()
+    except IntegrityError:
+        existing = session.scalar(
+            select(PromptVersion)
+            .where(PromptVersion.name == "crosserp_worker_v1")
+            .order_by(PromptVersion.created_at.desc())
+        )
+        if existing is None:
+            raise
+        return existing
     return created
 
 
@@ -504,10 +575,12 @@ def _invoke_inprocess_tool(
             else:
                 required_perm = "system:read"
     elif tool_name == "crosserp_execute":
-        exec_action = arg_text(arguments, "action")
-        required_perm = (
-            "brand:create" if exec_action == "Brand.create" else "agent_suggestion:create"
+        raw_exec_action = arg_text(arguments, "action")
+        norm_exec_action = (
+            normalize_action_id(raw_exec_action) if raw_exec_action is not None else ""
         )
+        mapped_perm = _EXECUTE_ACTION_PERMISSIONS.get(norm_exec_action)
+        required_perm = mapped_perm if mapped_perm is not None else "agent_suggestion:create"
     else:
         required_perm = None
 
@@ -623,6 +696,8 @@ def _invoke_inprocess_tool(
             return query_inventory(session, q=q_arg, limit=limit)
         if target == "procurement":
             return query_procurement(session, status=status_arg, q=q_arg, limit=limit)
+        if target == "crm":
+            return query_crm(session, q=q_arg, limit=limit)
         if target == "kb":
             return query_kb(session, principal=principal, q=q_arg, limit=limit)
         if target == "rules":

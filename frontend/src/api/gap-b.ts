@@ -2233,7 +2233,7 @@ async function submitChannelsAction(
     if (cached)
       cached.status = 'tampered'
 
-    return '内容哈希不一致，卡片已阻止操作。'
+    return '单据内容在提交后发生变化，已自动拦截本次操作以防误审。'
   }
 
   if (action === 'approve-im' || action === 'reject-im') {
@@ -2244,7 +2244,7 @@ async function submitChannelsAction(
       throw new FlowError('缺少审批单 ID')
 
     if (tamperedImIds.has(approvalId)) {
-      throw new FlowError('内容哈希不一致，卡片已阻止操作', {
+      throw new FlowError('单据内容在提交后发生变化，已自动拦截本次操作', {
         code: 'PAYLOAD_HASH_MISMATCH',
         status: 409,
       })
@@ -2281,7 +2281,7 @@ async function submitChannelsAction(
 
     if (entry.status !== 'pending') {
       throw new FlowError(
-        isApprove ? '只有待处理且哈希有效的 IM 卡片可以审批' : '只有待处理且哈希有效的 IM 卡片可以驳回',
+        isApprove ? '只有待审批且未过期的通知卡片可以批准' : '只有待审批且未过期的通知卡片可以驳回',
         { code: 'CONFLICT_VERSION', status: 409 },
       )
     }
@@ -2307,7 +2307,7 @@ async function submitChannelsAction(
     if (incomingHash && entry.contentHash && incomingHash !== entry.contentHash) {
       tamperedImIds.add(approvalId)
       entry.status = 'tampered'
-      throw new FlowError('内容哈希不一致，卡片已阻止操作', {
+      throw new FlowError('单据内容在提交后发生变化，已自动拦截本次操作', {
         code: 'PAYLOAD_HASH_MISMATCH',
         status: 409,
       })

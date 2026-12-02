@@ -10,6 +10,7 @@ import type {
 import { getCsrfToken, httpRequest } from '@/api/http'
 import { FlowError } from '@/mocks/services/errors'
 import { useSessionStore } from '@/stores/session'
+import { formatToolStepSummary } from '@/utils/friendly-labels'
 
 interface SseEventBlock {
   event: string
@@ -156,16 +157,18 @@ export function normalizeStepsAndUiActions(rawSteps: unknown): {
       })
     }
 
-    const summary = typeof outputObj?.message === 'string'
+    const rawSummary = typeof outputObj?.message === 'string'
       ? outputObj.message
       : (typeof uiObj?.title === 'string' ? uiObj.title : undefined)
+
+    const summary = formatToolStepSummary(toolName, rawSummary, step.input)
 
     steps.push({
       seq: typeof step.seq === 'number' ? step.seq : idx + 1,
       toolName,
       status,
       latencyMs,
-      summary,
+      summary: summary || undefined,
     })
   }
 

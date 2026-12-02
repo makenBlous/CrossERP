@@ -21,7 +21,7 @@ const steps: TourStepDefinition[] = [
   {
     id: 'welcome',
     title: '先看懂你的工作台',
-    text: '这里汇总当前主体能读取的待办、提醒和业务摘要。金额和数据都来自已有权限 API。',
+    text: '这里汇总当前登录账号能查看的待办、提醒和经营概况。',
     selector: '#u2-home-welcome',
     placement: 'bottom',
   },

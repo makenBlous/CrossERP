@@ -49,13 +49,32 @@ def _auth(request: Request, principal: Principal, permission: str) -> None:
     request.app.state.permission_service.require(principal, permission)
 
 
+_FRIENDLY_TARGET_TITLES: dict[str, str] = {
+    "PurchaseOrder": "采购订单审批",
+    "AgentSuggestion": "智能助手操作申请",
+    "Supplier": "供应商资料审批",
+    "Voucher": "财务凭证审批",
+    "Sku": "商品资料审批",
+    "Warehouse": "仓库资料审批",
+}
+
+
+def _friendly_approval_title(row: Approval) -> str:
+    if type(row.resolution) is dict:
+        raw_title = row.resolution.get("title")
+        if type(raw_title) is str and raw_title.strip():
+            return raw_title.strip()
+    mapped = _FRIENDLY_TARGET_TITLES.get(row.target_type)
+    return mapped if mapped is not None else "待审批业务单据"
+
+
 def _item(row: Approval) -> dict[str, Any]:
     return {
         "id": str(row.id),
         "type": row.approval_type,
         "targetType": row.target_type,
         "targetId": row.target_id,
-        "title": row.target_type,
+        "title": _friendly_approval_title(row),
         "status": row.state,
         "submitter": row.requested_by,
         "onBehalfOf": str(row.on_behalf_of) if row.on_behalf_of else None,

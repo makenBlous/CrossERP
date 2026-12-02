@@ -8,7 +8,7 @@ onMounted(async () => {
   rows.value = await fetchExports()
 })
 
-const columns = [{ key: 'fileName', title: '文件' }, { key: 'target', title: '目标' }, { key: 'approvalId', title: '审批' }, { key: 'sha256', title: 'SHA-256' }, { key: 'createdAt', title: '生成时间' }, { key: 'status', title: '状态' }]
+const columns = [{ key: 'fileName', title: '文件' }, { key: 'target', title: '目标' }, { key: 'approvalId', title: '审批' }, { key: 'sha256', title: '文件防伪校验码' }, { key: 'createdAt', title: '生成时间' }, { key: 'status', title: '状态' }]
 </script>
 
 <template>
