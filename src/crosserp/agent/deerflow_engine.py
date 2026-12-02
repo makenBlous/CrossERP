@@ -23,6 +23,7 @@ from deerflow.client import DeerFlowClient
 from deerflow.config.app_config import AppConfig, set_app_config
 from deerflow.config.paths import get_paths, make_safe_user_id
 from deerflow.runtime.checkpointer import reset_checkpointer
+from deerflow.runtime.user_context import reset_current_user, set_current_user
 from deerflow.utils.host_paths import windows_incompatible_segment
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware
@@ -85,6 +86,13 @@ _CROSSERP_LEAD_PROMPT_APPEND = "\n".join(
         "回查原始详情。",
     ]
 )
+
+
+@dataclass(frozen=True)
+class _DeerFlowUserHandle:
+    """DeerFlow runtime user_context 适配器所需最小用户句柄。"""
+
+    id: str
 
 
 @dataclass(frozen=True)
@@ -216,9 +224,10 @@ def cleanup_deerflow_runtime_storage() -> None:
         candidate = Path(f"{cp_path}{suffix}")
         if candidate.is_file():
             candidate.unlink(missing_ok=True)
-    threads_dir = home / "threads"
-    if threads_dir.is_dir():
-        shutil.rmtree(threads_dir, ignore_errors=True)
+    for dir_name in ("threads", "users"):
+        sub_dir = home / dir_name
+        if sub_dir.is_dir():
+            shutil.rmtree(sub_dir, ignore_errors=True)
 
 
 def _resolve_int_env(name: str, default_value: int, *, minimum: int, maximum: int) -> int:
@@ -555,12 +564,19 @@ def execute_with_deerflow(
             middlewares=[CrossErpDeerFlowGuardMiddleware()],
         )
 
-    uploaded_names = _stage_and_upload_files(
-        client,
-        df_thread_id=df_thread_id,
-        files_to_stage=files_to_stage,
+    df_user_id = make_safe_user_id(
+        str(principal.effective_user_id) if principal.effective_user_id is not None else "system"
     )
-    uploads_dir = Path(get_paths().sandbox_uploads_dir(df_thread_id))
+    user_tok = set_current_user(_DeerFlowUserHandle(id=df_user_id))
+    try:
+        uploaded_names = _stage_and_upload_files(
+            client,
+            df_thread_id=df_thread_id,
+            files_to_stage=files_to_stage,
+        )
+    finally:
+        reset_current_user(user_tok)
+    uploads_dir = Path(get_paths().sandbox_uploads_dir(df_thread_id, user_id=df_user_id))
     uploads_dir.mkdir(parents=True, exist_ok=True)
 
     engine = session.get_bind()
@@ -596,9 +612,6 @@ def execute_with_deerflow(
         )
     user_prompt = "\n\n".join(prompt_parts)
 
-    df_user_id = make_safe_user_id(
-        str(principal.effective_user_id) if principal.effective_user_id is not None else "system"
-    )
     authz_attrs: dict[str, Any] = {
         "crosserp_run_id": str(run_id),
         "crosserp_delegation_id": str(delegation_id),
@@ -606,6 +619,7 @@ def execute_with_deerflow(
 
     ai_chunks_by_id: dict[str, list[str]] = {}
     ai_msg_order: list[str] = []
+    clarification_chunks: list[str] = []
     last_streamed_msg_id = ""
     delta_emitted_any = False
     latest_summary = ""
@@ -677,7 +691,10 @@ def execute_with_deerflow(
                         and call_key not in framework_tools_seen
                     ):
                         framework_tools_seen.add(call_key)
-                        preview = _extract_plain_text(parsed_tool.content)[:600]
+                        full_tool_text = _extract_plain_text(parsed_tool.content)
+                        preview = full_tool_text[:600]
+                        if t_name == "ask_clarification" and full_tool_text.strip():
+                            clarification_chunks.append(full_tool_text.strip())
                         bridge.append_framework_step(
                             tool_name=t_name,
                             status="succeeded",
@@ -713,6 +730,10 @@ def execute_with_deerflow(
     if not final_text:
         combined = ["".join(ai_chunks_by_id[k]).strip() for k in ai_msg_order]
         final_text = "\n\n".join(part for part in combined if part).strip()
+    if not final_text and clarification_chunks:
+        final_text = "\n\n".join(clarification_chunks).strip()
+        if final_text and not delta_emitted_any and on_delta is not None:
+            on_delta(final_text)
 
     if total_in <= 0:
         total_in = max(len(question) // 2, 1)

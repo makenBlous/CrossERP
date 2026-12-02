@@ -1990,9 +1990,10 @@ def _cleanup_runtime_agent_storage() -> None:
         candidate = Path(f"{cp_path}{suffix}")
         if candidate.is_file():
             candidate.unlink(missing_ok=True)
-    threads_dir = home / "threads"
-    if threads_dir.is_dir():
-        shutil.rmtree(threads_dir, ignore_errors=True)
+    for dir_name in ("threads", "users"):
+        sub_dir = home / dir_name
+        if sub_dir.is_dir():
+            shutil.rmtree(sub_dir, ignore_errors=True)
 
 
 def force_reset_demo_dataset(engine: Engine, database_url: str) -> dict[str, int]:

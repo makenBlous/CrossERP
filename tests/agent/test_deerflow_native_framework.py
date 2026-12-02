@@ -267,13 +267,26 @@ class _DeerFlowScenarioServer:
                 if not tool_msgs:
                     return StreamingResponse(
                         parent._sse_tool_call(
-                            "call_up_read",
-                            "crosserp_upload_read",
-                            {"filename": "batch_import.csv", "startLine": 1, "endLine": 20},
+                            "call_up_list",
+                            "list_uploaded_files",
+                            {},
                         ),
                         media_type="text/event-stream",
                     )
                 if len(tool_msgs) == 1:
+                    return StreamingResponse(
+                        parent._sse_tool_call(
+                            "call_up_read",
+                            "crosserp_upload_read",
+                            {
+                                "filename": "/mnt/user-data/uploads/batch_import.csv",
+                                "startLine": 1,
+                                "endLine": 20,
+                            },
+                        ),
+                        media_type="text/event-stream",
+                    )
+                if len(tool_msgs) == 2:
                     return StreamingResponse(
                         parent._sse_tool_call(
                             "call_up_exec",
@@ -290,6 +303,19 @@ class _DeerFlowScenarioServer:
                     )
                 return StreamingResponse(
                     parent._sse_text("已读取附件并创建 SKU INT-CSV-101 [1]。"),
+                    media_type="text/event-stream",
+                )
+
+            if parent.scenario == "clarify_empty":
+                return StreamingResponse(
+                    parent._sse_tool_call(
+                        "call_clarify_1",
+                        "ask_clarification",
+                        {
+                            "question": "请确认新品的品牌名称与类目后再执行录入。",
+                            "clarification_type": "missing_info",
+                        },
+                    ),
                     media_type="text/event-stream",
                 )
 
@@ -574,8 +600,25 @@ def test_deerflow_upload_files_to_read_and_create_sku(
         body = msg_resp.json()
         assert "INT-CSV-101" in body["answer"]
         tool_names = [s["toolName"] for s in body["steps"]]
+        assert "list_uploaded_files" in tool_names
         assert "crosserp_upload_read" in tool_names
         assert "crosserp_execute" in tool_names
+        list_steps = [s for s in body["steps"] if s["toolName"] == "list_uploaded_files"]
+        assert list_steps
+        assert "batch_import.csv" in str(list_steps[0]["output"])
+        assert "No uploads directory" not in str(list_steps[0]["output"])
+
+        # 同会话第 2 轮不带 pageContext 时，不重复注入上一轮 uploadedFileIds
+        follow_resp = client.post(
+            f"/api/v1/agent/threads/{tid}/messages",
+            json={
+                "content": "顺便总结一下",
+                "initiator": {"userId": admin_id, "role": "admin"},
+                "stream": False,
+            },
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())},
+        )
+        assert follow_resp.status_code == 200, follow_resp.text
 
     with Session(engine) as s:
         sku = s.scalar(select(Sku).where(Sku.internal_sku == "INT-CSV-101"))
@@ -646,3 +689,37 @@ def test_deerflow_guard_aborts_immediately_when_ai_turned_off(
         runs = list(s.scalars(select(AgentRun).order_by(AgentRun.created_at.desc())))
         assert runs[0].status == "failed"
         assert runs[0].error_code == "AI_MODE_OFF"
+
+
+def test_deerflow_clarification_populates_answer_and_persists_message(
+    isolated_df_env: tuple[TestClient, Engine, str, str],
+) -> None:
+    client, engine, admin_id, csrf = isolated_df_env
+
+    with _DeerFlowScenarioServer("clarify_empty") as srv:
+        _seed_model(engine, srv.base_url)
+        t_resp = client.post(
+            "/api/v1/agent/threads",
+            json={"title": "澄清消息正文兜底测试"},
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())},
+        )
+        tid = t_resp.json()["id"]
+
+        msg_resp = client.post(
+            f"/api/v1/agent/threads/{tid}/messages",
+            json={
+                "content": "帮我直接录一个新品",
+                "initiator": {"userId": admin_id, "role": "admin"},
+                "stream": False,
+            },
+            headers={"X-CSRF-Token": csrf, "Idempotency-Key": str(uuid4())},
+        )
+        assert msg_resp.status_code == 200, msg_resp.text
+        body = msg_resp.json()
+        assert "请确认新品的品牌名称与类目后再执行录入" in body["answer"]
+
+        list_resp = client.get(f"/api/v1/agent/threads/{tid}/messages")
+        assert list_resp.status_code == 200
+        assistant_msgs = [m for m in list_resp.json()["items"] if m["role"] == "assistant"]
+        assert assistant_msgs
+        assert "请确认新品的品牌名称与类目后再执行录入" in assistant_msgs[-1]["content"]
