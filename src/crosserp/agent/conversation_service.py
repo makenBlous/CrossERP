@@ -702,7 +702,9 @@ def send_thread_message(
             return cast(dict[str, Any], replay)
 
         if body.page_context is not None:
-            thread.page_context_json = body.page_context
+            thread.page_context_json = {
+                k: v for k, v in body.page_context.items() if k != "uploadedFileIds"
+            }
         before_snap = {
             "threadId": str(thread.id),
             "lastMessageAt": thread.last_message_at.isoformat(),
@@ -790,7 +792,9 @@ def send_thread_message(
 
     def business_action() -> dict[str, Any]:
         if body.page_context is not None:
-            thread.page_context_json = body.page_context
+            thread.page_context_json = {
+                k: v for k, v in body.page_context.items() if k != "uploadedFileIds"
+            }
         before_snap = {
             "threadId": str(thread.id),
             "lastMessageAt": thread.last_message_at.isoformat(),

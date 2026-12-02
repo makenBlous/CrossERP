@@ -2490,8 +2490,15 @@ def read_uploaded_thread_file(
     raw_name = arg_text(arguments, "filename")
     if raw_name is None:
         raise ValueError("crosserp_upload_read 缺少必填参数 filename")
-    cleaned_name = Path(raw_name).name
-    if cleaned_name != raw_name or ".." in raw_name or "/" in raw_name or "\\" in raw_name:
+    if ".." in raw_name or "\x00" in raw_name:
+        raise ValueError(f"非法附件文件名: {raw_name}")
+    normalized = raw_name.strip().replace("\\", "/")
+    for prefix in ("/mnt/user-data/uploads/", "/mnt/user-data/", "uploads/"):
+        if normalized.startswith(prefix):
+            normalized = normalized[len(prefix) :]
+            break
+    cleaned_name = Path(normalized).name
+    if cleaned_name != normalized or not cleaned_name or "/" in normalized:
         raise ValueError(f"非法附件文件名: {raw_name}")
 
     start_raw = (
@@ -2512,7 +2519,13 @@ def read_uploaded_thread_file(
     resolved_root = uploads_dir.resolve()
     candidate = (resolved_root / cleaned_name).resolve()
     if resolved_root not in candidate.parents or not candidate.is_file():
-        raise ValueError(f"当前会话未找到上传文件: {cleaned_name}")
+        avail = (
+            sorted(p.name for p in resolved_root.iterdir() if p.is_file())[:10]
+            if resolved_root.is_dir()
+            else []
+        )
+        avail_hint = f"（可用文件: {', '.join(avail)}）" if avail else ""
+        raise ValueError(f"当前会话未找到上传文件: {cleaned_name}{avail_hint}")
 
     target_path = candidate
     source_used = cleaned_name
