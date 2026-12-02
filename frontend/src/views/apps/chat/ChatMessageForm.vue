@@ -111,6 +111,51 @@ function onFiles(event: Event) {
 function removeFile(index: number) {
   files.value = files.value.filter((_, idx) => idx !== index)
 }
+
+const SAMPLE_PROMPT = '我把刚整理好的新品表格传上来了，麻烦帮我逐个建档录入系统，弄好后告诉我一声'
+
+const QUICK_CLERK_CHIPS = [
+  {
+    label: '看看今天急事',
+    prompt: '帮我看看今天有哪些急事、待审批或库存预警需要优先处理？',
+  },
+  {
+    label: '查保温杯赚多少钱',
+    prompt: '帮我查一下哪款保温杯卖得最好、净利润是多少，并带我去详情看看。',
+  },
+  {
+    label: '帮工厂下补货单',
+    prompt: '帮我给星耀不锈钢厂开一张采购草稿，采购 100 件 500ml 黑色保温杯。',
+  },
+]
+
+function loadSampleCsv() {
+  if (props.disabled || props.loading)
+    return
+
+  const csvContent = [
+    '内部货号,商品名称,英文名称,品牌,分类,采购单价,币种',
+    'INT-KIDS-CUP,极地儿童保温吸管杯 350ml,AeroSip Kids Straw Tumbler,AeroSip,保温杯壶,18.50,CNY',
+    'INT-CAMP-LITE,便携折叠露营灯,UrbanTrail Folding Camp Lantern,UrbanTrail,户外装备,36.00,CNY',
+    'INT-WASH-BAG,旅行防泼水洗漱收纳包,UrbanTrail Travel Wash Bag,UrbanTrail,收纳箱包,24.80,CNY',
+  ].join('\n')
+
+  const sampleFile = new File([csvContent], 'new_products_sample.csv', { type: 'text/csv;charset=utf-8' })
+  const nextFiles = files.value.filter(item => item.name !== sampleFile.name)
+
+  nextFiles.push(sampleFile)
+  files.value = nextFiles
+
+  if (!model.value.trim())
+    model.value = SAMPLE_PROMPT
+}
+
+function applyQuickPrompt(promptText: string) {
+  if (props.disabled || props.loading)
+    return
+
+  model.value = promptText
+}
 </script>
 
 <template>
@@ -131,6 +176,32 @@ function removeFile(index: number) {
         @dblclick.stop="inputMinHeight = 40"
       >
         <span class="chat-composer-resizer__bar" />
+      </div>
+      <div class="chat-quick-bar">
+        <VBtn
+          size="x-small"
+          variant="tonal"
+          color="primary"
+          rounded="pill"
+          prepend-icon="tabler-file-spreadsheet"
+          :disabled="disabled || loading"
+          data-testid="load-sample-csv-btn"
+          @click="loadSampleCsv"
+        >
+          一键装入示例新品表格试试
+        </VBtn>
+        <VBtn
+          v-for="chip in QUICK_CLERK_CHIPS"
+          :key="chip.label"
+          size="x-small"
+          variant="text"
+          color="secondary"
+          rounded="pill"
+          :disabled="disabled || loading"
+          @click="applyQuickPrompt(chip.prompt)"
+        >
+          {{ chip.label }}
+        </VBtn>
       </div>
       <div
         v-if="files.length"
@@ -263,6 +334,14 @@ function removeFile(index: number) {
 
 .chat-composer-shell--resizing {
   user-select: none;
+}
+
+.chat-quick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem;
+  padding: .1rem .35rem .35rem;
 }
 
 .chat-composer-resizer {

@@ -399,7 +399,7 @@ class _CrossErpQueryInput(BaseModel):
             "查询目标：overview=全局概览，stores=店铺，issues=对账异常，order_exceptions=异常订单，"
             "recon=对账运行，profit=利润快照(支持sku筛选)，orders=订单与异常订单，"
             "settlements=结算单，vouchers=凭证，approvals=审批，catalog=商品SKU/品牌/类目，"
-            "inventory=仓库库存预警，procurement=采购，kb=知识库，rules=规则文档。"
+            "inventory=仓库库存预警，procurement=采购，crm=客户与联系人，kb=知识库，rules=规则文档。"
         )
     )
     store: str | None = Field(default=None, description="店铺名称或 UUID。")
@@ -456,35 +456,60 @@ def _run_crosserp_ui(runtime: Runtime, **kwargs: Any) -> str:
 class _CrossErpExecuteInput(BaseModel):
     action: str = Field(
         description=(
-            "动作标识，例如 Sku.create、Sku.update、Brand.create、Category.create、"
-            "Warehouse.create、Supplier.create、PurchaseOrder.create、AgentSuggestion.create。"
+            "动作标识，例如 Sku.create、Sku.update、Sku.delete、Brand.create、"
+            "Brand.update、Brand.delete、Category.create、Category.update、"
+            "Category.delete、Warehouse.create、Warehouse.update、InventoryAlert.ack、"
+            "Supplier.create、Supplier.update、PurchaseOrder.create、PurchaseOrder.submit、"
+            "PurchaseOrder.cancel、OrderException.resolve、CrmCustomer.create、"
+            "CrmCustomer.update、CrmCustomer.delete、AgentSuggestion.create。"
         )
     )
-    internalSku: str | None = Field(default=None, description="内部 SKU 编码（Sku.create 必填）。")
+    internalSku: str | None = Field(
+        default=None, description="内部 SKU 编码（支持关键词模糊定位）。"
+    )
     platformSku: str | None = Field(
         default=None, description="平台 SKU 编码（缺省同 internalSku）。"
     )
     title: str | None = Field(default=None, description="商品中文标题或建议标题。")
+    newTitle: str | None = Field(default=None, description="修改商品名称时的新标题。")
+    oldTitle: str | None = Field(default=None, description="定位旧商品的名称关键词。")
     titleEn: str | None = Field(default=None, description="商品英文名称（可选）。")
-    name: str | None = Field(default=None, description="品牌/类目/仓库/供应商名称。")
-    brandName: str | None = Field(
-        default=None, description="品牌名称（Sku.create 可自动匹配或建档）。"
+    name: str | None = Field(default=None, description="品牌/类目/仓库/供应商/客户名称。")
+    newName: str | None = Field(default=None, description="改名时的新名称。")
+    oldName: str | None = Field(default=None, description="定位旧记录的名称关键词。")
+    q: str | None = Field(
+        default=None, description="模糊定位关键词（商品名称/货号/订单号/客户名）。"
     )
-    categoryName: str | None = Field(
-        default=None, description="类目名称（Sku.create 可自动匹配或建档）。"
-    )
-    store: str | None = Field(default=None, description="所属店铺名称或 UUID（可选）。")
+    keyword: str | None = Field(default=None, description="模糊定位关键词。")
+    id: str | None = Field(default=None, description="目标记录 ID（可选）。")
+    brandName: str | None = Field(default=None, description="品牌名称（可自动匹配或建档）。")
+    categoryName: str | None = Field(default=None, description="类目名称（可自动匹配或建档）。")
+    store: str | None = Field(default=None, description="所属店铺名称或 ID（可选）。")
     unitCost: str | None = Field(default=None, description="单位采购成本字符串（可选）。")
-    kind: str | None = Field(default=None, description="仓库类型：domestic/overseas/FBA。")
-    country: str | None = Field(default=None, description="仓库国家代码，如 CN/US/DE。")
+    kind: str | None = Field(default=None, description="仓库类型或客户类型。")
+    country: str | None = Field(default=None, description="仓库或客户国家代码，如 CN/US/DE。")
+    owner: str | None = Field(default=None, description="仓库负责人姓名（Warehouse.update 可用）。")
     supplierName: str | None = Field(
-        default=None, description="供应商名称（PurchaseOrder.create 可用）。"
+        default=None, description="供应商名称（PurchaseOrder 相关可用）。"
     )
     warehouseName: str | None = Field(
         default=None, description="目标仓库名称（PurchaseOrder.create 可用）。"
     )
     qty: int | None = Field(default=None, description="采购数量。")
     unitPrice: str | None = Field(default=None, description="采购单价字符串。")
+    lines: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="多行采购明细列表，每项含 internalSku、qty、unitPrice。",
+    )
+    orderNo: str | None = Field(default=None, description="订单号（OrderException.resolve 可用）。")
+    comment: str | None = Field(default=None, description="确认或处置说明。")
+    reason: str | None = Field(default=None, description="关闭、停用或取消原因。")
+    note: str | None = Field(default=None, description="客户备注。")
+    email: str | None = Field(default=None, description="客户联系邮箱。")
+    phone: str | None = Field(default=None, description="客户联系电话。")
+    taxId: str | None = Field(default=None, description="供应商税号。")
+    bankAccount: str | None = Field(default=None, description="供应商收款账号。")
+    status: str | None = Field(default=None, description="目标状态，如 inactive。")
     active: bool | None = Field(default=None, description="商品启用状态（默认 true）。")
     summary: str | None = Field(default=None, description="建议原因与依据说明。")
     module: str | None = Field(default=None, description="所属模块，如 finance/catalog/orders。")

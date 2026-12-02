@@ -11,9 +11,9 @@ const emit = defineEmits<{
 }>()
 
 const badgeLabel = computed(() => String(props.displayIndex ?? props.citation.index))
-const titleText = computed(() => props.citation.label || `${props.citation.table} #${props.citation.id.slice(0, 8)}`)
-const entityTag = computed(() => props.citation.entityLabel || props.citation.table)
-const detailText = computed(() => props.citation.summary || `${props.citation.field}: ${props.citation.value}`)
+const entityTag = computed(() => props.citation.entityLabel || '业务记录')
+const titleText = computed(() => props.citation.label || entityTag.value)
+const detailText = computed(() => props.citation.summary || props.citation.value || '已核对系统记录')
 const canJump = computed(() => Boolean(props.citation.href && props.citation.href.startsWith('/')))
 
 function onJump() {
@@ -69,7 +69,7 @@ function onJump() {
         </div>
         <div class="d-flex align-center justify-space-between gap-2 pt-1 border-t">
           <span class="text-caption text-disabled text-truncate">
-            {{ citation.table }} · {{ citation.field }}
+            {{ canJump ? '点击可直接前往对应详情页面' : '已核对系统业务记录' }}
           </span>
           <VBtn
             v-if="canJump"

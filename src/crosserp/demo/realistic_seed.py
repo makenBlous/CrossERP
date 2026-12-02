@@ -53,6 +53,7 @@ from crosserp.db.schema import (
     ProfitSnapshot,
     PurchaseOrder,
     PurchaseOrderLine,
+    ReconRun,
     SalesOrder,
     SalesOrderLine,
     Shipment,
@@ -1282,6 +1283,70 @@ def _seed_orders_exceptions_and_current_profit(
             Decimal("7.82000000"),
             Decimal("11213.0980"),
         ),
+        (
+            "INT-TEE-M",
+            store_sh,
+            "USD",
+            110,
+            2,
+            Decimal("3860.0000"),
+            Decimal("924.0000"),
+            Decimal("198.0000"),
+            Decimal("212.3000"),
+            Decimal("56.0000"),
+            Decimal("310.0000"),
+            Decimal("2159.7000"),
+            Decimal("7.18000000"),
+            Decimal("15506.6460"),
+        ),
+        (
+            "INT-MUG-300",
+            store_sh,
+            "USD",
+            76,
+            1,
+            Decimal("2480.0000"),
+            Decimal("592.8000"),
+            Decimal("140.4000"),
+            Decimal("136.4000"),
+            Decimal("24.5000"),
+            Decimal("190.0000"),
+            Decimal("1395.9000"),
+            Decimal("7.18000000"),
+            Decimal("10022.5620"),
+        ),
+        (
+            "INT-CUP-500",
+            stores_by_name["Amazon.com"],
+            "USD",
+            142,
+            2,
+            Decimal("4245.8000"),
+            Decimal("781.0000"),
+            Decimal("312.4000"),
+            Decimal("1134.8000"),
+            Decimal("59.8000"),
+            Decimal("350.0000"),
+            Decimal("1607.8000"),
+            Decimal("7.18000000"),
+            Decimal("11544.0040"),
+        ),
+        (
+            "INT-PAD-A5",
+            stores_by_name["Amazon.de"],
+            "EUR",
+            98,
+            1,
+            Decimal("2294.0000"),
+            Decimal("441.0000"),
+            Decimal("176.4000"),
+            Decimal("573.5000"),
+            Decimal("18.5000"),
+            Decimal("185.0000"),
+            Decimal("899.6000"),
+            Decimal("7.82000000"),
+            Decimal("7034.8720"),
+        ),
     )
     for (
         internal_sku,
@@ -1326,6 +1391,33 @@ def _seed_orders_exceptions_and_current_profit(
                 ads_included=True,
                 status="ok",
                 recon_run_id=None,
+            )
+        )
+    recon_metrics = {
+        "amazon-us": (128, 127),
+        "amazon-de": (96, 95),
+        "shopify-main": (84, 83),
+        "Amazon.com": (112, 110),
+        "Amazon.de": (72, 71),
+    }
+    as_of_date = _beijing_now(now).date()
+    for s_name, st_row in sorted(stores_by_name.items()):
+        recon_pair = recon_metrics.get(s_name)
+        tot, matched = recon_pair if recon_pair is not None else (80, 79)
+        session.add(
+            ReconRun(
+                id=_demo_uuid(f"recon.{current_period}.{s_name}"),
+                store_id=st_row.id,
+                period=current_period,
+                as_of=as_of_date,
+                rule_set_version="v1",
+                started_at=now - timedelta(hours=3),
+                finished_at=now - timedelta(hours=2),
+                status="done",
+                groups_total=tot,
+                groups_matched=matched,
+                non_order_lines=2,
+                created_by="system",
             )
         )
     session.flush()
@@ -1648,6 +1740,9 @@ def _seed_procurement_logistics_finance_crm_kb(
             on_behalf_of=admin_user.id,
             approver_ids=[str(admin_user.id)],
             current_step=0,
+            resolution={
+                "note": "美西仓保温杯库存低于安全线，申请从深圳仓调拨 200 件补货",
+            },
         )
     )
     session.add(
@@ -1666,6 +1761,9 @@ def _seed_procurement_logistics_finance_crm_kb(
             on_behalf_of=admin_user.id,
             approver_ids=[str(admin_user.id)],
             current_step=0,
+            resolution={
+                "note": "义乌优品箱包 300 件通勤包采购补货单待负责人审批",
+            },
         )
     )
     session.flush()

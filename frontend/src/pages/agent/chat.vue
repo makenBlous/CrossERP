@@ -152,31 +152,45 @@ const chatSuggestions = computed<ChatSuggestion[]>(() => {
   const items: ChatSuggestion[] = [
     {
       id: 'cup-profit-sales',
-      label: '分析保温杯 INT-CUP-500 销售与利润',
-      prompt: '请分析保温杯 INT-CUP-500 的详细销售订单与利润情况，并附上可跳转的数据来源角标。',
+      label: '看看哪款保温杯最赚钱',
+      prompt: '请帮我查一下哪款保温杯卖得最好、大概赚了多少钱，顺便带我去销售利润详情页看看。',
       icon: 'tabler-chart-line',
     },
     {
       id: 'jump-order-exc',
-      label: '排查异常订单 SO-US-2026-9901 并跳转',
-      prompt: '请查看当前未关闭的异常订单情况，并直接带我跳转到异常订单页面查看 SO-US-2026-9901。',
+      label: '查看 9901 异常订单并打开处理页',
+      prompt: '请帮我看看目前有哪些异常订单，并直接打开尾号 9901 那笔异常订单带我核对。',
       icon: 'tabler-alert-triangle',
     },
     {
       id: 'prefill-sku-form',
-      label: '打开新建商品表单并预填',
-      prompt: '帮我在商品管理页面打开新建商品表单，预填内部编码 INT-BELT-01、名称 户外尼龙战术腰带、品牌 UrbanTrail 城市户外、类目 通勤收纳。',
+      label: '帮我打开新品登记表填好信息',
+      prompt: '帮我在商品管理页面打开新建商品的表格，先填好：名称“户外尼龙战术腰带”、品牌 UrbanTrail、分类“通勤收纳”。',
       icon: 'tabler-forms',
+    },
+    {
+      id: 'purchase-order-help',
+      label: '给工厂下 100 件保温杯采购单',
+      prompt: '帮我向星耀不锈钢厂开立一张采购单，采购 100 件 500ml 黑色保温杯，单价按 26 元人民币算。',
+      icon: 'tabler-shopping-cart-plus',
     },
   ]
 
   if (canSuggest.value) {
-    items.push({
-      id: 'create-sku-direct',
-      label: '创建新品并跳转查看',
-      prompt: '请调用执行工具直接创建一款新商品：内部编码 INT-GLASS-01，标题 高硼硅耐热冷水壶 1.5L，品牌 AeroSip 极简饮具，类目 保温杯壶，并带我查看该商品。',
-      icon: 'tabler-plus',
-    })
+    items.push(
+      {
+        id: 'create-sku-direct',
+        label: '直接帮我新建一款冷水壶',
+        prompt: '请直接帮我登记一款新商品：货号 INT-GLASS-01，叫“高硼硅耐热冷水壶 1.5L”，品牌 AeroSip，分类“保温杯壶”，弄完带我看看。',
+        icon: 'tabler-plus',
+      },
+      {
+        id: 'smart-sku-delete',
+        label: '帮我清理多余新品或下架老品',
+        prompt: '帮我检查并清理掉没开单测试商品，或者告诉我怎么把已有销售记录的老商品安全停用下架。',
+        icon: 'tabler-trash-off',
+      },
+    )
   }
 
   return items
@@ -634,13 +648,13 @@ async function submitSuggestion(message: { id: string }) {
           :status-text="statusText"
           :ai-enabled="aiMode.isEnabled"
           :disabled-reason="t('assistant.aiClosed')"
-          empty-title="欢迎来到 CrossERP 页面助理"
-          empty-text="可直接分析业务数据与利润、通过行内角标悬浮看详情并点击跳转，也可指挥助理自动跳页、预填表单或直接创建业务单据。"
+          empty-title="有什么我可以帮您的吗？"
+          empty-text="就像和同事聊天一样直接说：我可以帮您查销量算利润、把关异常订单、打开并填写各类单据，还能把您上传的 Excel/CSV 表格逐条录入系统。"
           :suggestions="chatSuggestions"
           :model-options="modelOptions"
           :model-loading="modelLoading"
           model-test-id="chat-model-select"
-          source-label="已核验数据源 · 继承当前账户权限"
+          source-label="数据直接来自系统账目 · 安全可控"
           @send="send"
           @suggestion="sendMessage"
           @retry="retry"

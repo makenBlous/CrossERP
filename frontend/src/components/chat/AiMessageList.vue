@@ -3,6 +3,7 @@ import InlineCitationBadge from './InlineCitationBadge.vue'
 import { createCitationRenderTracker, parseSafeMarkdown, tokenizeInlineMarkdown } from './markdown'
 import type { ChatDisplayMessage } from './types'
 import type { AgentCitation, AgentUiAction } from '@/agent/adapter'
+import { formatToolStepTitle } from '@/utils/friendly-labels'
 
 const props = defineProps<{
   messages: ChatDisplayMessage[]
@@ -68,16 +69,7 @@ function buildMessageBlocks(message: ChatDisplayMessage): ParsedViewBlock[] {
 }
 
 function stepLabel(toolName: string): string {
-  const labels: Record<string, string> = {
-    crosserp_query: '查询业务数据',
-    crosserp_ui: '控制页面联动',
-    crosserp_execute: '执行业务动作',
-    crosserp_lineage: '追溯文件血缘',
-    crosserp_describe: '查看实体权限',
-    crosserp_dry_run: '预演风险策略',
-  }
-
-  return labels[toolName] ?? toolName
+  return formatToolStepTitle(toolName)
 }
 
 function toggleSteps(id: string) {
